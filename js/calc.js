@@ -232,6 +232,43 @@ function refazerOrdem(o, motivo) {
   put('ordens', o);
   return true;
 }
+/* Uma parte da ordem que imprime saiu: d = { boas, ruins, resto, motivo, codigos ({ filamentoId: código da falha }), data, obs }.
+   - As boas viram uma ordem nova, já concluída (o material delas sai como no Concluir; produto com acabamento: vão para Em
+     acabamento), com o mesmo prazo, cliente e observação desta.
+   - As com defeito (ruins) viram falha: o filamento delas sai como no Falhou (o peso do cadastro de cada peça), uma falha só mesmo com
+     duas cores (as outras guardam o código da primeira em "evento"), com o código fixo de cada filamento; a contagem de falhas da ordem
+     sobe junto com a mudança dela. Sem defeito, nenhuma falha (nada de falha de 0 g).
+   - O que falta (as que não saíram boas, com as de defeito, que serão impressas de novo) continua nesta ordem, com o mesmo prazo e
+     cliente: resto 'agora' (continua na impressora: a contagem do tempo recomeça agora), 'fila' (volta para a fila) ou 'nao' (não vai
+     ser feito: a ordem fica só com as boas e é concluída).
+   Tudo entra no grupo de gravação aberto (quem chama não abre outro): a mudança desta ordem confere a versão dela, e se o outro aparelho
+   a mudou, nada entra. Todas boas: é o Concluir. Devolve { nova (a ordem das boas, ou null), falhas (os códigos) }, ou null quando as
+   quantidades não fecham (nada é gravado). */
+function concluirParte(o, d) {
+  const p = byId('produtos', o.produtoId), q = num(o.qtd), b = Math.round(num(d.boas)), r = Math.round(num(d.ruins));
+  if (!p || o.status !== 'imprimindo' || b < 0 || r < 0 || b + r < 1 || b + r > q || (d.resto === 'nao' && b < 1)) return null;
+  if (b === q) { concluirOrdem(o); return { nova: null, falhas: [] }; }
+  const falhas = [], mats = new Map();
+  if (r > 0) (p.materiais || []).forEach(m => { if (byId('filamentos', m.filamentoId) && num(m.pesoG) > 0) mats.set(m.filamentoId, num(mats.get(m.filamentoId)) + num(m.pesoG) * r); });
+  if (mats.size) {
+    o.falhas = falhasDaOrdem(o) + 1;
+    mats.forEach((gramas, filamentoId) => falhas.push(registrarFalha({ id: (d.codigos || {})[filamentoId], data: d.data || hoje(), produtoId: p.id, filamentoId, gramas,
+      motivo: d.motivo || 'Outro', obs: d.obs || '', ordemId: o.id, contada: true, evento: falhas[0] || '' }).id));
+  }
+  let nova = null;
+  if (d.resto === 'nao') { o.qtd = b; concluirOrdem(o); }
+  else {
+    if (b > 0) {
+      nova = novaOrdem({ produtoId: o.produtoId, qtd: b, data: o.data, prazo: o.prazo, clienteId: o.clienteId, obs: o.obs, orcamentoId: o.orcamentoId });
+      nova.inicio = o.inicio || '';
+      concluirOrdem(nova);
+    }
+    o.qtd = q - b;
+    reabrirOrdem(o, 'fila');
+    if (d.resto === 'agora') iniciarOrdem(o);
+  }
+  return { nova, falhas };
+}
 /* Troca a posição da ordem na fila (dir: -1 sobe, +1 desce). */
 function moverOrdem(o, dir) {
   const fila = filaProducao().filter(x => x.o.status === 'fila').map(x => x.o);
@@ -510,6 +547,25 @@ const diaDoCodigo = data => String(EH_DATA.test(String(data || '')) ? data : hoj
 const codigoCompra = (d, vistos) => codigoLivre('compras', `cp-${String(d.filamentoId || '').slice(-26)}-${diaDoCodigo(d.data)}-${Math.round(num(d.pesoG) * 100)}-${Math.round(num(d.valor) * 100)}-`, vistos);
 /* Reposição de insumo: o código vai no lançamento do gasto (só existe quando há valor pago). */
 const codigoReposicao = (insumoId, qtd, valor, data, vistos) => codigoLivre('lancamentos', `rp-${String(insumoId || '').slice(-26)}-${diaDoCodigo(data)}-${Math.round(num(qtd) * 1000)}-${Math.round(num(valor) * 100)}-`, vistos);
+/* Boleto de uma compra (a conta a pagar): o código fixo da compra (ou reposição) dela; na nota com vários itens, o menor dos códigos
+   das linhas (não depende da ordem em que elas foram escolhidas). Os dois aparelhos que registram a mesma nota chegam à mesma conta,
+   e o banco grava uma só. */
+const codigoBoleto = base => ('bl-' + String(base || '')).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+/* Um resumo curto (6 letras) de um texto: o mesmo texto dá sempre o mesmo resumo, e textos diferentes quase nunca coincidem. */
+function resumoTexto(t) {
+  let h = 2166136261;
+  for (const c of String(t)) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return h.toString(36).padStart(6, '0').slice(-6);
+}
+/* Filamento novo: o começo do nome sem acento, um resumo do nome inteiro e o contador ("fl-pla-preto-1x9k2q-0"). Os dois aparelhos que
+   cadastram o mesmo filamento quase juntos chegam ao mesmo código, e o banco grava o primeiro e recusa o segundo inteiro (com a primeira
+   compra dele, que vai junto). O código é curto (até 24 letras) para caber inteiro nos códigos da falha e da compra (codigoFalha e
+   codigoCompra guardam só o fim do código do filamento): dois filamentos de nome comprido com o mesmo final ("PLA Preto Silk
+   Brilhante Premium" e "PLA Branco Silk Brilhante Premium") não chegam ao mesmo código de falha ou de compra. */
+function codigoFilamento(nome, vistos) {
+  const s = String(nome || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
+  return codigoLivre('filamentos', 'fl-' + s.slice(0, 10).replace(/-+$/, '') + '-' + resumoTexto(s) + '-', vistos);
+}
 /* Ordem criada por uma sugestão de produção: o produto e quantas ordens ele já teve (contadas ao abrir a janela). */
 function codigoSugestao(produtoId) {
   const raiz = 'sg-' + String(produtoId || '').slice(-50) + '-';
@@ -576,6 +632,30 @@ function registrarCompra(d) {
     pesoG: g, valor, precoKg: g > 0 ? valor / (g / 1000) : 0, obs: d.obs || '', criadoEm: agoraISO(),
     ...(f && g > 0 ? { ...antes, precoDepois: num(f.precoKg) } : {}),
   });
+}
+/* Frete de uma nota com vários itens (a janela Registrar compra): repartido pelo valor de cada item, como no exemplo (e como o frete dos
+   pedidos); sem valor nenhum, em partes iguais. A soma dá o frete inteiro: os centavos que sobram (ou passam) do arredondamento ficam
+   com a linha de maior valor (no empate, a de menor chave: o código do material), nunca com uma linha sem valor quando há linha com
+   valor, e nenhuma linha fica negativa. Assim a mesma nota dá o mesmo valor em cada item em qualquer ordem em que as linhas forem
+   escolhidas: os dois aparelhos que registram a mesma nota chegam aos mesmos códigos fixos (uma compra por item, uma conta só). Devolve
+   o valor de cada item já com a parte dele do frete: é esse o valor pago de cada compra (registrarCompra) ou reposição (reporInsumo), e
+   a conta do preço médio é a de sempre. chaves (opcional): o que desempata, uma por linha. */
+function comFreteDividido(valores, frete, chaves = []) {
+  const vs = (valores || []).map(v => num(v)), fr = Math.max(0, arred(num(frete), 2));
+  if (!fr || !vs.length) return vs.map(v => arred(v, 2));
+  const total = [...vs].sort((a, b) => a - b).reduce((s, v) => s + v, 0);       // somado sempre na mesma ordem
+  const cents = vs.map(v => Math.round(arred(total > 0 ? fr * v / total : fr / vs.length, 2) * 100));
+  const chave = k => String(chaves[k] ?? ''), menor = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  // quem fica com a sobra: a de maior valor primeiro (no empate, a de menor chave); com alguma linha com valor, só as que têm valor
+  const quem = vs.map((v, k) => k).filter(k => !(total > 0) || vs[k] > 0).sort((a, b) => (vs[b] - vs[a]) || menor(chave(a), chave(b)) || a - b);
+  let sobra = Math.round(fr * 100) - cents.reduce((s, c) => s + c, 0);
+  if (sobra > 0) cents[quem[0]] += sobra;
+  while (sobra < 0) {                                                             // passou: tira 1 centavo de cada, sem ficar negativa
+    let tirou = false;
+    for (const k of quem) if (sobra < 0 && cents[k] > 0) { cents[k]--; sobra++; tirou = true; }
+    if (!tirou) break;
+  }
+  return vs.map((v, k) => arred(v + cents[k] / 100, 2));
 }
 /* Tira o peso do estoque; o preço médio do filamento não é recalculado. */
 function excluirCompra(c) {

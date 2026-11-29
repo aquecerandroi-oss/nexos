@@ -1,7 +1,8 @@
 'use strict';
 /* Nexos — cadastros: telas de Produtos, Filamentos, Compras e Insumos, a lista O que comprar e o Acertar estoque.
    Outros arquivos chamam: cadEditarProduto(id) (sem id = produto novo), cadNovaCompra(filamentoId) e cadReporInsumo(id) (as
-   janelas já preenchidas com a última compra), cadListaComprar('painel' | 'compras'), cadAcertar('fil' | 'ins' | 'prod', id),
+   janelas já preenchidas com a última compra; cadNovaCompra() sem filamento abre a de vários itens, cadNota), cadEditarFilamento(id)
+   (sem id = o filamento novo, já com a primeira compra), cadListaComprar('painel' | 'compras'), cadAcertar('fil' | 'ins' | 'prod', id),
    cadAcertarEscolher() (escolher o item e acertar) e, nas Peças prontas, cadFiltroHTML, cadVerEstoque e cadNivel (a ordem do que acaba
    primeiro, o filtro e a barra).
    Tudo que é global neste arquivo começa com "cad". A matemática de custo, estoque e preço médio fica em calc.js.
@@ -547,15 +548,17 @@ VIEWS.filamentos = function () {
     <div class="panel cad-tab cad-1" id="cad-tab-fil" data-lista="fil">${cadFiltroHTML('fil', todos, 'Buscar filamento')}${linhas
     ? tabela(['Filamento', { t: 'Estoque', r: 1 }, { t: 'A fila usa', r: 1 }, 'Sobra', { t: 'Preço médio / kg', r: 1 }, 'Última compra', ''], linhas) : vazio(cadNadaNoFiltro('fil'))}<div data-sem="fil" hidden>${vazio('Nenhum filamento com esse nome.')}</div></div></div>`;
 };
+/* Editar um filamento (sem id: o filamento novo, já com a primeira compra: cadNovoFilamento). */
 function cadEditarFilamento(id) {
-  const f = id ? byId('filamentos', id) : null;
-  if (id && !f) return toast('Este filamento não existe mais.', 'bad');
-  const aoAbrir = f ? { ...f } : null;
+  if (!id) return cadNovoFilamento();
+  const f = byId('filamentos', id);
+  if (!f) return toast('Este filamento não existe mais.', 'bad');
+  const aoAbrir = { ...f };
   const tipos = [...cadTiposFilamento];
-  if (f && f.tipo && !tipos.includes(f.tipo)) tipos.push(f.tipo);
+  if (f.tipo && !tipos.includes(f.tipo)) tipos.push(f.tipo);
   openForm({
-    title: f ? 'Editar filamento' : 'Novo filamento',
-    registro: f ? ['filamentos', f.id] : null,
+    title: 'Editar filamento',
+    registro: ['filamentos', f.id],
     fields: [
       { k: 'nome', label: 'Nome', req: true, full: true, ph: 'Ex.: PLA Preto Fosco' },
       { k: 'tipo', label: 'Tipo', type: 'select', options: tipos.map(t => [t, t]) },
@@ -563,19 +566,133 @@ function cadEditarFilamento(id) {
       { k: 'precoKg', label: 'Preço por kg (R$)', type: 'number', hint: 'As compras registradas atualizam este valor pela média' },
       { k: 'estoqueG', label: 'Estoque atual (g)', type: 'number', neg: true, hint: 'O que você tem hoje. Compras novas entram por "Registrar compra"' },
     ],
-    vals: f || { tipo: 'PLA', cor: '#888888', estoqueG: 0 },
+    vals: f,
     save: d => {
       if (!d.nome) { toast('Informe o nome do filamento.', 'bad'); return false; }
-      const atual = f ? byId('filamentos', f.id) : null;
+      const atual = byId('filamentos', f.id);
       const rec = {
         ...(atual || {}), nome: d.nome, tipo: d.tipo, cor: d.cor,
         precoKg: cadValorAtual(d, 'precoKg', aoAbrir, atual), estoqueG: cadValorAtual(d, 'estoqueG', aoAbrir, atual),
       };
-      if (f) rec.id = f.id;
+      rec.id = f.id;
       put('filamentos', rec);
-      toast(f ? 'Filamento atualizado.' : 'Filamento cadastrado.');
+      toast('Filamento atualizado.');
     },
   });
+}
+/* ---------- Filamento novo, já com a primeira compra ----------
+   Tipo, cor e fornecedor em botões; o nome se monta sozinho pelo tipo e pela cor ("PLA Preto") e continua editável (escreveu, ele não
+   muda mais). "Comprei agora" (o padrão) pede o peso (1 kg já marcado) e o valor pago e cria o filamento e a compra juntos, numa
+   gravação só, com a conta de sempre (registrarCompra: o preço médio nasce do preço pago, e a compra guarda precoAntes, estAntes e
+   precoDepois). "Já tinha aqui" cadastra sem compra, como sempre (preço por kg e estoque, fora de Compras e do caixa). O código do
+   filamento é fixo pelo nome (codigoFilamento) e o da compra, o de sempre (codigoCompra): os dois aparelhos cadastrando o mesmo
+   filamento ao mesmo tempo ficam com um só, e com uma compra só. */
+const CAD_CORES = [['Preto', '#1b1b1b'], ['Branco', '#f2f2f2'], ['Cinza', '#8d8f94'], ['Prata', '#c3c7ce'], ['Vermelho', '#c2181f'], ['Laranja', '#e8711a'], ['Amarelo', '#f1c40f'], ['Dourado', '#c9a227'],
+  ['Verde', '#157a3a'], ['Azul', '#1f58c7'], ['Azul-claro', '#5bb1e6'], ['Roxo', '#6c3aa8'], ['Rosa', '#e45c9c'], ['Marrom', '#7a4a24'], ['Madeira', '#a8794a'], ['Transparente', '#cfe6ee']];
+let cadFilNovo = null;
+function cadNovoFilamento() {
+  const ult = maisRecenteDe(S.compras.filter(c => byId('fornecedores', c.fornecedorId)));
+  cadFilNovo = { tipo: 'PLA', cor: '', corNome: '', nome: '', mexeu: false, modo: 'comprei', q: 1000, outro: false, qTxt: '', vTxt: '', precoTxt: '', estTxt: '',
+    forn: ult ? ult.fornecedorId : '', vistos: codigosNaTela('filamentos'), vistosC: codigosNaTela('compras'), confirmou: false };
+  openForm({
+    title: 'Novo filamento', saveLabel: 'Salvar', foco: 'nome',
+    fields: [{ type: 'html', html: `<div id="cadFilNovo" class="cad-fn">${cadFilNovoHTML()}</div>` }],
+    change: el => cadFilNovoMudou(el),
+    preview: () => {
+      const n = cadFilNovo;
+      if (!n) return '';
+      const v = numTexto(n.vTxt), q = n.outro ? numTexto(n.qTxt) : n.q;
+      if (n.modo !== 'comprei' || !(q > 0) || !isFinite(v) || v < 0 || !String(n.vTxt).trim()) return '';
+      return `<div class="calc"><div class="tot"><span>Entra no estoque e em Compras</span><b>${gramas(q)} · ${brl(v / (q / 1000))}/kg</b></div></div>`;
+    },
+    save: (d, form) => cadFilNovoSalvar(form),
+  });
+  FORM.form.classList.add('cad-filnovo');
+  tocarSeleciona(FORM.form);
+  manterCursorNoCampo(FORM.form);
+}
+function cadFilNovoHTML() {
+  const n = cadFilNovo, tipos = [...cadTiposFilamento], seg = (on, attrs, txt) => `<button type="button" class="${on ? 'on' : ''}" aria-pressed="${on}" ${attrs}>${txt}</button>`;
+  const peso = `<div><div class="rotulo">Peso do rolo</div><div class="cad-seg" role="group" aria-label="Peso do rolo">${[500, 1000, 2000].map(p => seg(!n.outro && n.q === p, `data-g="${p}" data-i="g${p}" onclick="cadFilNovoPeso(this)"`, gramas(p))).join('')}${seg(n.outro, 'data-g="0" data-i="g0" onclick="cadFilNovoPeso(this)"', 'outro')}</div>` +
+    (n.outro ? `<input class="cad-fn-outro" name="pesoOutro" type="text" inputmode="decimal" autocomplete="off" data-num="1" aria-label="Peso do rolo, em gramas" placeholder="Peso em gramas" value="${esc(n.qTxt)}">` : '') + '</div>';
+  const compra = `<div class="cad-fn-compra">${peso}<div><label for="cadFnValor">Paguei (R$)</label><input id="cadFnValor" name="valor" type="text" inputmode="decimal" autocomplete="off" data-num="1" value="${esc(n.vTxt)}"></div></div>` +
+    (S.fornecedores.length ? `<div><div class="rotulo">Fornecedor</div><div class="cad-fichas">${cadPorNome(S.fornecedores).map(f => `<button type="button" class="cad-ficha${n.forn === f.id ? ' on' : ''}" aria-pressed="${n.forn === f.id}" data-id="${esc(f.id)}" data-i="fo" onclick="cadFilNovoForn(this.dataset.id)">${esc(f.nome)}</button>`).join('')}</div></div>` : '');
+  const tinha = `<div class="cad-fn-tinha"><div><label for="cadFnPreco">Preço por kg (R$)</label><input id="cadFnPreco" name="precoKg" type="text" inputmode="decimal" autocomplete="off" data-num="1" value="${esc(n.precoTxt)}"></div>` +
+    `<div><label for="cadFnEst">Estoque atual (g)</label><input id="cadFnEst" name="estoqueG" type="text" inputmode="decimal" autocomplete="off" data-num="1" data-neg="1" value="${esc(n.estTxt)}"></div></div><p class="hint">Não entra em Compras nem no caixa.</p>`;
+  return `<div><div class="rotulo">Tipo</div><div class="cad-fichas cad-fn-tipos">${tipos.map(t => `<button type="button" class="cad-ficha${n.tipo === t ? ' on' : ''}" aria-pressed="${n.tipo === t}" data-k="${esc(t)}" data-i="tipo" onclick="cadFilNovoTipo(this.dataset.k)">${esc(t)}</button>`).join('')}</div></div>
+    <div><div class="rotulo">Cor${n.corNome ? ': <b>' + esc(n.corNome) + '</b>' : ''}</div><div class="cad-cores">${CAD_CORES.map(([nome, c]) => `<button type="button" class="cad-cor${n.cor === c ? ' on' : ''}" style="background:${c}" title="${nome}" aria-label="${nome}" aria-pressed="${n.cor === c}" data-c="${c}" data-k="${nome}" data-i="cor" onclick="cadFilNovoCor(this.dataset.c, this.dataset.k)"></button>`).join('')}` +
+    `<label class="cad-cor outra${n.cor && !n.corNome ? ' on' : ''}" title="Outra cor"><input type="color" aria-label="Outra cor" value="${esc(corSegura(n.cor || '#888888'))}" onchange="cadFilNovoCor(this.value, '')"></label></div></div>
+    <div><label for="cadFnNome">Nome</label><input id="cadFnNome" name="nome" autocomplete="off" required placeholder="Ex.: PLA Preto Fosco" value="${esc(n.nome)}"><div class="hint">${n.nome && !n.mexeu ? 'Montado pelo tipo e pela cor: mude se quiser'
+      : n.cor && !n.corNome && !n.mexeu ? `Outra cor: escreva o nome (ex.: ${esc(n.tipo)} Rosa)` : 'Escolha o tipo e a cor e o nome se monta sozinho (dá para mudar)'}</div></div>
+    <div><div class="rotulo">Este rolo</div><div class="cad-seg" role="group" aria-label="Este rolo">${seg(n.modo === 'comprei', 'data-m="comprei" data-i="m-comprei" onclick="cadFilNovoModo(this.dataset.m)"', 'Comprei agora')}${seg(n.modo === 'tinha', 'data-m="tinha" data-i="m-tinha" onclick="cadFilNovoModo(this.dataset.m)"', 'Já tinha aqui')}</div></div>
+    ${n.modo === 'comprei' ? compra : tinha}`;
+}
+/* Desenha a janela de novo; o cursor fica onde estava (o campo, ou o botão apertado pelo teclado: trocarHTML) ou vai para focar. */
+function cadFilNovoPintar(focar) {
+  const box = $('#cadFilNovo');
+  if (!box || !cadFilNovo) return;
+  trocarHTML(box, cadFilNovoHTML());
+  FORM.sujo = true;
+  FORM.atualizar();
+  if (focar && !('ontouchstart' in window)) { const el = campoDoForm(FORM.form, focar); if (el) { el.focus(); if (el.select) el.select(); } }
+}
+/* O nome que se monta sozinho ("PLA Preto"), enquanto a pessoa não escreve outro. */
+const cadFilNovoNome = () => { const n = cadFilNovo; if (!n.mexeu && n.corNome) n.nome = n.tipo + ' ' + n.corNome; };
+function cadFilNovoTipo(t) { if (!cadFilNovo) return; cadFilNovo.tipo = t; cadFilNovoNome(); cadFilNovoPintar(); }
+/* Escolhida a cor (no computador), o cursor vai para o valor pago, se ainda está em branco. "Outra cor" (sem nome) apaga o nome que
+   a janela montou com a cor de antes (nada de "PLA Preto" num rolo rosa) e o cursor vai para o nome. */
+function cadFilNovoCor(c, nome) {
+  const n = cadFilNovo;
+  if (!n) return;
+  n.cor = corSegura(c); n.corNome = nome;
+  if (!nome && !n.mexeu) n.nome = '';
+  cadFilNovoNome();
+  cadFilNovoPintar(!nome && !n.mexeu ? 'nome' : n.modo === 'comprei' && !String(n.vTxt).trim() ? 'valor' : '');
+}
+function cadFilNovoModo(m) { if (!cadFilNovo) return; cadFilNovo.modo = m === 'tinha' ? 'tinha' : 'comprei'; cadFilNovoPintar(); }
+function cadFilNovoPeso(el) { const n = cadFilNovo, g = Number(el.dataset.g); if (!n) return; if (g > 0) { n.q = g; n.outro = false; } else n.outro = true; cadFilNovoPintar(g > 0 ? '' : 'pesoOutro'); }
+/* O fornecedor em botões: tocar no escolhido tira (sem fornecedor). Dois toques seguidos no mesmo (o toque repetido) não põem e tiram. */
+function cadFilNovoForn(id) { const n = cadFilNovo; if (!n || cadTrocaRepetida('fo:' + id)) return; n.forn = n.forn === id ? '' : id; cadFilNovoPintar(); }
+function cadFilNovoMudou(el) {
+  const n = cadFilNovo;
+  if (!n || !el) return;
+  if (el.name === 'nome') { n.nome = el.value; n.mexeu = true; }
+  else if (el.name === 'valor') n.vTxt = el.value;
+  else if (el.name === 'pesoOutro') n.qTxt = el.value;
+  else if (el.name === 'precoKg') n.precoTxt = el.value;
+  else if (el.name === 'estoqueG') n.estTxt = el.value;
+}
+function cadFilNovoSalvar(form) {
+  const n = cadFilNovo;
+  if (!n) return false;
+  const nome = String(n.nome || '').trim(), comprei = n.modo === 'comprei', q = comprei ? (n.outro ? numTexto(n.qTxt) : n.q) : 0, vTxt = String(n.vTxt || '').trim(), valor = numTexto(vTxt);
+  if (!nome) { toast('Escolha a cor ou escreva o nome do filamento.', 'bad'); const el = campoDoForm(form, 'nome'); if (el) el.focus(); return false; }
+  if (comprei && !(q > 0)) { toast('Informe o peso do rolo, em gramas.', 'bad'); return false; }
+  if (comprei && (!vTxt || !isFinite(valor) || valor < 0)) { toast('Informe quanto pagou (0 se foi brinde).', 'bad'); const el = campoDoForm(form, 'valor'); if (el) el.focus(); return false; }
+  const igual = S.filamentos.find(f => cadNorm(f.nome).trim() === cadNorm(nome));
+  if (igual && !n.confirmou) {
+    perguntar('Filamento com o mesmo nome', `Já existe <b>${esc(igual.nome)}</b>, com ${gramas(igual.estoqueG)}. Para registrar a compra nele, use o Comprei dele.`, [
+      { rotulo: 'Cadastrar outro com o mesmo nome', fn: () => { n.confirmou = true; FORM.form.requestSubmit(); } },
+      { rotulo: 'Não cadastrar', cls: '', foco: true, fn: () => { if (FORM) FORM.sujo = false; fecharForm(); } }]);
+    return false;
+  }
+  const outro = n.confirmou;
+  n.confirmou = false;
+  // código fixo pelo nome (o contador pula só o que estava na tela ao abrir a janela): o mesmo filamento cadastrado nos dois aparelhos
+  // ao mesmo tempo entra uma vez só, mesmo quando o do outro chega com esta janela aberta. Quem confirmou "Cadastrar outro com o mesmo
+  // nome" quer outro filamento: o contador pula também o que está na tela agora (o do outro aparelho que chegou com a janela aberta)
+  const id = codigoFilamento(nome, outro ? codigosNaTela('filamentos') : n.vistos);
+  if (byId('filamentos', id)) { toast(`Outro aparelho já cadastrou ${byId('filamentos', id).nome} enquanto esta janela estava aberta. Nada foi gravado em dobro: confira em Filamentos.`, 'bad'); return; }
+  put('filamentos', { id, nome, tipo: n.tipo, cor: corSegura(n.cor || '#888888'), precoKg: comprei ? 0 : Math.max(0, num(n.precoTxt)), estoqueG: comprei ? 0 : num(n.estTxt) });
+  if (comprei) registrarCompra({ id: codigoCompra({ filamentoId: id, data: hoje(), pesoG: q, valor }, n.vistosC), data: hoje(), filamentoId: id, fornecedorId: byId('fornecedores', n.forn) ? n.forn : '', pesoG: q, valor });
+  const g = cadGrupoAgora();
+  if (g) g.explicar = recusas => {
+    const x = recusas[0] || {};
+    toast(`${x.motivo === 'existe' ? `Outro aparelho já tinha cadastrado ${nome}` : 'Outro aparelho mudou este cadastro'} pouco antes. Nada foi gravado em dobro${comprei ? ', nem a compra' : ''}: confira em Filamentos${comprei ? ' e registre a compra pelo Comprei dele, se ainda precisar' : ''}.`, 'bad');
+    return true;
+  };
+  toast(comprei ? `${nome} cadastrado com a primeira compra (${gramas(q)} por ${brl(valor)}).` : `${nome} cadastrado.`);
+  cadFilNovo = null;
 }
 function cadExcluirFilamento(id) {
   const f = byId('filamentos', id);
@@ -676,22 +793,7 @@ function cadMarcarIgual(form, campos) {
 /* O valor pelo preço da última: o mesmo preço por kg (por unidade) para o peso (a quantidade) de agora. Ex.: a última foi 1000 g
    por R$ 104,50 e agora são 2000 g: R$ 209,00. '' quando não dá para saber. */
 const cadValorPelaUltima = (uValor, uQtd, qtd) => (num(uQtd) > 0 && num(qtd) > 0 ? arred(num(uValor) * num(qtd) / num(uQtd), 2) : '');
-/* No celular, tocar num número já preenchido destas janelas seleciona o número inteiro: digitar troca o valor (como no
-   computador, onde o cursor já começa no número, selecionado). Sem isso, o cursor cai onde o dedo tocou e os dígitos se juntam
-   ("104,50109,90"). */
-function cadTocarSeleciona(form) {
-  if (!form || !('ontouchstart' in window)) return;
-  $$('input[data-num]', form).forEach(el => {
-    let entrou = false;
-    const seleciona = e => { if (entrou && el.value) { if (e && e.type === 'mouseup' && e.cancelable) e.preventDefault(); el.select(); } entrou = false; };
-    el.addEventListener('focus', () => { entrou = true; });
-    el.addEventListener('blur', () => { entrou = false; });
-    // o toque põe o cursor onde o dedo caiu; o fim do mesmo toque seleciona o número inteiro. Vale no mouseup, e não só no clique: o
-    // toque logo depois de a janela abrir, no mesmo lugar do toque que a abriu, tem o clique barrado pela trava do toque repetido
-    el.addEventListener('mouseup', seleciona);
-    el.addEventListener('click', seleciona);
-  });
-}
+/* No celular, tocar num número já preenchido destas janelas seleciona o número inteiro (tocarSeleciona, em base.js). */
 /* Dinheiro no campo com os centavos (104,50), mantendo o texto selecionado quando o cursor estava nele. */
 function cadValorNoCampo(form, k, v) {
   const el = campoDoForm(form, k);
@@ -738,23 +840,89 @@ function cadPerguntarChegou(saiu, registrar, opc) {
     { rotulo: 'Não registrar', cls: '', foco: true, fn: () => { if (FORM) FORM.sujo = false; fecharForm(); if (opc.chegou) cadProximoChegou(); } },
   ]);
 }
+/* ---------- Já pago ou Boleto ----------
+   Na compra (e na reposição) de um item e na janela de vários itens. Boleto põe a conta a pagar (coleção contas: o valor da compra, o
+   vencimento — 28 dias por padrão; 7, 14 e 28 dias num toque —, o fornecedor, a categoria Insumos e "já entra no caixa por outro
+   caminho": a compra já está em Compras, e pagar o boleto não lança o gasto de novo) na mesma gravação da compra, com o código fixo da
+   compra (codigoBoleto, em calc.js): os dois aparelhos que registram a mesma compra ficam com uma conta só. */
+const CAD_VENC = [7, 14, 28];
+/* pag: 'pago' | 'boleto'; venc: o vencimento; data: o dia da compra (os atalhos contam dele). */
+function cadPagHTML(pag = 'pago', venc = addDias(hoje(), 28), data = hoje()) {
+  const b = pag === 'boleto', seg = (k, t) => `<button type="button" class="${pag === k ? 'on' : ''}" aria-pressed="${pag === k}" data-pag="${k}" data-i="pag-${k}" onclick="cadPagar(this)">${t}</button>`;
+  return `<div class="cad-pag"><div class="rotulo">Pagamento</div><div class="cad-seg" role="group" aria-label="Pagamento">${seg('pago', 'Já pago')}${seg('boleto', 'Boleto')}</div>
+    <div class="cad-venc"${b ? '' : ' hidden'}><label for="cadVenc">Vence em</label><div class="cad-venc-l"><input id="cadVenc" name="vencimento" type="date" min="2000-01-01" max="2099-12-31" value="${esc(venc)}">` +
+    `<span class="cad-fichas">${CAD_VENC.map(n => `<button type="button" class="cad-ficha${venc === addDias(data || hoje(), n) ? ' on' : ''}" data-dias="${n}" data-i="venc-${n}" onclick="cadVencEm(this)">${n} dias</button>`).join('')}</span></div>` +
+    `<div class="hint">A conta fica em Contas a pagar. Pagar o boleto não lança o gasto de novo: a compra já entra agora.</div></div>
+    <input type="hidden" name="pagamento" value="${b ? 'boleto' : 'pago'}"></div>`;
+}
+const cadPagLer = form => ({ boleto: (campoDoForm(form, 'pagamento') || {}).value === 'boleto', venc: (campoDoForm(form, 'vencimento') || {}).value || '' });
+function cadPagar(el) {
+  const form = el.closest('form'), cx = el.closest('.cad-pag'), pag = el.dataset.pag === 'boleto' ? 'boleto' : 'pago', h = form && campoDoForm(form, 'pagamento');
+  if (!cx || !h) return;
+  $$('.cad-seg button', cx).forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', String(b === el)); });
+  h.value = pag;
+  $('.cad-venc', cx).hidden = pag !== 'boleto';
+  if (cadNotaEst && FORM && FORM.form === form) cadNotaEst.pag = pag;
+  if (FORM) { FORM.sujo = true; FORM.atualizar(); }
+}
+function cadVencEm(el) {
+  const form = el.closest('form'), v = form && campoDoForm(form, 'vencimento'), data = form && (campoDoForm(form, 'data') || {}).value;
+  if (!v) return;
+  v.value = addDias(EH_DATA.test(String(data || '')) ? data : hoje(), Number(el.dataset.dias));
+  $$('.cad-venc .cad-ficha', form).forEach(b => b.classList.toggle('on', b === el));
+  if (cadNotaEst && FORM && FORM.form === form) cadNotaEst.venc = v.value;
+  if (FORM) { FORM.sujo = true; FORM.atualizar(); }
+}
+/* A linha do boleto na prévia. */
+const cadPagPrevia = (form, valor) => { const p = cadPagLer(form); return p.boleto ? `<div><span>Fica em Contas a pagar</span><b class="aviso">${brl(valor)} · vence ${esc(dataCurta(p.venc)) || '—'}</b></div>` : ''; };
+/* O boleto da compra, na mesma gravação dela. base: o código fixo da compra (ou da reposição). nomes: o que foi comprado. */
+function cadContaDoBoleto(base, valor, venc, fornecedorId, nomes, obs = '') {
+  const f = byId('fornecedores', fornecedorId);
+  return criarConta({ id: codigoBoleto(base), tipo: 'pagar', descricao: `Boleto${f ? ' ' + f.nome : ''} (${nomes})`, valor, vencimento: venc, categoria: 'Insumos', fornecedorId: f ? f.id : '', jaNoCaixa: true, obs });
+}
+/* A compra (ou reposição) com boleto é uma gravação só: se o outro aparelho já tinha registrado esta mesma compra, nada entra, nem o
+   boleto (o aviso diz isso). */
+function cadExplicarBoleto(g, oQue) {
+  if (!g) return;
+  g.explicar = recusas => {
+    const x = recusas[0] || {};
+    toast(`${x.motivo === 'existe' ? `Outro aparelho já tinha registrado ${oQue}` : `Outro aparelho mudou ${descricaoRegistro(x.col, x.d)}`} pouco antes. Nada foi gravado em dobro, nem o boleto: confira em Compras e em Contas a pagar.`, 'bad');
+    return true;
+  };
+}
+/* "Veio mais alguma coisa na mesma nota": a janela de vários itens, já com este item (o que foi digitado vai junto: peso ou
+   quantidade, valor, fornecedor, data, observação e o pagamento; o valor apagado continua em branco). A nota conta os códigos fixos
+   com o que estava na tela quando a janela de um item abriu: a mesma compra que o outro aparelho registrou nesse meio-tempo é
+   recusada com aviso, como seria na janela de um item, e não entra em dobro. */
+function cadMaisNaNota() {
+  const f = FORM && FORM.form, de = FORM && FORM.notaDe;
+  if (!f || !de) return;
+  const txt = k => (campoDoForm(f, k) || {}).value || '', p = cadPagLer(f), fil = de.t === 'fil';
+  const it = { t: de.t, id: fil ? txt('filamentoId') : de.id, q: numTexto(txt(fil ? 'pesoG' : 'qtd')), vTxt: txt('valor'), em: de.em || '' };
+  const opc = { forn: fil ? txt('fornecedorId') : undefined, data: txt('data'), obs: txt('obs'), pag: p.boleto ? 'boleto' : 'pago', venc: p.venc, mais: true,
+    vistosC: de.vistosC, vistosL: de.vistosL };
+  FORM.sujo = false;
+  fecharModal();
+  cadNota([it], opc);
+}
 /* O que a janela de compra traz do filamento: o fornecedor, o peso e o valor da última compra dele (sem compra: 1 kg e o valor
    em branco, como sempre foi). fora: a última ficou fora do comum quando foi registrada (o valor dela não é repetido). */
 function cadPreCompra(filamentoId) {
   const u = ultimaCompra(filamentoId), fora = compraForaDoComum(u);
   return { u, fora, fornecedorId: u && byId('fornecedores', u.fornecedorId) ? u.fornecedorId : '', pesoG: u && num(u.pesoG) > 0 ? num(u.pesoG) : 1000, valor: u && !fora ? num(u.valor) : '' };
 }
-/* Abre o formulário de compra de filamento (já com o filamento escolhido, se vier o id), preenchido com a última compra dele.
-   Também é chamado por outras telas. Sem filamento escolhido (Registrar compra do Painel, Compra da barra do celular, + Nova compra),
-   a janela abre com a lista em "escolha o filamento" (nenhum marcado: escolher qualquer um, até o primeiro do alfabeto, preenche a
-   janela com a última compra dele; quem só digita o valor não grava no rolo errado) e o valor em branco. Com um filamento só, ele já
-   vem escolhido e preenchido. opc.chegou: "2 de 3" (Chegou tudo: uma compra de cada vez; ao registrar, abre a próxima). opc.em:
+/* Abre o formulário de compra de filamento (o Comprei, o Chegou e o Comprei do aviso de falta), já com o filamento escolhido e
+   preenchido com a última compra dele, o cursor no valor, selecionado. Também é chamado por outras telas. Sem filamento escolhido
+   (Registrar compra do Painel, Compra da barra do celular, + Nova compra), abre a janela de vários itens (cadNota). Embaixo, Já pago
+   ou Boleto (o boleto vira a conta a pagar, na mesma gravação) e "Veio mais alguma coisa na mesma nota" (passa para a janela de
+   vários itens, com este). opc.chegou: "2 de 3" (Chegou tudo: uma compra de cada vez; ao registrar, abre a próxima). opc.em:
    aberta pelo Chegou, com a marca do "Já pedi" que a tela mostrava (se ela sumir com a janela aberta, pergunta antes de gravar). */
 function cadNovaCompra(filamentoId, opc = {}) {
-  if (!S.filamentos.length) { toast('Cadastre um filamento antes de registrar uma compra.'); ir('filamentos'); return; }
+  // sem filamento escolhido (Registrar compra do Painel, Compra da barra do celular, + Nova compra): a janela de vários itens
+  if (!byId('filamentos', filamentoId)) return cadNota([], opc);
   const filamentos = cadPorNome(S.filamentos), vistos = codigosNaTela('compras');   // as compras na tela ao abrir a janela
-  const ini = byId('filamentos', filamentoId) ? filamentoId : filamentos.length === 1 ? filamentos[0].id : '', aberta = Date.now(), mexeu = new Set();
-  let pre = ini ? cadPreCompra(ini) : { u: null, fora: false, fornecedorId: '', pesoG: 1000, valor: '' }, valorConferido = false, outraConfirmada = false;
+  const ini = filamentoId, aberta = Date.now(), mexeu = new Set();
+  let pre = cadPreCompra(ini), valorConferido = false, outraConfirmada = false;
   const pesoDoCampo = form => numTexto((campoDoForm(form, 'pesoG') || {}).value);
   // o peso de agora é outro que o da última (e dá para saber o preço por kg dela)
   const outroPeso = form => { const u = pre.u, g = pesoDoCampo(form); return !!u && num(u.pesoG) > 0 && isFinite(g) && g > 0 && g !== num(u.pesoG); };
@@ -777,14 +945,15 @@ function cadNovaCompra(filamentoId, opc = {}) {
   openForm({
     title: 'Registrar compra de filamento' + (opc.chegou ? ` (${opc.chegou})` : ''),
     saveLabel: 'Registrar compra',
-    foco: 'valor', esperaEnter: 500,          // sem filamento escolhido, Registrar só passa depois de escolher (a lista é obrigatória)
+    foco: 'valor', esperaEnter: 500,
     fields: [
       { k: 'data', label: 'Data da compra', type: 'date' },
-      { k: 'filamentoId', label: 'Filamento', type: 'select', req: true, options: [...(ini ? [] : [['', '— escolha o filamento —']]), ...filamentos.map(f => [f.id, f.nome])] },
+      { k: 'filamentoId', label: 'Filamento', type: 'select', req: true, options: filamentos.map(f => [f.id, f.nome]) },
       { k: 'fornecedorId', label: 'Fornecedor', type: 'select', options: [['', '— sem fornecedor —'], ...cadPorNome(S.fornecedores).map(f => [f.id, f.nome])] },
       { k: 'pesoG', label: 'Peso comprado (g)', type: 'number', req: true, hint: 'Em gramas: 1 kg = 1000' },
       { k: 'valor', label: 'Valor total pago (R$)', type: 'number', req: true, hint: 'Inclua o frete' },
       { k: 'obs', label: 'Observação' },
+      { type: 'html', html: cadPagHTML() + (opc.chegou ? '' : '<button type="button" class="cad-ficha fraca cad-mais-nota" onclick="cadMaisNaNota()">+ Veio mais alguma coisa na mesma nota</button>') },
     ],
     vals: { data: hoje(), filamentoId: ini, fornecedorId: pre.fornecedorId, pesoG: pre.pesoG, valor: pre.valor },
     change: (el, form) => {
@@ -815,14 +984,17 @@ function cadNovaCompra(filamentoId, opc = {}) {
         <div><span>Preço por kg desta compra</span><b>${brl(porKg)}</b></div>
         <div><span>Estoque depois da compra (hoje: ${gramas(est)})</span><b>${gramas(arred(est + g))}</b></div>
         ${fila > 0 ? `<div><span>Depois da fila (ela usa ${gramas(fila)})</span><b class="${depois < 0 ? 'neg' : ''}">${depois >= 0 ? 'sobram ' + gramas(depois) : 'ainda faltam ' + gramas(-depois)}</b></div>` : ''}
-        <div class="tot"><span>Novo preço médio por kg (hoje: ${brl(f.precoKg)})</span><b>${brl(novoPreco)}</b></div>
+        <div class="tot"><span>Novo preço médio por kg (hoje: ${brl(f.precoKg)})</span><b>${brl(novoPreco)}</b></div>${form ? cadPagPrevia(form, valor) : ''}
       </div>` + (g < 50 ? '<p class="aviso txt-sm" style="margin-top:10px">Confira o peso: ele é em gramas (1 kg = 1000).</p>' : '');
     },
-    save: d => {
+    save: (d, form) => {
       if (opc.depois && Date.now() - aberta < 800) return false;       // Chegou tudo: o 2º toque (ou Enter) na anterior não grava esta
       if (!byId('filamentos', d.filamentoId)) { toast('Escolha o filamento comprado.', 'bad'); return false; }
       if (!(d.pesoG > 0)) { toast('Informe o peso comprado, em gramas.', 'bad'); return false; }
       if (!(d.valor >= 0)) { toast('O valor pago não pode ser negativo.', 'bad'); return false; }
+      const pag = cadPagLer(form);
+      if (pag.boleto && !(d.valor > 0)) { toast('No boleto, informe o valor.', 'bad'); return false; }
+      if (pag.boleto && !EH_DATA.test(pag.venc)) { toast('Confira o vencimento do boleto.', 'bad'); return false; }
       // aberta pelo Chegou: o item saiu de A caminho com a janela aberta (o outro aparelho registrou a chegada ou tirou a marca)
       const saiu = opc.em && d.filamentoId === filamentoId && !outraConfirmada ? cadSaiuDoCaminho('fil', filamentoId, opc.em) : null;
       if (saiu) { cadPerguntarChegou(saiu, () => { outraConfirmada = true; FORM.form.requestSubmit(); }, opc); return false; }
@@ -840,23 +1012,42 @@ function cadNovaCompra(filamentoId, opc = {}) {
         return false;
       }
       registrarCompra({ ...d, id });
-      toast('Compra registrada. Estoque e preço médio atualizados.');
+      if (pag.boleto) { cadContaDoBoleto(id, d.valor, pag.venc, d.fornecedorId, f.nome, d.obs); cadExplicarBoleto(cadGrupoAgora(), `esta compra (${gramas(d.pesoG)} de ${f.nome})`); }
+      // no boleto, a frase do boleto no lugar da do estoque: o aviso fica em 2 linhas no celular (no alto, sem tampar botão)
+      toast(pag.boleto ? `Compra registrada. Boleto em Contas a pagar, vence ${dataCurta(pag.venc)}.` : 'Compra registrada. Estoque e preço médio atualizados.');
       if (opc.chegou) cadProximoChegou();
     },
   });
+  FORM.notaDe = { t: 'fil', em: opc.em || '', vistosC: vistos, vistosL: codigosNaTela('lancamentos') };   // "Veio mais": os códigos de quando esta janela abriu
   porValor(FORM.form, pre.valor);
   marcar(FORM.form);
-  cadTocarSeleciona(FORM.form);
+  tocarSeleciona(FORM.form);
 }
+/* Excluir uma compra. A compra registrada no boleto (a conta a pagar nasceu com ela, com o código dela) pergunta se o boleto em aberto
+   sai junto, numa gravação só: assim não sobra boleto de uma compra que não existe. O boleto de uma nota com vários itens leva os outros
+   também: ele fica (a pergunta avisa). */
 function cadExcluirCompra(id) {
   const c = byId('compras', id);
   if (!c) return;
-  const f = byId('filamentos', c.filamentoId);
-  if (!confirmar(`Excluir a compra de ${gramas(c.pesoG)}${f ? ' de ' + f.nome : ''} (${brl(c.valor)}) do dia ${dataBR(c.data)}?\n\n` +
-    'O peso sai do estoque do filamento. O preço médio por kg não é recalculado: se precisar, ajuste em Filamentos.')) return;
-  excluirCompra(c);
-  render();
-  toast('Compra excluída.');
+  const f = byId('filamentos', c.filamentoId), conta = byId('contas', codigoBoleto(c.id));
+  const oQue = `Excluir a compra de ${gramas(c.pesoG)}${f ? ' de ' + f.nome : ''} (${brl(c.valor)}) do dia ${dataBR(c.data)}?`, preco = 'O peso sai do estoque do filamento. O preço médio por kg não é recalculado: se precisar, ajuste em Filamentos.';
+  const excluir = comBoleto => {
+    if (!byId('compras', c.id)) return render();
+    excluirCompra(c);
+    if (comBoleto && byId('contas', conta.id)) excluirConta(conta);
+    render();
+    toast(comBoleto ? 'Compra excluída, e o boleto dela saiu de Contas a pagar.' : 'Compra excluída.');
+  };
+  if (conta && conta.tipo === 'pagar' && !conta.pagoEm) {
+    const so = Math.abs(num(conta.valor) - num(c.valor)) < 0.005;     // o boleto é só desta compra
+    return perguntar('Excluir a compra', `${esc(oQue)} ${preco}<br><br>${so ? `O boleto dela (<b>${brl(conta.valor)}</b>, vence ${esc(dataCurta(conta.vencimento))}) está em Contas a pagar.`
+      : `O boleto da nota dela (<b>${brl(conta.valor)}</b>) leva também os outros itens: ele fica em Contas a pagar. Confira o valor lá.`}`, [
+      ...(so ? [{ rotulo: 'Excluir a compra e o boleto', cls: '', fn: () => excluir(true) }, { rotulo: 'Excluir só a compra', fn: () => excluir(false) }]
+        : [{ rotulo: 'Excluir a compra', cls: '', fn: () => excluir(false) }]),
+      { rotulo: 'Cancelar', foco: true }]);
+  }
+  if (!confirmar(`${oQue}\n\n${preco}`)) return;
+  excluir(false);
 }
 function cadEditarFornecedor(id) {
   const f = id ? byId('fornecedores', id) : null;
@@ -951,7 +1142,8 @@ function cadEditarInsumo(id) {
 /* Repor insumo: a janela de sempre, já preenchida com a quantidade e o valor da última reposição dele (lida do lançamento que a
    reposição grava no Financeiro: ultimaReposicao, em calc.js), como a compra de filamento: mudou a quantidade e o valor ainda é o
    que a janela pôs, ele acompanha pelo preço da última; a última que ficou fora do comum não é repetida. Sem reposição com valor,
-   vem em branco, como sempre foi. opc.chegou: "2 de 3" (Chegou tudo). opc.em: aberta pelo Chegou (ver cadNovaCompra). */
+   vem em branco, como sempre foi. Embaixo, Já pago ou Boleto e "Veio mais alguma coisa na mesma nota", como na compra de filamento.
+   opc.chegou: "2 de 3" (Chegou tudo). opc.em: aberta pelo Chegou (ver cadNovaCompra). */
 function cadReporInsumo(id, opc = {}) {
   const i = byId('insumos', id);
   if (!i) return;
@@ -982,6 +1174,7 @@ function cadReporInsumo(id, opc = {}) {
       { k: 'qtd', label: 'Quantidade comprada (' + un + ')', type: 'number', req: true },
       { k: 'valor', label: 'Valor total pago (R$)', type: 'number', hint: 'Entra no Financeiro como gasto de Insumos e atualiza o custo médio' },
       { k: 'data', label: 'Data', type: 'date' },
+      { type: 'html', html: cadPagHTML() + (opc.chegou ? '' : '<button type="button" class="cad-ficha fraca cad-mais-nota" onclick="cadMaisNaNota()">+ Veio mais alguma coisa na mesma nota</button>') },
     ],
     vals: { data: hoje(), ...(u ? { qtd: u.qtd, valor: fora ? '' : u.valor } : {}) },
     change: (el, form) => {
@@ -992,7 +1185,7 @@ function cadReporInsumo(id, opc = {}) {
       mexeu.add(el.name);
       marcar(form);
     },
-    preview: d => {
+    preview: (d, form) => {
       const a = byId('insumos', id) || i, qtd = num(d.qtd), valor = num(d.valor), un = esc(a.unidade || 'un');
       if (!(qtd > 0)) return '';
       /* mesma conta de reporInsumo (calc.js): o custo médio só muda quando há valor pago */
@@ -1001,14 +1194,17 @@ function cadReporInsumo(id, opc = {}) {
       return (valor > 0 ? cadAvisoValor(valor / qtd, num(a.custo), cadCusto, 'por ' + un) : '') + `<div class="calc">
         ${valor > 0 ? `<div><span>Custo por unidade nesta compra</span><b>${cadCusto(valor / qtd)}</b></div>` : ''}
         <div><span>Estoque depois (hoje: ${nf(a.estoque, 2)} ${un})</span><b>${nf(arred(num(a.estoque) + qtd, 3), 2)} ${un}</b></div>
-        <div class="tot"><span>Custo médio por unidade (hoje: ${cadCusto(a.custo)})</span><b>${cadCusto(novoCusto)}</b></div>
+        <div class="tot"><span>Custo médio por unidade (hoje: ${cadCusto(a.custo)})</span><b>${cadCusto(novoCusto)}</b></div>${form ? cadPagPrevia(form, valor) : ''}
       </div>` + (valor > 0 ? '' : '<p class="hint" style="margin-top:10px">Sem valor pago, o custo médio não muda e nada entra no Financeiro.</p>');
     },
-    save: d => {
+    save: (d, form) => {
       if (opc.depois && Date.now() - aberta < 800) return false;       // Chegou tudo: o 2º toque (ou Enter) na anterior não grava esta
       if (!(d.qtd > 0)) { toast('Informe a quantidade comprada.', 'bad'); return false; }
       const atual = byId('insumos', id);
       if (!atual) { toast('Este insumo não existe mais.', 'bad'); return false; }
+      const pag = cadPagLer(form);
+      if (pag.boleto && !(d.valor > 0)) { toast('No boleto, informe o valor.', 'bad'); return false; }
+      if (pag.boleto && !EH_DATA.test(pag.venc)) { toast('Confira o vencimento do boleto.', 'bad'); return false; }
       // aberta pelo Chegou: o insumo saiu de A caminho com a janela aberta (o outro aparelho registrou a chegada ou tirou a marca)
       const saiu = opc.em && !outraConfirmada ? cadSaiuDoCaminho('ins', id, opc.em) : null;
       if (saiu) { cadPerguntarChegou(saiu, () => { outraConfirmada = true; FORM.form.requestSubmit(); }, opc); return false; }
@@ -1025,13 +1221,15 @@ function cadReporInsumo(id, opc = {}) {
         return false;
       }
       reporInsumo(atual, d.qtd, d.valor, d.data, cod);
-      toast('Reposição registrada.');
+      if (pag.boleto) { cadContaDoBoleto(cod, d.valor, pag.venc, '', atual.nome); cadExplicarBoleto(cadGrupoAgora(), `esta reposição (${nf(d.qtd, 2)} ${un} de ${atual.nome})`); }
+      toast('Reposição registrada.' + (pag.boleto ? ` Boleto em Contas a pagar, vence ${dataCurta(pag.venc)}.` : ''));
       if (opc.chegou) cadProximoChegou();
     },
   });
+  FORM.notaDe = { t: 'ins', id, em: opc.em || '', vistosC: codigosNaTela('compras'), vistosL: vistos };   // "Veio mais": os códigos de quando esta janela abriu
   porValor(FORM.form, u && !fora ? u.valor : '');
   marcar(FORM.form);
-  cadTocarSeleciona(FORM.form);
+  tocarSeleciona(FORM.form);
 }
 function cadExcluirInsumo(id) {
   const i = byId('insumos', id);
@@ -1042,6 +1240,455 @@ function cadExcluirInsumo(id) {
   rm('insumos', id);
   render();
   toast('Insumo excluído.');
+}
+
+/* ---------- Registrar compra: tudo o que chega numa nota (rolos e insumos), à vista ou no boleto ----------
+   Aberta pelo Registrar compra do Painel, pela Compra da barra do celular, pelo + Nova compra e por "Veio mais alguma coisa na mesma
+   nota" (o Comprei, o Repor e o Chegou de uma linha continuam abrindo a janela de um item, já preenchida com a última compra dele, com
+   o cursor no valor). No computador, os materiais ficam ao lado (o que acaba primeiro em cima, como no O que comprar; procurar pelo
+   nome; um clique põe ou tira da nota); no celular, um toque escolhe e "+ veio mais alguma coisa" marca os outros. Cada linha vem com o
+   peso (a quantidade) e o valor da última compra (ultimaCompra, ultimaReposicao); mudou o peso e o valor ainda é o que a janela pôs:
+   ele acompanha, pelo preço da última. Embaixo: o fornecedor (o da última compra do primeiro rolo), Já pago ou Boleto e, em "mudar", a
+   data, o frete da nota (repartido entre as linhas pelo valor de cada uma: comFreteDividido, em calc.js) e a observação. A conta de cada
+   linha é a de sempre (registrarCompra e reporInsumo, com o valor da linha mais a parte dela do frete): o preço médio dá o mesmo de
+   hoje, cada compra guarda precoAntes, estAntes e precoDepois, e o Já pedi de cada item sai sozinho. Valor fora do comum fica em
+   vermelho, linha por linha, e pergunta antes de gravar. Cada linha tem o código fixo de sempre (codigoCompra, codigoReposicao; o frete
+   repartido dá o mesmo valor em qualquer ordem das linhas) e o boleto, o menor código delas (codigoBoleto): os dois aparelhos
+   registrando a mesma nota ficam com uma compra (reposição) por item e uma conta só. À vista, cada linha é uma gravação (um item que o
+   outro aparelho já registrou fica de fora sozinho; o insumo sem valor, que não tem código, vai junto da linha com código de antes
+   dele); no boleto, as linhas e a conta são uma gravação só (entra tudo ou nada). Sem Desfazer: excluir a compra não refaz o preço
+   médio. */
+let cadNotaEst = null, cadNotaMarcou = { k: '', t: 0 };
+const cadNotaCel = () => opNoCelular();
+/* O valor que a janela põe na linha enquanto a pessoa não mexe nele: o da última ou, com outro peso (quantidade), pelo preço da
+   última; '' sem última (ou com a última fora do comum: o valor dela não é repetido). */
+const cadNotaAuto = it => (!it.u || it.fora ? '' : it.uq > 0 && it.q !== it.uq ? cadValorPelaUltima(it.u.valor, it.uq, it.q) : num(it.u.valor));
+const cadNotaAutoTxt = it => { const a = cadNotaAuto(it); return a === '' ? '' : cadDin(a); };
+/* O valor da linha, ou null quando está em branco. */
+const cadNotaValor = it => { const t = String(it.vTxt ?? '').trim(), v = numTexto(t); return t === '' || !isFinite(v) ? null : v; };
+/* Uma linha da nota: o material, o peso (ou a quantidade) e o valor da última compra (reposição) dele. x: o que já vem (q, vTxt, em).
+   O valor que veio em branco (apagado na janela de um item, "Veio mais alguma coisa") continua em branco: não volta o da última. */
+function cadNotaItem(t, id, x = {}) {
+  const fil = t === 'fil', r = byId(cadColDe(t), id);
+  if (!r) return null;
+  const u = fil ? ultimaCompra(id) : ultimaReposicao(r), fora = fil ? compraForaDoComum(u) : reposicaoForaDoComum(u), uq = u ? num(fil ? u.pesoG : u.qtd) : 0;
+  const q = num(x.q) > 0 ? num(x.q) : uq > 0 ? uq : fil ? 1000 : sugestaoCompra(situacaoMaterial('ins', r)).q;
+  const it = { t, id, q, u, uq, fora, em: x.em || '', outro: fil && ![500, 1000, 2000, uq].includes(q), mexeu: false, vTxt: '' };
+  const veio = x.vTxt !== undefined && x.vTxt !== null, dado = veio ? String(x.vTxt).trim() : '', auto = cadNotaAutoTxt(it);
+  if (veio && (dado === '' ? auto !== '' : numTexto(dado) !== numTexto(auto))) { it.vTxt = dado; it.mexeu = true; } else it.vTxt = auto;
+  return it;
+}
+function cadNotaPor(t, id, x) {
+  const e = cadNotaEst, it = cadNotaItem(t, id, x);
+  if (!it) return null;
+  e.itens.push(it);
+  // o fornecedor da nota: o da última compra do primeiro rolo, enquanto a pessoa não escolhe
+  if (t === 'fil' && !e.fornMexeu && !e.forn && it.u && byId('fornecedores', it.u.fornecedorId)) e.forn = it.u.fornecedorId;
+  return it;
+}
+/* lista: [{ t, id, q, vTxt, em }] (o que já vem na nota). opc: { forn, data, obs, pag, venc, mais, vistosC, vistosL } (o que veio da
+   janela de um item, com os códigos que estavam na tela quando ela abriu). */
+function cadNota(lista = [], opc = {}) {
+  if (!S.filamentos.length && !S.insumos.length) { toast('Cadastre um filamento antes de registrar uma compra.'); ir('filamentos'); return; }
+  const usos = new Map(), data = EH_DATA.test(String(opc.data || '')) ? String(opc.data).slice(0, 10) : hoje();
+  S.compras.forEach(c => usos.set(c.fornecedorId, (usos.get(c.fornecedorId) || 0) + 1));
+  cadNotaEst = { itens: [], modo: '', forn: '', fornMexeu: false, fornNovo: null, pag: opc.pag === 'boleto' ? 'boleto' : 'pago', venc: EH_DATA.test(String(opc.venc || '')) ? opc.venc : addDias(data, 28),
+    data, frete: '', obs: String(opc.obs || ''), det: !!opc.obs || data !== hoje(), vistosC: opc.vistosC || codigosNaTela('compras'), vistosL: opc.vistosL || codigosNaTela('lancamentos'),
+    ordemForn: cadPorNome(S.fornecedores).sort((a, b) => (usos.get(b.id) || 0) - (usos.get(a.id) || 0)).map(f => f.id), outra: false, conferido: false, form: null };
+  if (byId('fornecedores', opc.forn)) { cadNotaEst.forn = opc.forn; cadNotaEst.fornMexeu = true; }
+  lista.forEach(x => cadNotaPor(x.t, x.id, x));
+  if (opc.mais && cadNotaCel()) cadNotaEst.modo = 'escolher';
+  openForm({
+    title: 'Registrar compra', saveLabel: 'Registrar compra', esperaEnter: 500,
+    // o total (e o boleto) também no rodapé preso, ao lado do Registrar: com muitos itens, a prévia fica fora da vista
+    extra: '<div class="cad-n-rodape" id="cadNotaRodape" aria-live="polite"></div>',
+    fields: [{ type: 'html', html: '<div id="cadNotaCorpo" class="cad-n-corpo"></div>' }],
+    change: el => cadNotaMudou(el),
+    preview: () => cadNotaPrevia(),
+    save: () => cadNotaSalvar(),
+  });
+  cadNotaEst.form = FORM.form;
+  FORM.form.classList.add('cad-nota');
+  tocarSeleciona(FORM.form);
+  manterCursorNoCampo(FORM.form);
+  cadNotaPintar(true);
+  FORM.sujo = cadNotaEst.itens.length > 0;
+}
+/* As linhas: o nome (e, na prévia, o estoque e o preço médio de antes e de depois), o peso em botões (500 g, 1 kg, 2 kg, o da última e
+   outro) ou a quantidade, e o valor pago, com de onde ele veio ("igual à última"). */
+const cadNotaOrigem = it => {
+  const u = it.u, quando = u ? dataCurta(u.data) : '';
+  // insumo sem valor pago (como na Repor de um item): o custo médio não muda e nada entra no Financeiro, nem no boleto
+  const semValor = it.t === 'ins' && cadNotaValor(it) === null ? 'sem valor pago: o custo médio não muda e nada entra no Financeiro' : '';
+  if (!u) return it.t === 'fil' ? 'primeira compra deste filamento' : semValor;
+  if (it.fora && !it.mexeu) return `<span class="aviso">a última (${brl(u.valor)}, ${quando}) ficou fora do comum: digite o valor</span>`;
+  if (it.mexeu) return [semValor, `última: ${brl(u.valor)} (${quando})`].filter(Boolean).join(' · ');
+  return it.uq > 0 && it.q !== it.uq ? `pelo preço da última (${quando})` : `igual à última (${quando})`;
+};
+function cadNotaLinhaHTML(it, k) {
+  const r = byId(cadColDe(it.t), it.id), fil = it.t === 'fil';
+  if (!r) return '';
+  const m = situacaoMaterial(it.t, r), pesos = [...new Set([500, 1000, 2000, ...(it.uq > 0 && fil ? [it.uq] : [])])].sort((a, b) => a - b);
+  const qtd = fil
+    ? `<div class="cad-n-peso"><span class="rotulo">Peso</span><div class="cad-seg" role="group" aria-label="Peso de ${esc(r.nome)}">${pesos.map(p => `<button type="button" class="${!it.outro && it.q === p ? 'on' : ''}" aria-pressed="${!it.outro && it.q === p}" data-k="${k}" data-g="${p}" data-i="p${k}-${p}" onclick="cadNotaPeso(this)">${gramas(p)}</button>`).join('')}` +
+      `<button type="button" class="${it.outro ? 'on' : ''}" aria-pressed="${it.outro}" data-k="${k}" data-g="0" data-i="p${k}-0" onclick="cadNotaPeso(this)">outro</button></div>${it.outro
+        ? `<input id="cadNQ${k}" class="cad-n-outro" type="text" inputmode="decimal" autocomplete="off" data-num="1" data-k="${k}" data-campo="q" aria-label="Peso de ${esc(r.nome)}, em gramas" placeholder="Peso em gramas" value="${esc(paraCampo(it.q))}">` : ''}</div>`
+    : `<div class="cad-n-qtd"><label for="cadNQ${k}">Quantidade (${esc(r.unidade || 'un')})</label><input id="cadNQ${k}" type="text" inputmode="decimal" autocomplete="off" data-num="1" data-k="${k}" data-campo="q" aria-label="Quantidade de ${esc(r.nome)} (${esc(r.unidade || 'un')})" value="${esc(paraCampo(it.q))}"></div>`;
+  return `<div class="cad-n-it" data-k="${k}"><div class="cad-n-nome"><span>${cadPontoMat(m)}<b>${esc(r.nome)}</b></span><small id="cadNI${k}"></small></div>${qtd}
+    <div class="cad-n-valor"><label for="cadNV${k}">Paguei (R$)</label><input id="cadNV${k}" type="text" inputmode="decimal" autocomplete="off" data-num="1" data-k="${k}" data-campo="v" aria-label="Paguei por ${esc(r.nome)} (R$)"${!it.mexeu && it.u && !it.fora && it.vTxt ? ' class="cad-igual"' : ''} value="${esc(it.vTxt)}"><span class="cad-n-origem" id="cadNO${k}">${cadNotaOrigem(it)}</span></div>
+    <button type="button" class="x cad-n-tira" data-k="${k}" data-i="tira-${k}" aria-label="Tirar ${esc(r.nome)} da nota" onclick="cadNotaTira(this.dataset.k)">✕</button></div>`;
+}
+/* Computador: os materiais ao lado, do que acaba primeiro para o resto (um clique põe ou tira da nota). Os botões "+ os N que estão
+   acabando" e "+ filamento novo" ficam sempre no mesmo lugar (antes eles sumiam no meio da lista ao pôr um item, e a lista pulava
+   embaixo do mouse); a lista é desenhada uma vez, e depois só a marca e os números mudam (cadNotaListaNoLugar). */
+const cadNotaMats = () => { const { todos } = materiaisParaComprar(); return [...todos.filter(m => m.t === 'fil'), ...todos.filter(m => m.t === 'ins')]; };
+const cadNotaMatHTML = m => `${cadPontoMat(m)}<span class="espaco">${esc(m.nome)}</span><b class="num">${cadQtdTxt(m, m.tem)}</b>`;
+/* Os que estão acabando e ainda não estão na nota (o "+ os N"). */
+const cadNotaUrgFora = mats => { const dentro = new Set(cadNotaEst.itens.map(i => i.t + ':' + i.id)); return mats.filter(m => m.t === 'fil' && m.nivel !== 'ok' && !dentro.has('fil:' + m.id)); };
+const cadNotaUrgTxt = n => (n > 1 ? `+ os ${nf(n)} que estão acabando` : n === 1 ? '+ o que está acabando' : 'Já estão todos na nota');
+function cadNotaMateriaisHTML() {
+  const e = cadNotaEst, dentro = new Set(e.itens.map(i => i.t + ':' + i.id)), mats = cadNotaMats();
+  const fils = mats.filter(m => m.t === 'fil'), ins = mats.filter(m => m.t === 'ins'), urg = cadNotaUrgFora(mats).length;
+  const bt = m => { const on = dentro.has(m.t + ':' + m.id); return `<button type="button" class="cad-n-mat n-${m.nivel}${on ? ' on' : ''}" data-t="${m.t}" data-id="${esc(m.id)}" data-i="${m.t}" aria-pressed="${on}" onclick="cadNotaMarcar(this.dataset.t, this.dataset.id)">${cadNotaMatHTML(m)}</button>`; };
+  // "+ os N" existe quando há 2 ou mais acabando (contando os que já estão na nota): ele não some nem aparece ao pôr ou tirar um item
+  const gF = `<div class="cad-n-grupo">Filamentos</div>${fils.filter(m => m.nivel !== 'ok').length > 1 ? `<button type="button" class="cad-n-mat cad-n-todos cad-n-urg" data-i="urg"${urg ? '' : ' disabled'} onclick="cadNotaUrgentes()"><span class="espaco">${cadNotaUrgTxt(urg)}</span></button>` : ''}${fils.map(bt).join('')}` +
+    '<button type="button" class="cad-n-mat cad-n-todos" data-i="fil-novo" onclick="cadNotaFilamentoNovo()"><span class="espaco">+ filamento novo</span></button>';
+  return `<div class="cad-n-mats"><input id="cadNotaQ" type="search" autocomplete="off" aria-label="O que chegou?" placeholder="O que chegou?" oninput="event.stopPropagation(); cadNotaBusca()" onkeydown="cadNotaTeclaBusca(event)">` +
+    `<div class="cad-n-mats-l" data-pal>${gF}${ins.length ? `<div class="cad-n-grupo">Insumos</div>${ins.map(bt).join('')}` : ''}</div></div>`;
+}
+/* A lista ao lado fica parada embaixo do mouse: só a marca (✓), os números e o "+ os N" mudam. Devolve false quando a lista é outra (o
+   outro aparelho cadastrou ou excluiu um material): aí ela é desenhada de novo. Redesenhar a lista a cada clique fazia ela pular e a
+   trava do toque repetido barrar o clique seguinte, no vizinho. */
+function cadNotaListaNoLugar(duo) {
+  const l = $('.cad-n-mats-l', duo), mats = cadNotaMats(), bts = l ? $$('button.cad-n-mat[data-id]', l) : [];
+  if (!l || bts.length !== mats.length || bts.some((b, i) => b.dataset.t !== mats[i].t || b.dataset.id !== mats[i].id)) return false;
+  const dentro = new Set(cadNotaEst.itens.map(i => i.t + ':' + i.id)), urg = $('.cad-n-urg', l), fora = cadNotaUrgFora(mats).length;
+  bts.forEach((b, i) => {
+    const m = mats[i], on = dentro.has(m.t + ':' + m.id), cls = `cad-n-mat n-${m.nivel}${on ? ' on' : ''}`, h = cadNotaMatHTML(m);
+    if (b.className !== cls) b.className = cls;
+    b.setAttribute('aria-pressed', String(on));
+    if (b.innerHTML !== h) b.innerHTML = h;
+  });
+  if (urg) { urg.disabled = !fora; $('.espaco', urg).textContent = cadNotaUrgTxt(fora); }
+  return true;
+}
+/* Celular: escolher em fichas (um toque abre a nota com o item; em "veio mais alguma coisa", marca vários: aí só a marca muda). */
+function cadNotaPaletaHTML() {
+  const e = cadNotaEst, marcar = e.modo === 'escolher', dentro = new Set(e.itens.map(i => i.t + ':' + i.id));
+  if (e.itens.length && !marcar) return '<button type="button" class="cad-ficha fraca cad-n-maiscoisa" onclick="cadNotaEscolher()">+ Veio mais alguma coisa na mesma nota</button>';
+  const { todos } = materiaisParaComprar(), fils = todos.filter(m => m.t === 'fil'), ins = todos.filter(m => m.t === 'ins');
+  const ficha = m => { const on = marcar && dentro.has(m.t + ':' + m.id); return `<button type="button" class="cad-n-ficha n-${m.nivel}${on ? ' on' : ''}" data-t="${m.t}" data-id="${esc(m.id)}" data-i="${m.t}"${marcar ? ` aria-pressed="${on}"` : ''} onclick="${marcar ? 'cadNotaMarcar' : 'cadNotaAdd'}(this.dataset.t, this.dataset.id)">${cadPontoMat(m)}<span>${esc(m.nome)} <small>${cadQtdTxt(m, m.tem)}</small></span></button>`; };
+  return `<div class="cad-n-pal" data-modo="${marcar ? 'escolher' : ''}"><label for="cadNotaQ">${marcar ? 'Marque tudo o que chegou' : 'O que chegou?'}</label><input id="cadNotaQ" type="search" autocomplete="off" placeholder="Toque abaixo ou escreva o nome" oninput="event.stopPropagation(); cadNotaBusca()" onkeydown="cadNotaTeclaBusca(event)">` +
+    `<div class="rotulo">Filamentos</div><div class="cad-n-fichas" data-pal>${fils.map(ficha).join('')}${marcar ? '' : '<button type="button" class="cad-n-ficha fraca" onclick="cadNotaFilamentoNovo()">+ filamento novo</button>'}</div>` +
+    (ins.length ? `<div class="rotulo">Insumos</div><div class="cad-n-fichas" data-pal>${ins.map(ficha).join('')}</div>` : '') + '</div>';
+}
+/* Embaixo das linhas: o fornecedor (com rolo na nota), Já pago ou Boleto, e a data, o frete e a observação. */
+function cadNotaPeHTML() {
+  const e = cadNotaEst, temFil = e.itens.some(i => i.t === 'fil');
+  const forn = !temFil ? '' : `<div class="cad-n-forn"><div class="rotulo">Fornecedor</div><div class="cad-fichas">${e.ordemForn.map(id => byId('fornecedores', id)).filter(Boolean).map(f => { const on = e.forn === f.id && e.fornNovo === null;
+    return `<button type="button" class="cad-ficha${on ? ' on' : ''}" aria-pressed="${on}" data-id="${esc(f.id)}" data-i="fo" onclick="cadNotaForn(this.dataset.id)">${esc(f.nome)}</button>`; }).join('')}${e.fornNovo === null
+    ? '<button type="button" class="cad-ficha fraca" data-i="fo-novo" onclick="cadNotaFornNovo()">+ novo</button>' : `<input id="cadNotaFornNovo" class="cad-n-fornnovo" autocomplete="off" aria-label="Nome do fornecedor novo" placeholder="Nome do fornecedor novo" value="${esc(e.fornNovo)}">`}</div></div>`;
+  const det = e.det ? `<div class="cad-n-det"><div><label for="cadNotaData">Data da compra</label><input id="cadNotaData" name="data" type="date" min="2000-01-01" max="2099-12-31" value="${esc(e.data)}"></div>` +
+    `<div><label for="cadNotaFrete">Frete da nota (R$)</label><input id="cadNotaFrete" name="frete" type="text" inputmode="decimal" autocomplete="off" data-num="1" value="${esc(e.frete)}"></div>` +
+    `<div><label for="cadNotaObs">Observação</label><input id="cadNotaObs" name="obs" autocomplete="off" value="${esc(e.obs)}"></div></div>`
+    : `<button type="button" class="cad-n-mais" onclick="cadNotaDetalhes()">Data: <b>${e.data === hoje() ? 'hoje' : esc(dataBR(e.data))}</b> · frete e observação <u>mudar</u></button>`;
+  return `<div class="cad-n-pe">${forn}${cadPagHTML(e.pag, e.venc, e.data)}${det}</div>`;
+}
+/* Desenha a janela de novo a partir do que está guardado (o que foi digitado fica em cadNotaEst). A lista ao lado (no celular, as
+   fichas de "veio mais alguma coisa") fica parada: só a marca e os números mudam. O cursor fica onde estava (trocarHTML). foco: só ao
+   abrir; no computador, o cursor vai para o valor da primeira linha (selecionado) ou para a busca. No celular o teclado não abre
+   sozinho. */
+function cadNotaPintar(foco) {
+  const e = cadNotaEst, box = $('#cadNotaCorpo');
+  if (!e || !box || !FORM || FORM.form !== e.form) return;
+  const n = e.itens.length, cel = cadNotaCel(), escolhendo = cel && (!n || e.modo === 'escolher');
+  const lista = $('.cad-n-mats-l', box), rol = lista ? lista.scrollTop : 0, busca = ($('#cadNotaQ', box) || {}).value || '';
+  const itens = n ? `<div class="cad-n-itens">${cel ? '' : '<div class="cad-n-cab" aria-hidden="true"><span>O que chegou</span><span>Peso ou quantidade</span><span>Paguei (R$)</span><span></span></div>'}${e.itens.map(cadNotaLinhaHTML).join('')}</div>` : '';
+  let tudo = true;
+  if (!cel) {
+    const dir = (n ? itens + cadNotaPeHTML() : '<div class="empty cad-n-vazio">Escolha ao lado o que chegou.<br>O peso, o valor e o fornecedor vêm da última compra de cada um.</div>') + '<div id="cadNotaPrevia"></div>';
+    const duo = $('.cad-n-duo', box);
+    if (duo && cadNotaListaNoLugar(duo)) { trocarHTML($('.cad-n-dir', duo), dir); tudo = false; }
+    else {
+      trocarHTML(box, `<div class="cad-n-duo">${cadNotaMateriaisHTML()}<div class="cad-n-dir">${dir}</div></div>`);
+      const l = $('.cad-n-mats-l', box);
+      if (l) l.scrollTop = rol;
+    }
+  } else if (escolhendo && e.modo === 'escolher' && cadNotaFichasNoLugar(box)) tudo = false;
+  else trocarHTML(box, escolhendo ? cadNotaPaletaHTML() : itens + cadNotaPaletaHTML() + cadNotaPeHTML());
+  FORM.form.classList.toggle('cad-n-larga', !cel);
+  const bt = $('button[type=submit]', FORM.form), soIns = n > 0 && e.itens.every(i => i.t === 'ins');
+  if (bt) { bt.disabled = !n; bt.textContent = cel && e.modo === 'escolher' ? `Continuar (${nf(n)})` : soIns ? 'Registrar reposição' : 'Registrar compra'; }
+  const q = $('#cadNotaQ', box);
+  if (tudo && busca && q) { q.value = busca; cadNotaBusca(); }
+  FORM.atualizar();
+  if (foco && !('ontouchstart' in window)) { const el = n ? $('#cadNV0', box) : q; if (el) { el.focus(); if (el.select) el.select(); } }
+}
+/* Celular, "veio mais alguma coisa": as fichas ficam paradas embaixo do dedo, só a marca muda (o toque seguinte, num vizinho, vale). */
+function cadNotaFichasNoLugar(box) {
+  const pal = $('.cad-n-pal', box);
+  if (!pal || pal.dataset.modo !== 'escolher') return false;
+  const dentro = new Set(cadNotaEst.itens.map(i => i.t + ':' + i.id));
+  $$('button.cad-n-ficha[data-id]', pal).forEach(b => { const on = dentro.has(b.dataset.t + ':' + b.dataset.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  return true;
+}
+function cadNotaBusca() {
+  const q = $('#cadNotaQ'), t = cadPalavras(q ? q.value : '');
+  $$('#cadNotaCorpo [data-pal] button[data-id]').forEach(b => { b.hidden = !!t.length && !t.every(p => cadNorm(b.textContent).includes(p)); });
+  $$('#cadNotaCorpo [data-pal] .cad-n-grupo, #cadNotaCorpo [data-pal] .cad-n-todos, #cadNotaCorpo [data-pal] .fraca').forEach(b => { b.hidden = !!t.length; });
+}
+/* Enter na busca: o primeiro que aparece e ainda não está na nota entra nela (o Enter nunca tira um item: tirar é no clique ou no ✕).
+   Sem nada escrito, ou com todos os achados já na nota, o cursor vai para o valor da linha (a primeira, ou a do primeiro achado). */
+function cadNotaTeclaBusca(ev) {
+  if (ev.key !== 'Enter') return;
+  ev.preventDefault();
+  if (ev.repeat) return;
+  const q = $('#cadNotaQ'), e = cadNotaEst;
+  if (!q || !q.value.trim()) { const v = $('#cadNV0'); if (v) { v.focus(); v.select(); } return; }
+  const achados = $$('#cadNotaCorpo [data-pal] button[data-id]').filter(x => !x.hidden), naNota = b => !!e && e.itens.some(i => i.t === b.dataset.t && i.id === b.dataset.id);
+  const b = achados.find(x => !naNota(x));
+  if (!b) {
+    const k = achados.length && e ? e.itens.findIndex(i => i.t === achados[0].dataset.t && i.id === achados[0].dataset.id) : -1, v = $('#cadNV' + k);
+    if (v) { q.value = ''; cadNotaBusca(); v.focus(); v.select(); }
+    return;
+  }
+  q.value = '';
+  b.click();
+}
+/* Celular: um toque escolhe e abre a nota com o item. */
+function cadNotaAdd(t, id) {
+  const e = cadNotaEst;
+  if (!e || !FORM || FORM.form !== e.form || e.itens.some(i => i.t === t && i.id === id)) return;
+  if (!cadNotaPor(t, id)) return;
+  FORM.sujo = true;
+  cadNotaPintar();
+  $('#modal').scrollTop = 0;
+}
+/* Botão que põe e tira (o item na nota, o fornecedor): o segundo toque no mesmo, logo em seguida (o toque repetido, o clique duplo), não
+   desfaz o primeiro. Devolve true quando o toque deve ser ignorado. */
+function cadTrocaRepetida(chave) {
+  if (cadNotaMarcou.k === chave && Date.now() - cadNotaMarcou.t < 450) return true;
+  cadNotaMarcou = { k: chave, t: Date.now() };
+  return false;
+}
+/* Põe ou tira da nota. Dois cliques seguidos no mesmo (o toque repetido, o clique duplo) não põem e tiram na hora. */
+function cadNotaMarcar(t, id) {
+  const e = cadNotaEst, chave = t + ':' + id;
+  if (!e || !FORM || FORM.form !== e.form || cadTrocaRepetida(chave)) return;
+  const k = e.itens.findIndex(i => i.t + ':' + i.id === chave);
+  if (k >= 0) e.itens.splice(k, 1); else if (!cadNotaPor(t, id)) return;
+  FORM.sujo = true;
+  cadNotaPintar();
+  if (k < 0) cadNotaFocoValor();
+}
+/* Depois de pôr um item: o cursor vai para o primeiro valor em branco, ou para a busca (dá para continuar escolhendo). Sem rolar a
+   janela: a lista ao lado fica parada embaixo do mouse (o valor que está fora da vista fica para quando a pessoa chegar nele; o
+   cursor vai para a busca). */
+function cadNotaFocoValor() {
+  if ('ontouchstart' in window || cadNotaCel()) return;
+  const v = $$('#cadNotaCorpo .cad-n-valor input').find(x => !x.value.trim()), q = $('#cadNotaQ'), m = $('#modal'), act = $('#modal form .actions');
+  const naVista = el => { const r = el.getBoundingClientRect(), mr = m.getBoundingClientRect(), fundo = Math.min(mr.bottom, act ? act.getBoundingClientRect().top : mr.bottom); return r.top >= mr.top && r.bottom <= fundo; };
+  const el = v && naVista(v) ? v : q;
+  if (el) { try { el.focus({ preventScroll: true }); } catch (err) { el.focus(); } }
+}
+function cadNotaUrgentes() {
+  const e = cadNotaEst;
+  if (!e) return;
+  const dentro = new Set(e.itens.map(i => i.t + ':' + i.id));
+  materiaisParaComprar().todos.filter(m => m.t === 'fil' && m.nivel !== 'ok' && !dentro.has('fil:' + m.id)).forEach(m => cadNotaPor('fil', m.id));
+  FORM.sujo = true;
+  cadNotaPintar();
+  cadNotaFocoValor();
+}
+function cadNotaTira(k) {
+  const e = cadNotaEst;
+  if (!e || !e.itens[Number(k)]) return;
+  e.itens.splice(Number(k), 1);
+  FORM.sujo = true;
+  cadNotaPintar();
+}
+function cadNotaEscolher() { const e = cadNotaEst; if (!e) return; e.modo = 'escolher'; cadNotaPintar(); $('#modal').scrollTop = 0; }
+/* O peso em botões; "outro" abre o campo. Com o valor ainda o que a janela pôs, ele acompanha o peso, pelo preço da última. */
+function cadNotaPeso(el) {
+  const e = cadNotaEst, k = Number(el.dataset.k), it = e && e.itens[k], g = Number(el.dataset.g);
+  if (!it) return;
+  if (g > 0) { it.q = g; it.outro = false; } else it.outro = true;
+  if (!it.mexeu) it.vTxt = cadNotaAutoTxt(it);
+  FORM.sujo = true;
+  cadNotaPintar();
+  if (!g && !('ontouchstart' in window)) { const x = $('#cadNQ' + k); if (x) { x.focus(); x.select(); } }
+}
+function cadNotaForn(id) { const e = cadNotaEst; if (!e || cadTrocaRepetida('fo:' + id)) return; e.forn = e.forn === id && e.fornNovo === null ? '' : id; e.fornMexeu = true; e.fornNovo = null; FORM.sujo = true; cadNotaPintar(); }
+function cadNotaFornNovo() { const e = cadNotaEst; if (!e) return; e.fornNovo = ''; e.fornMexeu = true; FORM.sujo = true; cadNotaPintar(); const x = $('#cadNotaFornNovo'); if (x) x.focus(); }
+function cadNotaDetalhes() { const e = cadNotaEst; if (!e) return; e.det = true; cadNotaPintar(); const x = $('#cadNotaFrete'); if (x && !('ontouchstart' in window)) x.focus(); }
+/* "+ filamento novo": troca esta janela pela do filamento novo. Com itens na nota, pergunta antes (eles sairiam sem gravar). */
+function cadNotaFilamentoNovo() {
+  const e = cadNotaEst, trocar = () => { if (FORM) FORM.sujo = false; fecharModal(); cadNovoFilamento(); };
+  if (!e || !e.itens.length) return trocar();
+  perguntar('Filamento novo', `Esta nota já tem ${cadPlural(e.itens.length, 'item', 'itens')}. Registre a nota antes: cadastrando o filamento novo agora, ela fecha sem gravar.`, [
+    { rotulo: 'Cadastrar o filamento novo', fn: trocar }, { rotulo: 'Voltar à nota', cls: '', foco: true }]);
+}
+/* O que foi digitado vai para cadNotaEst (a janela é desenhada de novo a partir dele). */
+function cadNotaMudou(el) {
+  const e = cadNotaEst;
+  if (!e || !el) return;
+  const it = el.dataset && el.dataset.k !== undefined && el.dataset.campo ? e.itens[Number(el.dataset.k)] : null;
+  if (it && el.dataset.campo === 'q') {
+    it.q = num(el.value);
+    if (!it.mexeu) { it.vTxt = cadNotaAutoTxt(it); const v = $('#cadNV' + el.dataset.k); if (v) { v.value = it.vTxt; validarNumero(v); } }
+  } else if (it && el.dataset.campo === 'v') { it.vTxt = el.value; it.mexeu = numTexto(el.value) !== numTexto(cadNotaAutoTxt(it)) || !it.u; }
+  else if (el.id === 'cadNotaFornNovo') e.fornNovo = el.value;
+  else if (el.name === 'vencimento') e.venc = el.value;
+  else if (el.name === 'data') e.data = el.value;
+  else if (el.name === 'frete') e.frete = el.value;
+  else if (el.name === 'obs') e.obs = el.value;
+  e.itens.forEach((x, k) => {
+    const o = $('#cadNO' + k), v = $('#cadNV' + k);
+    if (o) o.innerHTML = cadNotaOrigem(x);
+    if (v) v.classList.toggle('cad-igual', !x.mexeu && !!x.u && !x.fora && v.value.trim() !== '');
+  });
+}
+/* A conta de cada linha, a mesma de registrarCompra e reporInsumo (média com o que já havia, sem contar estoque negativo), com o valor
+   da linha mais a parte dela do frete (comFreteDividido: a mesma em qualquer ordem das linhas; os centavos que sobram ficam com a de
+   maior valor, desempatada pelo código do material). Duas linhas do mesmo material: a segunda conta com o que a primeira deixou. fora:
+   quantas vezes o preço médio (precoForaDoComum), ou null. Insumo sem valor: a conta de sempre (o custo médio não muda). */
+function cadNotaConta() {
+  const e = cadNotaEst, its = e.itens.filter(i => i.q > 0 && (cadNotaValor(i) !== null || i.t === 'ins') && byId(cadColDe(i.t), i.id));
+  const vals = comFreteDividido(its.map(i => Math.max(0, num(cadNotaValor(i)))), e.frete, its.map(i => i.t + ':' + i.id)), est = new Map(), pr = new Map();
+  return its.map((it, k) => {
+    const r = byId(cadColDe(it.t), it.id), fil = it.t === 'fil', chave = it.t + ':' + it.id, v = vals[k];
+    const e0 = est.has(chave) ? est.get(chave) : num(fil ? r.estoqueG : r.estoque), p0 = pr.has(chave) ? pr.get(chave) : num(fil ? r.precoKg : r.custo), base = Math.max(0, e0);
+    const p1 = fil ? arred((base / 1000 * p0 + v) / ((base + it.q) / 1000), 2) : v > 0 ? arred((base * p0 + v) / (base + it.q), 4) : p0, e1 = arred(e0 + it.q, fil ? 2 : 3);
+    est.set(chave, e1); pr.set(chave, p1);
+    const unit = v / (it.q / (fil ? 1000 : 1));
+    return { it, r, fil, v, unit, p0, p1, e0, e1, fora: fil || v > 0 ? precoForaDoComum(unit, p0) : null };
+  });
+}
+/* A prévia: em cada linha, o estoque e o preço médio de antes e de depois; embaixo, o total (com o frete repartido), o boleto e os
+   avisos (valor fora do comum, peso em gramas, linha sem valor). No computador, ao lado das linhas. */
+function cadNotaPrevia() {
+  const e = cadNotaEst;
+  if (!e || !FORM || FORM.form !== e.form) return '';
+  const cel = cadNotaCel(), alvo = cel ? null : $('#cadNotaPrevia'), rodape = $('#cadNotaRodape', e.form);
+  let h = '';
+  if (rodape) rodape.textContent = '';
+  if (e.itens.length && !(cel && e.modo === 'escolher')) {
+    const cs = cadNotaConta(), faltam = e.itens.filter(i => i.t === 'fil' && cadNotaValor(i) === null).length, pm = (x, v) => (x.fil ? brl(v) : cadCusto(v));
+    e.itens.forEach((it, k) => {
+      const el = $('#cadNI' + k), x = cs.find(y => y.it === it), r = byId(cadColDe(it.t), it.id);
+      if (!el || !r) return;
+      const m = situacaoMaterial(it.t, r);
+      el.innerHTML = x ? `${cadQtdTxt(m, x.e0)} → <b>${cadQtdTxt(m, x.e1)}</b> · ${x.fil ? 'média' : 'custo'} ${pm(x, x.p0)} → <b>${pm(x, x.p1)}</b>${x.fora !== null ? ' · <span class="neg">confira o valor</span>' : ''}`
+        : `tem ${cadQtdTxt(m, m.tem)}${m.fila ? ' · a fila usa ' + cadQtdTxt(m, m.fila) : ''}${m.falta ? ` · <span class="neg">faltam ${cadQtdTxt(m, m.falta)}</span>` : ''}`;
+    });
+    const total = arred(soma(cs, 'v'), 2), kg = soma(cs.filter(x => x.fil), x => x.it.q), fr = Math.max(0, arred(num(e.frete), 2));
+    const avisos = cs.filter(x => x.fora !== null).map(x => `<div class="cad-conf" role="alert"><b>Confira o valor.</b> ${esc(x.r.nome)}: ${cadForaTxt(x.fora, x.fil ? brl(x.unit) + ' por kg' : cadCusto(x.unit) + ' por ' + esc(x.r.unidade || 'un'), pm(x, x.p0))}.</div>`).join('') +
+      (cs.some(x => x.fil && x.it.q < 50) ? '<p class="aviso txt-sm" style="margin-top:10px">Confira o peso: ele é em gramas (1 kg = 1000).</p>' : '');
+    h = avisos + (cs.length ? `<div class="calc cad-n-calc"><div class="tot"><span>Total: ${cadPlural(cs.length, 'item', 'itens')}${kg ? ' · ' + gramas(kg) + ' de filamento' : ''}${fr > 0 ? ` · com ${brl(fr)} de frete repartido` : ''}</span><b>${brl(total)}</b></div>` +
+      (e.pag === 'boleto' ? `<div><span>Fica em Contas a pagar</span><b class="aviso">${brl(total)} · vence ${esc(dataCurta(e.venc)) || '—'}</b></div>` : '') + '</div>' : '') +
+      (faltam ? `<p class="hint">Falta o valor de ${cadPlural(faltam, 'item', 'itens')}.</p>` : '');
+    if (rodape && cs.length) rodape.textContent = `${cadPlural(cs.length, 'item', 'itens')} · ${brl(total)}${e.pag === 'boleto' ? ` · boleto vence ${dataCurta(e.venc) || '—'}` : ''}`;
+  }
+  if (alvo) { alvo.innerHTML = h; return ''; }
+  return h;
+}
+/* O aviso do que não entrou: o outro aparelho registrou um item desta nota pouco antes (o banco recusou só aquele item, com a linha sem
+   valor que ia junto dele; no boleto, a nota inteira). Conta as linhas de cada gravação recusada (g.notaLinhas). */
+function cadExplicarNota(total, boleto) {
+  return recusas => {
+    const gs = [...new Set(recusas.map(x => x.g))], fora = soma(gs, g => (g && g.notaLinhas ? g.notaLinhas : 1)), juntos = gs.flatMap(g => (g && g.notaJuntos) || []);
+    const nomes = cadJuntar(recusas.map(x => descricaoRegistro(x.col, x.d))), existe = recusas.every(x => x.motivo === 'existe');
+    const porque = existe ? `outro aparelho já tinha registrado ${nomes} pouco antes (nada em dobro${juntos.length ? `; ${cadJuntar(juntos)} ${juntos.length === 1 ? 'ficou' : 'ficaram'} de fora junto` : ''})`
+      : `outro aparelho mudou ou excluiu ${nomes} pouco antes`;
+    toast(boleto ? `Nada desta compra foi gravado, nem o boleto: ${porque}. Confira em Compras e registre de novo o que faltar.`
+      : `${fora >= total ? 'Nada desta compra foi gravado' : `${nf(total - fora)} de ${cadPlural(total, 'item', 'itens')} entraram`}: ${porque}.${existe ? '' : ' Confira e registre de novo, se ainda precisar.'}`, 'bad');
+    return true;
+  };
+}
+function cadNotaSalvar() {
+  const e = cadNotaEst;
+  if (!e || !FORM || FORM.form !== e.form) return false;
+  if (e.modo === 'escolher' && cadNotaCel()) { e.modo = ''; cadNotaPintar(); $('#modal').scrollTop = 0; return false; }
+  if (!e.itens.length) { toast('Escolha o que chegou.', 'bad'); return false; }
+  const sumiu = e.itens.filter(i => !byId(cadColDe(i.t), i.id));
+  if (sumiu.length) {                                                   // excluído no outro aparelho com a janela aberta
+    e.itens = e.itens.filter(i => !sumiu.includes(i));
+    cadNotaPintar();
+    toast(`${sumiu.length === 1 ? 'Um item foi excluído' : nf(sumiu.length) + ' itens foram excluídos'} no outro aparelho e ${sumiu.length === 1 ? 'saiu' : 'saíram'} da compra: confira e registre de novo.`, 'bad');
+    return false;
+  }
+  if (e.itens.some(i => !(i.q > 0))) { toast('Confira as quantidades.', 'bad'); return false; }
+  const semValor = e.itens.findIndex(i => i.t === 'fil' && cadNotaValor(i) === null);
+  if (semValor >= 0) { toast('Informe quanto pagou (0 se foi brinde).', 'bad'); const v = $('#cadNV' + semValor); if (v) v.focus(); return false; }
+  if (e.itens.some(i => num(cadNotaValor(i)) < 0) || num(e.frete) < 0) { toast('O valor pago não pode ser negativo.', 'bad'); return false; }
+  const data = EH_DATA.test(String(e.data || '')) ? String(e.data).slice(0, 10) : hoje(), cs = cadNotaConta(), total = arred(soma(cs, 'v'), 2), boleto = e.pag === 'boleto';
+  if (boleto && !(total > 0)) { toast('No boleto, informe o valor.', 'bad'); return false; }
+  if (boleto && !EH_DATA.test(String(e.venc || ''))) { toast('Confira o vencimento do boleto.', 'bad'); return false; }
+  // aberta pelo Chegou: o item saiu de A caminho com a janela aberta (o outro aparelho registrou a chegada ou tirou a marca)
+  const saidos = e.outra ? [] : e.itens.filter(i => i.em).map(i => cadSaiuDoCaminho(i.t, i.id, i.em)).filter(Boolean);
+  if (saidos.length) {
+    const outra = saidos.some(s => s.outra);
+    perguntar('Confira a chegada', esc(saidos.map(s => s.txt).join(' ')) + (outra ? ' Registrar outra compra?' : ' Registrar a compra assim mesmo?'), [
+      { rotulo: outra ? 'Registrar outra' : 'Registrar assim mesmo', fn: () => { e.outra = true; FORM.form.requestSubmit(); } },
+      { rotulo: 'Não registrar', cls: '', foco: true, fn: () => { if (FORM) FORM.sujo = false; fecharForm(); } }]);
+    return false;
+  }
+  // o código fixo de cada linha (o contador pula só o que estava na tela ao abrir a janela; quem confirmou "Registrar outra", também o
+  // que está agora; duas linhas iguais na mesma nota ganham códigos seguidos): a mesma nota salva nos dois aparelhos entra uma vez só
+  const vistosC = new Set(e.outra ? codigosNaTela('compras') : e.vistosC), vistosL = new Set(e.outra ? codigosNaTela('lancamentos') : e.vistosL);
+  const cods = cs.map(x => {
+    const c = x.fil ? codigoCompra({ filamentoId: x.it.id, data, pesoG: x.it.q, valor: x.v }, vistosC) : x.v > 0 ? codigoReposicao(x.it.id, x.it.q, x.v, data, vistosL) : '';
+    if (c) (x.fil ? vistosC : vistosL).add(c);
+    return c;
+  });
+  const ja = cs.filter((x, k) => cods[k] && byId(x.fil ? 'compras' : 'lancamentos', cods[k]));
+  if (ja.length) {
+    toast(`Outro aparelho já registrou ${cadJuntar(ja.map(x => x.r.nome))} enquanto esta janela estava aberta. Nada foi gravado em dobro: tire ${ja.length === 1 ? 'esse item' : 'esses itens'} e registre o resto.`, 'bad');
+    return false;
+  }
+  // valor fora do comum: pergunta antes, com cada linha (depois de ver que nada entrou ainda: não pergunta à toa)
+  const fora = cs.filter(x => x.fora !== null), conferido = e.conferido;
+  e.conferido = false;
+  if (fora.length && !conferido) {
+    const linha = x => `<b>${esc(x.r.nome)}</b> ${x.fora === 0 ? `sem custo (${brl(0)}) faz o preço médio cair (${x.fil ? brl(x.p0) + ' por kg' : cadCusto(x.p0)})` : `a <b>${x.fil ? brl(x.unit) + ' por kg' : cadCusto(x.unit) + ' por ' + esc(x.r.unidade || 'un')}</b> é ${cadVezes(x.fora)} (${x.fil ? brl(x.p0) : cadCusto(x.p0)})`}`;
+    perguntar('Confira o valor', fora.map(linha).join('; ') + '. O valor está certo?', [
+      { rotulo: 'Registrar assim mesmo', fn: () => { e.conferido = true; FORM.form.requestSubmit(); } },
+      { rotulo: 'Corrigir o valor', cls: '', foco: true, fn: () => { const v = $('#cadNV' + e.itens.indexOf(fora[0].it)); if (v) { v.focus(); v.select(); } } }]);
+    return false;
+  }
+  // fornecedor novo (código fixo pelo nome: os dois aparelhos ficam com um só), numa gravação antes da compra
+  let forn = e.fornNovo === null && byId('fornecedores', e.forn) ? e.forn : '';
+  const nomeNovo = e.fornNovo === null ? '' : String(e.fornNovo).trim();
+  if (nomeNovo && cs.some(x => x.fil)) {
+    const igual = S.fornecedores.find(f => cadNorm(f.nome).trim() === cadNorm(nomeNovo));
+    forn = igual ? igual.id : put('fornecedores', { id: codigoLivre('fornecedores', 'fo-' + (cadNorm(nomeNovo).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'x') + '-'), nome: nomeNovo, contato: '', obs: '' }, { seExistir: 'ignorar' }).id;
+    novoGrupo();
+  }
+  // à vista, cada linha entra (ou volta) sozinha, na ordem da nota; a linha sem código (insumo sem valor pago: nada vai para o
+  // Financeiro) vai na gravação da linha com código de antes dela (ou da primeira, se vier antes de todas): a mesma nota salva nos dois
+  // aparelhos não soma esse estoque duas vezes. No boleto, as linhas e a conta são uma gravação só (entra tudo ou nada)
+  const marca = marcaDesfazer(), primeiraComCodigo = cods.findIndex(Boolean);
+  cs.forEach((x, k) => {
+    if (!boleto && k && (primeiraComCodigo < 0 || (cods[k] && k !== primeiraComCodigo))) novoGrupo();
+    if (x.fil) registrarCompra({ id: cods[k], data, filamentoId: x.it.id, fornecedorId: forn, pesoG: x.it.q, valor: x.v, obs: e.obs });
+    else reporInsumo(byId('insumos', x.it.id), x.it.q, x.v, data, cods[k]);
+    if (grupoAtual) {                                                   // as linhas de cada gravação (o aviso do que não entrou conta assim)
+      grupoAtual.notaLinhas = (grupoAtual.notaLinhas || 0) + 1;
+      if (!cods[k] && !boleto && primeiraComCodigo >= 0) grupoAtual.notaJuntos = [...(grupoAtual.notaJuntos || []), x.r.nome];
+    }
+    cadFicaNoLugar(x.it.t, x.it.id);
+  });
+  // o boleto leva o menor código das linhas: não depende da ordem em que elas foram escolhidas (os dois aparelhos chegam à mesma conta)
+  if (boleto) cadContaDoBoleto(cods.filter(Boolean).sort()[0], total, e.venc, forn, cs.length === 1 ? cs[0].r.nome : cadPlural(cs.length, 'item', 'itens'), cs.map(x => `${x.r.nome}: ${x.fil ? gramas(x.it.q) : nf(x.it.q, 2) + ' ' + (x.r.unidade || 'un')}`).join('; '));
+  const grupos = FILA.filter(g => g.n > marca && g.ops.size), explicar = cadExplicarNota(cs.length, boleto);
+  grupos.forEach(g => { g.explicar = explicar; });
+  const um = cs.length === 1 ? cs[0] : null;
+  // no boleto, a frase do boleto no lugar da do estoque: o aviso fica em 2 linhas no celular (no alto, sem tampar botão). Ele acompanha
+  // todas as gravações da nota: se uma delas for recusada, ele some (fica só o aviso do que não entrou)
+  const t = toast((um ? `${um.r.nome}: agora tem ${um.fil ? gramas(um.e1) : nf(um.e1, 2) + ' ' + (um.r.unidade || 'un')}.` : `Compra registrada: ${cadPlural(cs.length, 'item', 'itens')}, ${brl(total)}.${boleto ? '' : ' Estoque e preço médio atualizados.'}`) +
+    (boleto ? ` Boleto em Contas a pagar, vence ${dataCurta(e.venc)}.` : ''));
+  if (t && grupos.length) t._grupos = grupos;
+  cadNotaEst = null;
 }
 
 /* ---------- O que comprar (Painel e Compras) ----------
@@ -1061,8 +1708,6 @@ const cadBtnMat = (rotulo, fn, m, cls = 'ghost', em = '') =>
 /* Chegou leva a marca do "Já pedi" que a tela mostra: se o item já saiu de A caminho quando o clique chega (o outro aparelho
    registrou a chegada e esta tela ainda não redesenhou), pergunta antes de abrir a compra. */
 const cadBtnChegouMat = m => cadBtnMat('Chegou', 'cadComprei', m, 'ghost', m.pedido ? m.pedido.em : '');
-/* Chegou na linha da tabela (Filamentos e Insumos), com a marca vista na tela, como na lista O que comprar. */
-const cadBtnChegou = (t, r) => `<button type="button" class="btn ghost sm" data-t="${t}" data-id="${esc(r.id)}" data-em="${esc(r.pedidoEm)}" onclick="cadComprei(this.dataset.t, this.dataset.id, this.dataset.em)">Chegou</button>`;
 /* Acertar na linha (Peças prontas): à vista no computador e no cartão do celular, onde o próprio número do estoque também abre o
    Acertar. Espera 1 s quando o outro aparelho mudou a lista (op-acao). */
 const cadBtnAcertar = (t, id) => `<button type="button" class="btn ghost sm cad-acertar op-acao" data-t="${t}" data-id="${esc(id)}" onclick="cadAcertar(this.dataset.t, this.dataset.id)">Acertar</button>`;
@@ -1342,7 +1987,7 @@ function cadAcertar(t, id) {
       avisoDesfazer(`${a.nome}: agora tem ${txt(novo)}.`, marca, () => cadDesfazerAcerto(t, id, novo, atual));
     },
   });
-  cadTocarSeleciona(FORM.form);
+  tocarSeleciona(FORM.form);
   // no celular o teclado numérico abre direto, com o número selecionado: é o único campo, e digitar troca o número (sem isso, o
   // toque punha o cursor no meio dos dígitos e "1275" virava "1287075")
   if ('ontouchstart' in window) { const el = campoDoForm(FORM.form, 'novo'); if (el) { el.focus(); el.select(); } }

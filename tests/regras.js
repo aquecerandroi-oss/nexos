@@ -1607,11 +1607,14 @@
     ok('Comprei: filamento sem compra anterior abre como sempre (1 kg, valor em branco, sem fornecedor)', c3('pesoG').value === '1000' && c3('valor').value === '' && c3('fornecedorId').value === '' &&
       !$$('#modal .cad-igual').length && document.activeElement === c3('valor'), [c3('pesoG').value, c3('valor').value, c3('fornecedorId').value]);
     if (FORM) FORM.sujo = false; fecharModal();
-    cadNovaCompra();                                                  // Registrar compra, sem filamento escolhido
-    const c4 = k => campoDoForm($('#modal form'), k), vazio = c4('valor').value === '' && !$$('#modal .cad-igual').length;
-    c4('filamentoId').value = 'e3-preto'; c4('filamentoId').dispatchEvent(new Event('input', { bubbles: true }));
-    ok('Comprei: Registrar compra sem filamento escolhido abre com o valor em branco (como sempre); escolher o filamento traz a última compra dele', vazio && c4('valor').value === '104,50' &&
-      c4('fornecedorId').value === 'e3-fo1' && c4('valor').classList.contains('cad-igual'), [vazio, c4('valor').value, c4('fornecedorId').value]);
+    // Registrar compra, sem filamento escolhido: desde a versão 21, a janela de vários itens (nada vem escolhido; escolher o filamento
+    // traz a linha dele com a última compra)
+    cadNovaCompra();
+    const vazio = !$$('#modal .cad-n-it').length && !$$('#modal .cad-igual').length;
+    cadNotaMarcar('fil', 'e3-preto');
+    const v4 = $('#modal #cadNV0');
+    ok('Comprei: Registrar compra sem filamento escolhido abre com o valor em branco (como sempre); escolher o filamento traz a última compra dele', vazio && !!v4 && v4.value === '104,50' &&
+      cadNotaEst.forn === 'e3-fo1' && v4.classList.contains('cad-igual'), [vazio, v4 && v4.value, cadNotaEst && cadNotaEst.forn]);
   });
   await tenta(['Comprei: valor fora do comum (1045 no lugar de 104,50) aparece em vermelho antes de gravar ("10 vezes o preço médio")',
     'Comprei: valor fora do comum pergunta ao salvar, com o cursor em "Corrigir o valor"; nada é gravado até a resposta',
@@ -2253,7 +2256,8 @@
     for (const b of at) { b.click(); await pausa(80); janelas.push(titulo35()); fechar35(); }
     ok('Painel: os 6 botões grandes no alto (Nova ordem, Vender, Registrar compra, Acertar estoque, Novo orçamento, Lançar gasto), cada um com a janela de sempre',
       fns === "ordem=opNovaOrdem()=Nova ordem | vender=comVender()=Vender | comprei=cadNovaCompra()=Registrar compra | acertar=cadAcertarEscolher()=Acertar estoque | orcamento=comEditarOrcamento()=Novo orçamento | gasto=gesNovoLancamento('gasto')=Lançar gasto" &&
-      janelas.join(' | ') === 'Nova ordem de produção | Vender: o que saiu? | Registrar compra de filamento | Acertar estoque | Novo orçamento | Novo gasto' &&
+      // desde a versão 21, Registrar compra abre a janela de vários itens (cadNovaCompra() sem filamento)
+      janelas.join(' | ') === 'Nova ordem de produção | Vender: o que saiu? | Registrar compra | Acertar estoque | Novo orçamento | Novo gasto' &&
       at[0].compareDocumentPosition($('#op-agora', d)) === Node.DOCUMENT_POSITION_FOLLOWING, { fns, janelas });
     const mes = txt35($('.op-head .op-mes', d)), rv = resumoVendas(vendasDoMes(mesAtual()));
     ok('Painel: os números do mês pequenos no alto (faturamento e lucro); os 4 cartões, as Metas e as Últimas vendas continuam embaixo',
@@ -2636,14 +2640,15 @@
     ok('Produção: o "+N" da faixa Produzir diz o nome inteiro do produto ao parar o mouse (na faixa estreita o nome aparece cortado)', !!b && /^Criar ordem: 12× Bola de Natal personalizada E5\./.test(b.title), b && b.title);
   });
   await tenta(['Registrar compra sem filamento escolhido: a lista começa em "escolha o filamento" (obrigatória, sem marcar o primeiro do alfabeto), e escolher qualquer um, até o primeiro, preenche a janela com a última compra dele'], async () => {
+    // desde a versão 21, a janela de vários itens: nada vem marcado (nem o primeiro do alfabeto) e Registrar não vale sem escolher
     cadNovaCompra();
-    const f = $('#modal form'), sel = campoDoForm(f, 'filamentoId'), antes = { v: sel.value, vazia: !!sel.querySelector('option[value=""]'), obrig: sel.required };
+    const f = $('#modal form'), antes = { marcados: $$('#modal .cad-n-mat.on').length, linhas: $$('#modal .cad-n-it').length, bloqueado: !!($('button[type=submit]', f) || {}).disabled };
     const primeiro = cadPorNome(S.filamentos)[0].id;
-    sel.value = primeiro; sel.dispatchEvent(new Event('input', { bubbles: true }));
-    const depois = { id: primeiro, peso: campoDoForm(f, 'pesoG').value, valor: campoDoForm(f, 'valor').value, forn: campoDoForm(f, 'fornecedorId').value };
+    cadNotaMarcar('fil', primeiro);
+    const it = (cadNotaEst && cadNotaEst.itens[0]) || {}, depois = { id: it.id, peso: it.q, valor: ($('#modal #cadNV0') || {}).value, forn: cadNotaEst && cadNotaEst.forn };
     fechar35();
     ok('Registrar compra sem filamento escolhido: a lista começa em "escolha o filamento" (obrigatória, sem marcar o primeiro do alfabeto), e escolher qualquer um, até o primeiro, preenche a janela com a última compra dele',
-      antes.v === '' && antes.vazia && antes.obrig && depois.id === 'e5-abs' && depois.peso === '500' && depois.valor === '45,00' && depois.forn === 'e5-fo', { antes, depois });
+      antes.marcados === 0 && antes.linhas === 0 && antes.bloqueado && depois.id === 'e5-abs' && depois.peso === 500 && depois.valor === '45,00' && depois.forn === 'e5-fo', { antes, depois });
   });
   await tenta(['Peças prontas: com a busca valendo, a linha Total sai (ela somava também as peças escondidas pela busca)'], async () => {
     await tela35('vendas');
@@ -2736,6 +2741,789 @@
   });
   chaves35.forEach(k => localStorage.removeItem(k));
   guardadas35b.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v); });
+  window.confirm = confirmarDeVerdade;
+  await carregarTudo();
+
+  // 36. versão 21, etapa 5: janelas que pedem menos. Uma parte pronta ou com defeito (uma gravação só, que confere a versão da ordem: as
+  // boas no estoque, as com defeito em Falhas, o que falta na mesma ordem, com Desfazer); Registrar compra com vários itens, frete
+  // repartido e Boleto (a conta a pagar na mesma gravação; o preço médio igual ao da versão 20 em 300 notas sorteadas; a mesma nota nos
+  // dois aparelhos entra uma vez); o filamento novo já com a primeira compra (uma gravação só); a Nova ordem que ajuda a decidir
+  // (produtos em botões, atalhos, quando fica pronta, o material contando a fila, Passar na frente) e as manutenções registradas juntas.
+  // Banco limpo; o "outro PC" grava no banco local da demonstração (outroPC) e, quando a mudança "chega" aqui, entra como pelo canal ao
+  // vivo (chegar35b). seqGrupo conta as gravações (grupos) que uma ação fez.
+  for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
+  localStorage.removeItem(DEMO_KEY);
+  await carregarTudo(); await tela35('painel'); limparAvisos();
+  window.confirm = () => true;
+  let n36 = 1300;
+  const doOutro36 = (ops, chega = true) => { outroPC([{ n: ++n36, ops }]); if (chega) ops.forEach(op => chegar35b(op.c, op.i)); };
+  const enviar36 = async () => { $('#modal form').requestSubmit(); await pausa(80); await assenta35(); await pausa(120); };
+  const campo36 = (k, v) => { const el = campoDoForm($('#modal form'), k); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+  // o frete repartido como no exemplo (pelo valor de cada linha; sem valor nenhum, em partes iguais), com os centavos que sobram (ou
+  // passam) do arredondamento na linha de maior valor, desempatada pela chave (o código do material), nunca numa linha sem valor e sem
+  // deixar linha negativa: desde a correção da revisão, a mesma nota dá o mesmo valor em cada item em qualquer ordem das linhas
+  const repartido36 = (vals, frete, chaves = []) => {
+    if (!frete) return vals.map(v => arred(v, 2));
+    const t = [...vals].sort((a, b) => a - b).reduce((a, b) => a + b, 0), c = vals.map(v => Math.round(arred(t > 0 ? frete * v / t : frete / vals.length, 2) * 100));
+    const ch = k => String(chaves[k] ?? ''), quem = vals.map((v, k) => k).filter(k => !(t > 0) || vals[k] > 0).sort((a, b) => (vals[b] - vals[a]) || (ch(a) < ch(b) ? -1 : ch(a) > ch(b) ? 1 : 0) || a - b);
+    let s = Math.round(frete * 100) - c.reduce((a, b) => a + b, 0);
+    if (s > 0) c[quem[0]] += s;
+    while (s < 0) { let tirou = false; for (const k of quem) if (s < 0 && c[k] > 0) { c[k]--; s++; tirou = true; } if (!tirou) break; }
+    return vals.map((v, k) => arred(v + c[k] / 100, 2));
+  };
+  put('fornecedores', { id: 'e6-fo', nome: 'Voolt E6', contato: '', obs: '' }); put('fornecedores', { id: 'e6-fo2', nome: '3D Lab E6', contato: '', obs: '' });
+  const fil36 = (id, nome, precoKg, estoqueG, extra = {}) => put('filamentos', { id, nome, tipo: 'PLA', cor: '#444444', precoKg, estoqueG, ...extra });
+  fil36('e6-preto', 'PLA Preto E6', 104, 165); fil36('e6-branco', 'PLA Branco E6', 98, 1840); fil36('e6-verde', 'PLA Verde E6', 101, 1410);
+  fil36('e6-dour', 'PLA Dourado E6', 139, 418, { pedidoEm: ha(60), pedidoPor: 'Ana', pedidoN: 9 }); fil36('e6-roxo', 'PLA Roxo E6', 120, 50);
+  put('insumos', { id: 'e6-cx', nome: 'Caixa E6', unidade: 'un', custo: 2.1, estoque: 37, minimo: 15 });
+  put('insumos', { id: 'e6-arg', nome: 'Argola E6', unidade: 'un', custo: 0.18, estoque: 140, minimo: 50 });
+  const comp36 = (id, dias, f, fo, g, v) => put('compras', { id, data: addDias(hoje(), -dias), filamentoId: f, fornecedorId: fo, pesoG: g, valor: v, precoKg: v / (g / 1000), obs: '', criadoEm: ha(dias * 1440) });
+  comp36('e6-c1', 21, 'e6-preto', 'e6-fo', 1000, 104.5); comp36('e6-c2', 16, 'e6-branco', 'e6-fo', 1000, 98); comp36('e6-c3', 40, 'e6-verde', 'e6-fo2', 1000, 101); comp36('e6-c4', 25, 'e6-dour', 'e6-fo2', 1000, 139);
+  put('lancamentos', { id: 'e6-l1', data: addDias(hoje(), -12), tipo: 'gasto', categoria: 'Insumos', descricao: 'Reposição: Caixa E6 (50 un)', valor: 105, fixo: false, criadoEm: ha(12 * 1440), insumoId: 'e6-cx', qtd: 50, custoAntes: 2.1 });
+  put('clientes', { id: 'e6-cli', nome: 'Padaria E6', telefone: '', email: '', cidade: '', obs: '' });
+  const prod36 = (id, nome, estoque, estoqueMinimo, mats, ins, horas, extra = {}) => put('produtos', { id, nome, estoque, estoqueMinimo, materiais: mats.map(([filamentoId, pesoG]) => ({ filamentoId, pesoG })),
+    insumos: ins.map(([insumoId, qtd]) => ({ insumoId, qtd })), horas, maoObra: [], precos: { direta: 30 }, ...extra });
+  prod36('e6-chave', 'Chaveiro E6', 22, 0, [['e6-preto', 9], ['e6-branco', 3]], [['e6-arg', 1]], 0.6);
+  prod36('e6-arv', 'Árvore E6', 3, 0, [['e6-verde', 95], ['e6-dour', 14]], [['e6-cx', 1]], 4.6);
+  prod36('e6-noel', 'Noel E6', 9, 6, [['e6-branco', 26]], [], 4.1, { acabamento: true, etapasAcabamento: 'pintar' });
+  prod36('e6-bola', 'Bola E6', 0, 12, [['e6-dour', 22]], [], 1.3);
+  prod36('e6-lua', 'Lua E6', 2, 0, [['e6-roxo', 40]], [], 2);
+  const ord36 = (id, produtoId, qtd, ordem, extra = {}) => put('ordens', { id, produtoId, qtd, status: 'fila', data: addDias(hoje(), -2), prazo: '', clienteId: '', obs: '', criadoEm: ha(120), ordem, ...extra });
+  ord36('e6-o1', 'e6-chave', 20, 501, { status: 'imprimindo', inicio: ha(180), prazo: hoje(), clienteId: 'e6-cli', obs: 'logo da padaria' });
+  ord36('e6-o2', 'e6-arv', 4, 502); ord36('e6-o3', 'e6-lua', 1, 503);
+  for (let i = 1; i <= 3; i++) ord36('e6-h' + i, 'e6-noel', 2 + i, 0, { status: 'concluido', fim: addDias(hoje(), -i), consumo: [], custoUnit: 5 });
+  put('manutItens', { id: 'e6-m1', nome: 'Limpar a mesa E6', intervaloH: 50, ultimaH: horimetro() - 57 });
+  put('manutItens', { id: 'e6-m2', nome: 'Lubrificar E6', intervaloH: 200, ultimaH: horimetro() - 176 });
+  put('manutItens', { id: 'e6-m3', nome: 'Correias E6', intervaloH: 300, ultimaH: horimetro() - 10 });
+  await pausa(300); await assenta35();
+  await tenta(['Uma parte: o botão fica na ordem que imprime (de mais de uma peça), entre o Concluir e o Falhou, e espera 1 s como os outros botões do bloco (op-acao)',
+    'Uma parte: a janela abre com "Saíram boas" = todas (o cursor nela, no computador), "Com defeito" = 0 e o motivo escondido (sem defeito, nada de falha)',
+    'Uma parte: o + de "Com defeito" tira uma das boas e mostra o motivo em botões, como no Falhou, com "Outro" já marcado'], async () => {
+    await tela35('producao');
+    const sec = $('#op-imp .op-sec'), bts = sec ? $$('button', sec) : [], rot = bts.map(txt35), parte = bts.find(b => txt35(b) === 'Uma parte');
+    ok('Uma parte: o botão fica na ordem que imprime (de mais de uma peça), entre o Concluir e o Falhou, e espera 1 s como os outros botões do bloco (op-acao)',
+      !!parte && rot.join('|') === 'Só concluir|Uma parte|Falhou' && parte.classList.contains('op-acao') && parte.getAttribute('onclick') === 'opUmaParte(this.dataset.id)' && parte.dataset.id === 'e6-o1', rot);
+    opUmaParte('e6-o1');
+    const f = $('#modal form'), boas = campoDoForm(f, 'boas'), ruins = campoDoForm(f, 'ruins'), mot = $('#op-parte-motivo', f);
+    ok('Uma parte: a janela abre com "Saíram boas" = todas (o cursor nela, no computador), "Com defeito" = 0 e o motivo escondido (sem defeito, nada de falha)',
+      titulo35() === 'Uma parte: 20× Chaveiro E6' && boas.value === '20' && ruins.value === '0' && !!mot && mot.hidden && document.activeElement === boas && boas.selectionEnd === 2,
+      { t: titulo35(), boas: boas.value, ruins: ruins.value, ativo: document.activeElement && document.activeElement.name });
+    opPartePasso('ruins', 1);
+    const on = $$('.op-chip.on', mot).map(txt35);
+    ok('Uma parte: o + de "Com defeito" tira uma das boas e mostra o motivo em botões, como no Falhou, com "Outro" já marcado',
+      boas.value === '19' && ruins.value === '1' && !mot.hidden && $$('.op-chip', mot).length === opMotivos.length && on.join() === 'Outro' && campoDoForm(f, 'motivo').value === 'Outro', { boas: boas.value, ruins: ruins.value, on });
+  });
+  await tenta(['Uma parte: 5 de 20 prontas, numa gravação só: 5 peças no estoque (o material só delas, com a argola), e 15 continuam imprimindo na mesma ordem, com o mesmo prazo, cliente e observação',
+    'Uma parte: sem defeito, nenhuma falha é gravada (nada de falha de 0 g)',
+    'Uma parte: Desfazer volta tudo como estava (o banco fica igual ao de antes)'], async () => {
+    await tela35('producao'); await assenta35();
+    const antes = bancoTexto(), p0 = noBanco('produtos', 'e6-chave').estoque, preto0 = noBanco('filamentos', 'e6-preto').estoqueG, branco0 = noBanco('filamentos', 'e6-branco').estoqueG, arg0 = noBanco('insumos', 'e6-arg').estoque;
+    const falhas0 = linhas32(d => 'gramas' in d && 'motivo' in d).length;
+    opUmaParte('e6-o1');
+    campo36('boas', 5);
+    const s0 = seqGrupo;
+    await enviar36();
+    const grupos = seqGrupo - s0, o = noBanco('ordens', 'e6-o1') || {}, novas = linhas32(d => d.produtoId === 'e6-chave' && d.status === 'concluido' && d.id !== 'e6-o1').map(l => l.d);
+    ok('Uma parte: 5 de 20 prontas, numa gravação só: 5 peças no estoque (o material só delas, com a argola), e 15 continuam imprimindo na mesma ordem, com o mesmo prazo, cliente e observação',
+      grupos === 1 && !$('#modal.open') && noBanco('produtos', 'e6-chave').estoque === p0 + 5 && noBanco('filamentos', 'e6-preto').estoqueG === preto0 - 45 && noBanco('filamentos', 'e6-branco').estoqueG === branco0 - 15 &&
+      noBanco('insumos', 'e6-arg').estoque === arg0 - 5 && o.qtd === 15 && o.status === 'imprimindo' && Date.now() - Date.parse(o.inicio) < 60000 && o.prazo === hoje() && o.clienteId === 'e6-cli' && o.obs === 'logo da padaria' &&
+      novas.length === 1 && novas[0].qtd === 5 && novas[0].clienteId === 'e6-cli' && novas[0].prazo === hoje() && novas[0].obs === 'logo da padaria' && soma(novas[0].consumo, 'g') === 60,
+      { grupos, o, novas, est: noBanco('produtos', 'e6-chave').estoque, p0 });
+    ok('Uma parte: sem defeito, nenhuma falha é gravada (nada de falha de 0 g)', linhas32(d => 'gramas' in d && 'motivo' in d).length === falhas0 && !linhas32(d => d.ordemId === 'e6-o1').length,
+      linhas32(d => d.ordemId === 'e6-o1').map(l => l.d));
+    desfazer33();
+    await pausa(300); await assenta35();
+    ok('Uma parte: Desfazer volta tudo como estava (o banco fica igual ao de antes)', bancoTexto() === antes && avisos32().some(t => /^Desfeito: a ordem voltou como estava/.test(t)), avisos32());
+  });
+  await tenta(['Uma parte: 1 com defeito de 4 (2 cores) e o resto para a fila: 3 peças no estoque, uma falha só (os 2 filamentos, com o motivo escolhido e o código fixo de cada um), a contagem de falhas da ordem sobe 1 e 1 peça volta para a fila',
+    'Uma parte: o material sai só das peças que saíram, como a regra de sempre conta (as boas pelo Concluir, com a caixa; a com defeito pela falha, só o filamento)'], async () => {
+    // a Árvore (4 peças) passa a imprimir no lugar do Chaveiro
+    concluirOrdem(byId('ordens', 'e6-o1')); novoGrupo(); iniciarOrdem(byId('ordens', 'e6-o2')); novoGrupo();
+    await pausa(300); await assenta35(); await tela35('producao');
+    const p0 = noBanco('produtos', 'e6-arv').estoque, verde0 = noBanco('filamentos', 'e6-verde').estoqueG, dour0 = noBanco('filamentos', 'e6-dour').estoqueG, cx0 = noBanco('insumos', 'e6-cx').estoque;
+    opUmaParte('e6-o2');
+    opPartePasso('ruins', 1);
+    opChipMotivo($$('#op-parte-motivos .op-chip').find(b => b.dataset.v === 'Entupimento'));
+    opParteResto($$('#op-parte-resto .op-chip').find(b => b.dataset.v === 'fila'));
+    const s0 = seqGrupo;
+    await enviar36();
+    const fs = linhas32(d => d.ordemId === 'e6-o2').map(l => l.d).sort((a, b) => (a.evento ? 1 : 0) - (b.evento ? 1 : 0)), o = noBanco('ordens', 'e6-o2') || {};
+    ok('Uma parte: 1 com defeito de 4 (2 cores) e o resto para a fila: 3 peças no estoque, uma falha só (os 2 filamentos, com o motivo escolhido e o código fixo de cada um), a contagem de falhas da ordem sobe 1 e 1 peça volta para a fila',
+      seqGrupo - s0 === 1 && noBanco('produtos', 'e6-arv').estoque === p0 + 3 && fs.length === 2 && fs[0].filamentoId === 'e6-verde' && fs[0].gramas === 95 && fs[1].filamentoId === 'e6-dour' && fs[1].gramas === 14 &&
+      fs.every(x => x.motivo === 'Entupimento' && x.data === hoje()) && !fs[0].evento && fs[1].evento === fs[0].id && fs[0].id === 'fa-e6-o2-e6-verde-0' && fs[1].id === 'fa-e6-o2-e6-dour-0' &&
+      o.falhas === 1 && falhasDaOrdem(byId('ordens', 'e6-o2')) === 1 && o.qtd === 1 && o.status === 'fila' && !o.inicio, { grupos: seqGrupo - s0, fs, o });
+    ok('Uma parte: o material sai só das peças que saíram, como a regra de sempre conta (as boas pelo Concluir, com a caixa; a com defeito pela falha, só o filamento)',
+      noBanco('filamentos', 'e6-verde').estoqueG === verde0 - 95 * 4 && noBanco('filamentos', 'e6-dour').estoqueG === dour0 - 14 * 4 && noBanco('insumos', 'e6-cx').estoque === cx0 - 3,
+      { verde: [verde0, noBanco('filamentos', 'e6-verde').estoqueG], dour: [dour0, noBanco('filamentos', 'e6-dour').estoqueG], cx: [cx0, noBanco('insumos', 'e6-cx').estoque] });
+  });
+  await tenta(['Uma parte: "Não vou fazer": a ordem fica só com as boas e é concluída (o que falta não é feito, e nenhuma ordem nova nasce)',
+    'Uma parte: ordem gravada pela versão 15 (sem falhas, evento, consumo nem código) funciona sem erro e sem conta errada'], async () => {
+    ord36('e6-o4', 'e6-chave', 10, 510, { status: 'imprimindo', inicio: ha(60) });
+    await pausa(300); await assenta35(); await tela35('producao');
+    const p0 = noBanco('produtos', 'e6-chave').estoque, preto0 = noBanco('filamentos', 'e6-preto').estoqueG, n0 = linhas32(d => d.produtoId === 'e6-chave').length;
+    opUmaParte('e6-o4');
+    campo36('boas', 6);
+    opParteResto($$('#op-parte-resto .op-chip').find(b => b.dataset.v === 'nao'));
+    await enviar36();
+    const o = noBanco('ordens', 'e6-o4') || {};
+    ok('Uma parte: "Não vou fazer": a ordem fica só com as boas e é concluída (o que falta não é feito, e nenhuma ordem nova nasce)',
+      o.status === 'concluido' && o.qtd === 6 && noBanco('produtos', 'e6-chave').estoque === p0 + 6 && noBanco('filamentos', 'e6-preto').estoqueG === preto0 - 54 && linhas32(d => d.produtoId === 'e6-chave').length === n0 &&
+      !linhas32(d => d.ordemId === 'e6-o4').length, { o, est: noBanco('produtos', 'e6-chave').estoque, p0 });
+    // como a versão 15 gravava: sem falhas, evento, consumo nem código, e sem criadoEm
+    put('ordens', { id: 'e6-v15', produtoId: 'e6-arv', qtd: 2, status: 'imprimindo', inicio: ha(30), data: hoje(), prazo: '', clienteId: '', obs: '', ordem: 520 });
+    await pausa(300); await assenta35();
+    const a0 = noBanco('produtos', 'e6-arv').estoque;
+    opUmaParte('e6-v15');
+    opPartePasso('ruins', 1);
+    await enviar36();
+    const v = noBanco('ordens', 'e6-v15') || {}, fv = linhas32(d => d.ordemId === 'e6-v15').map(l => l.d), txt = JSON.stringify([v, fv, noBanco('produtos', 'e6-arv')]);
+    ok('Uma parte: ordem gravada pela versão 15 (sem falhas, evento, consumo nem código) funciona sem erro e sem conta errada',
+      noBanco('produtos', 'e6-arv').estoque === a0 + 1 && v.qtd === 1 && v.status === 'imprimindo' && v.falhas === 1 && fv.length === 2 && soma(fv, 'gramas') === 109 && !/NaN|null/.test(txt), { v, fv });
+  });
+  await tenta(['Uma parte: o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia): nada entra, nem as peças nem a falha, e o aviso explica',
+    'Uma parte: a ordem mudou no outro aparelho com a janela aberta (e a mudança chegou aqui): nada é gravado e o aviso explica'], async () => {
+    ord36('e6-o5', 'e6-arv', 4, 530, { status: 'imprimindo', inicio: ha(200) });
+    await pausa(300); await assenta35(); await tela35('producao'); limparAvisos();
+    opUmaParte('e6-o5');
+    opPartePasso('ruins', 1);
+    doOutro36([{ c: 'ordens', i: 'e6-o5', t: 'mudar', p: [{ s: { obs: 'mexida no outro aparelho' } }] }], false);        // não chegou aqui
+    const antes = bancoTexto();
+    await enviar36();
+    ok('Uma parte: o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia): nada entra, nem as peças nem a falha, e o aviso explica',
+      bancoTexto() === antes && !linhas32(d => d.ordemId === 'e6-o5').length && avisos32().some(t => /pouco antes\. Nada foi gravado: nem as peças nem a falha\./.test(t)), avisos32());
+    await carregarTudo(); await tela35('producao'); limparAvisos();
+    opUmaParte('e6-o5');
+    campo36('boas', 2);
+    doOutro36([{ c: 'ordens', i: 'e6-o5', t: 'mudar', p: [{ s: { qtd: 3 } }] }]);                                       // chegou com a janela aberta
+    const antes2 = bancoTexto();
+    await enviar36();
+    ok('Uma parte: a ordem mudou no outro aparelho com a janela aberta (e a mudança chegou aqui): nada é gravado e o aviso explica',
+      bancoTexto() === antes2 && avisos32().some(t => /Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta\. Nada foi gravado/.test(t)), avisos32());
+  });
+  await tenta(['Frete da nota: repartido pelo valor de cada item, e os centavos que sobram ficam com o de maior valor (a soma dá o frete inteiro); sem valor nenhum, em partes iguais'], async () => {
+    const a = comFreteDividido([100, 50, 0], 15), b = comFreteDividido([33.33, 33.33, 33.34], 10), c = comFreteDividido([0, 0], 10), d = comFreteDividido([98, 101, 105], 15), e = comFreteDividido([12.5], 0);
+    ok('Frete da nota: repartido pelo valor de cada item, e os centavos que sobram ficam com o de maior valor (a soma dá o frete inteiro); sem valor nenhum, em partes iguais',
+      a.join() === '110,55,0' && arred(soma(b, x => x), 2) === 110 && b.join() === '36.66,36.66,36.68' && c.join() === '5,5' && d.join() === '102.84,105.98,110.18' && e.join() === '12.5', { a, b, c, d, e });
+  });
+  await tenta(['Registrar compra (Painel): uma janela para a nota inteira; cada rolo marcado vem com o peso e o valor da última compra dele, e o fornecedor é o da última compra do primeiro',
+    'Registrar compra: 4 rolos "Já pago" entram com o preço médio e o estoque de sempre, cada compra com precoAntes, estAntes e precoDepois, e o Já pedi sai sozinho',
+    'Registrar compra: à vista, cada linha é uma gravação (um item que o outro aparelho já registrou fica de fora sozinho)'], async () => {
+    await tela35('painel'); await assenta35();
+    const ids = ['e6-preto', 'e6-branco', 'e6-verde', 'e6-dour'], vs = [104.5, 98, 101, 139];
+    cadNovaCompra();
+    ids.forEach(id => cadNotaMarcar('fil', id));
+    const valores = $$('#modal .cad-n-valor input').map(i => i.value), pesos = cadNotaEst.itens.map(i => i.q);
+    ok('Registrar compra (Painel): uma janela para a nota inteira; cada rolo marcado vem com o peso e o valor da última compra dele, e o fornecedor é o da última compra do primeiro',
+      titulo35() === 'Registrar compra' && valores.join('|') === '104,50|98,00|101,00|139,00' && pesos.join() === '1000,1000,1000,1000' && cadNotaEst.forn === 'e6-fo' && $$('#modal .cad-n-valor input.cad-igual').length === 4,
+      { valores, pesos, forn: cadNotaEst.forn });
+    const f0 = ids.map(id => noBanco('filamentos', id)), s0 = seqGrupo;
+    await enviar36();
+    const cs = linhas32(d => /^cp-/.test(d.id) && d.data === hoje()).map(l => l.d);
+    const certo = ids.map((id, k) => {
+      const c = cs.find(x => x.filamentoId === id), f = noBanco('filamentos', id), a = f0[k], base = Math.max(0, a.estoqueG), preco = arred((base / 1000 * a.precoKg + vs[k]) / ((base + 1000) / 1000), 2);
+      return !!c && c.pesoG === 1000 && c.valor === vs[k] && c.fornecedorId === 'e6-fo' && c.precoAntes === a.precoKg && c.estAntes === a.estoqueG && c.precoDepois === preco && f.precoKg === preco && f.estoqueG === arred(a.estoqueG + 1000, 2);
+    });
+    ok('Registrar compra: 4 rolos "Já pago" entram com o preço médio e o estoque de sempre, cada compra com precoAntes, estAntes e precoDepois, e o Já pedi sai sozinho',
+      !$('#modal.open') && cs.length === 4 && certo.every(Boolean) && !noBanco('filamentos', 'e6-dour').pedidoEm && !noBanco('filamentos', 'e6-dour').pedidoPor, { certo, cs });
+    ok('Registrar compra: à vista, cada linha é uma gravação (um item que o outro aparelho já registrou fica de fora sozinho)', seqGrupo - s0 === 4, seqGrupo - s0);
+  });
+  await tenta(['Boleto (no Comprei de uma linha): a compra e a conta a pagar numa gravação só, a conta com o valor, o vencimento de 28 dias, o fornecedor, Insumos e "já entra no caixa"',
+    'Boleto: o código da conta vem do código fixo da compra, e pagar a conta não lança o gasto de novo (a compra já entrou)'], async () => {
+    await tela35('painel'); await assenta35();
+    cadComprei('fil', 'e6-preto');
+    const v0 = campoDoForm($('#modal form'), 'valor').value, sel = document.activeElement === campoDoForm($('#modal form'), 'valor');
+    cadPagar($('#modal .cad-pag button[data-pag="boleto"]'));
+    const s0 = seqGrupo, ct0 = linhas32(d => /^bl-/.test(d.id)).length;
+    await enviar36();
+    const c = linhas32(d => d.filamentoId === 'e6-preto' && /^cp-/.test(d.id)).map(l => l.d).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)))[0] || {};
+    const contas = linhas32(d => /^bl-/.test(d.id)).map(l => l.d), conta = contas[contas.length - 1] || {};
+    ok('Boleto (no Comprei de uma linha): a compra e a conta a pagar numa gravação só, a conta com o valor, o vencimento de 28 dias, o fornecedor, Insumos e "já entra no caixa"',
+      v0 === '104,50' && sel && seqGrupo - s0 === 1 && contas.length === ct0 + 1 && conta.tipo === 'pagar' && conta.valor === 104.5 && conta.vencimento === addDias(hoje(), 28) && conta.fornecedorId === 'e6-fo' &&
+      conta.categoria === 'Insumos' && conta.jaNoCaixa === true && !conta.pagoEm && /^Boleto Voolt E6 \(PLA Preto E6\)$/.test(conta.descricao), { v0, sel, grupos: seqGrupo - s0, conta });
+    pagarConta(byId('contas', conta.id)); await pausa(300); await assenta35();
+    ok('Boleto: o código da conta vem do código fixo da compra, e pagar a conta não lança o gasto de novo (a compra já entrou)',
+      conta.id === codigoBoleto(c.id) && /^cp-e6-preto-/.test(c.id) && !!(noBanco('contas', conta.id) || {}).pagoEm && !noBanco('lancamentos', 'pg-' + conta.id), [conta.id, c.id]);
+  });
+  await tenta(['Registrar compra no boleto: 2 rolos e 1 insumo, com o frete repartido pelo valor de cada linha (o jeito do exemplo), entram com a conta numa gravação só, e a conta tem o total com o frete',
+    'Registrar compra: o insumo da nota grava a reposição de sempre (o lançamento com o código fixo, a quantidade e o custo médio)'], async () => {
+    await tela35('painel'); await assenta35();
+    cadNovaCompra();
+    cadNotaMarcar('fil', 'e6-branco'); cadNotaMarcar('fil', 'e6-verde'); cadNotaMarcar('ins', 'e6-cx');
+    cadNotaDetalhes();
+    const fr = $('#cadNotaFrete'); fr.value = '15'; fr.dispatchEvent(new Event('input', { bubbles: true }));
+    cadPagar($('#modal .cad-pag button[data-pag="boleto"]'));
+    const prev = txt35($('#cadNotaPrevia')), cx0 = noBanco('insumos', 'e6-cx'), s0 = seqGrupo;
+    // o frete repartido como no exemplo (estComFrete): pelo valor de cada linha (os centavos que sobram, na de maior valor: repartido36)
+    const exemplo = repartido36;
+    const esp = exemplo([98, 101, 105], 15, ['fil:e6-branco', 'fil:e6-verde', 'ins:e6-cx']);
+    await enviar36();
+    const cB = linhas32(d => d.filamentoId === 'e6-branco' && d.data === hoje() && /^cp-/.test(d.id) && d.valor === esp[0]).map(l => l.d).pop() || {};
+    const cV = linhas32(d => d.filamentoId === 'e6-verde' && d.data === hoje() && /^cp-/.test(d.id) && d.valor === esp[1]).map(l => l.d).pop() || {};
+    const l = linhas32(d => d.insumoId === 'e6-cx' && /^rp-/.test(d.id)).map(x => x.d).pop() || {}, conta = linhas32(d => /^bl-/.test(d.id) && d.valor === 319).map(x => x.d).pop() || {};
+    ok('Registrar compra no boleto: 2 rolos e 1 insumo, com o frete repartido pelo valor de cada linha (o jeito do exemplo), entram com a conta numa gravação só, e a conta tem o total com o frete',
+      /com R\$\s15,00 de frete repartido/.test(prev) && seqGrupo - s0 === 1 && cB.valor === esp[0] && cV.valor === esp[1] && l.valor === esp[2] && conta.valor === 319 && conta.id === codigoBoleto(cB.id) && conta.jaNoCaixa === true,
+      { prev, esp, cB: cB.valor, cV: cV.valor, l: l.valor, conta });
+    const ins = noBanco('insumos', 'e6-cx');
+    ok('Registrar compra: o insumo da nota grava a reposição de sempre (o lançamento com o código fixo, a quantidade e o custo médio)',
+      l.qtd === 50 && l.custoAntes === cx0.custo && /^rp-e6-cx-/.test(l.id) && ins.estoque === cx0.estoque + 50 && ins.custo === arred((Math.max(0, cx0.estoque) * cx0.custo + esp[2]) / (Math.max(0, cx0.estoque) + 50), 4), { l, ins, cx0 });
+  });
+  await tenta(['Registrar compra: o preço médio, o estoque e o valor de cada compra e reposição são exatamente a conta da versão 20 em 300 notas sorteadas, com o frete repartido do jeito do exemplo'], async () => {
+    // a conta da versão 20 (registrarCompra e reporInsumo de calc.js no commit 1a1f449, a mesma da versão 18), sem gravar nada
+    const v20Compra = (f, g, valor) => { const r = { ...f }; if (g > 0) { const est = Math.max(0, num(r.estoqueG)); r.precoKg = arred((est / 1000 * num(r.precoKg) + valor) / ((est + g) / 1000), 2); r.estoqueG = arred(num(r.estoqueG) + g, 2); } return r; };
+    const v20Repor = (i, qtd, valor) => { const r = { ...i }; if (qtd <= 0) return r; const est = Math.max(0, num(r.estoque)); if (valor > 0) r.custo = arred((est * num(r.custo) + valor) / (est + qtd), 4); r.estoque = arred(num(r.estoque) + qtd, 3); return r; };
+    const exemplo = repartido36;
+    let semente = 36;
+    const sorte = () => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; };
+    const putReal = put, gravados = [], difs = [];
+    let certas = 0;
+    await tela35('config');
+    try {
+      put = (col, rec, opts = {}) => { gravados.push({ col, rec: copia(rec), opts: copia(opts) }); return rec; };   // nada vai para o banco
+      for (let n = 0; n < 300; n++) {
+        const nLinhas = 1 + Math.floor(sorte() * 4), linhas = [];
+        for (let k = 0; k < nLinhas; k++) {
+          const fil = sorte() < 0.65, id = 'e6-s' + k;
+          const r = fil ? { id, nome: 'Sorteio ' + k, tipo: 'PLA', cor: '#777777', precoKg: arred(sorte() * 300, sorte() < 0.5 ? 2 : 0), estoqueG: arred(sorte() * 4000 - 800, sorte() < 0.5 ? 2 : 0) }
+            : { id, nome: 'Sorteio ' + k, unidade: ['un', 'm', 'ml'][k % 3], custo: arred(sorte() * 5, 4), estoque: arred(sorte() * 300 - 50, sorte() < 0.5 ? 3 : 0), minimo: 0 };
+          const q = fil ? [250, 500, 1000, 2000, 750, arred(1 + sorte() * 3000, 1)][Math.floor(sorte() * 6)] : [1, 10, 50, 0.5, arred(0.5 + sorte() * 500, 2)][Math.floor(sorte() * 5)];
+          const valor = !fil && sorte() < 0.15 ? 0 : arred(sorte() * 600, sorte() < 0.7 ? 2 : 0);
+          linhas.push({ t: fil ? 'fil' : 'ins', r, q, valor });
+        }
+        const frete = sorte() < 0.5 ? 0 : arred(sorte() * 60, 2);
+        linhas.forEach(x => S[x.t === 'fil' ? 'filamentos' : 'insumos'].push(x.r));
+        REV++;
+        const esp = exemplo(linhas.map(x => x.valor), frete, linhas.map(x => x.t + ':' + x.r.id)), copias = linhas.map(x => ({ ...x.r }));
+        try {
+          gravados.length = 0;
+          cadNota(linhas.map(x => ({ t: x.t, id: x.r.id, q: x.q, vTxt: paraCampo(x.valor) })));
+          cadNotaEst.frete = paraCampo(frete); cadNotaEst.det = true; cadNotaEst.conferido = true;
+          cadNotaPintar();
+          $('#modal form').requestSubmit();
+          await pausa(0);
+          const certo = linhas.every((x, k) => {
+            if (x.t === 'fil') {
+              const e = v20Compra(copias[k], x.q, esp[k]), gf = gravados.find(y => y.col === 'filamentos' && y.rec.id === x.r.id), gc = gravados.find(y => y.col === 'compras' && y.rec.filamentoId === x.r.id);
+              return !!gf && gf.rec.precoKg === e.precoKg && gf.rec.estoqueG === e.estoqueG && iguais(gf.opts.media, { p: 'precoKg', q: 'estoqueG', n: x.q, v: esp[k], e: 1000, k: 2 }) &&
+                !!gc && gc.rec.valor === esp[k] && gc.rec.pesoG === x.q && gc.rec.precoKg === esp[k] / (x.q / 1000) && gc.rec.precoAntes === copias[k].precoKg && gc.rec.estAntes === copias[k].estoqueG && gc.rec.precoDepois === e.precoKg;
+            }
+            const e = v20Repor(copias[k], x.q, esp[k]), gi = gravados.find(y => y.col === 'insumos' && y.rec.id === x.r.id), gl = gravados.find(y => y.col === 'lancamentos' && y.rec.insumoId === x.r.id);
+            return !!gi && gi.rec.custo === e.custo && gi.rec.estoque === e.estoque && (esp[k] > 0 ? !!gl && gl.rec.valor === esp[k] && gl.rec.qtd === x.q : !gl);
+          });
+          if (certo && !$('#modal.open')) certas++; else if (difs.length < 3) difs.push({ linhas, frete, esp, gravados: copia(gravados), aberta: !!$('#modal.open') });
+        } finally {
+          if ($('#modal.open')) { if (FORM) FORM.sujo = false; fecharModal(); }
+          linhas.forEach(x => { const l = S[x.t === 'fil' ? 'filamentos' : 'insumos'], i = l.indexOf(x.r); if (i >= 0) l.splice(i, 1); });
+          REV++;
+          if (n % 25 === 0) limparAvisos();
+        }
+      }
+    } finally { put = putReal; }
+    limparAvisos();
+    ok('Registrar compra: o preço médio, o estoque e o valor de cada compra e reposição são exatamente a conta da versão 20 em 300 notas sorteadas, com o frete repartido do jeito do exemplo', certas === 300, { certas, difs });
+  });
+  await tenta(['Registrar compra: a mesma nota nos dois aparelhos, à vista (o outro gravou um item antes): o item dele entra uma vez só e o outro desta nota entra; o aviso conta isso',
+    'Registrar compra no boleto: a mesma nota nos dois aparelhos entra uma vez só, com uma conta só (o banco recusa a segunda inteira, e o aviso diz que nada desta compra foi gravado, nem o boleto)'], async () => {
+    await carregarTudo(); await tela35('painel'); await assenta35(); limparAvisos();
+    // à vista: Branco e Preto aqui; o outro aparelho já gravou o mesmo Branco (o mesmo código fixo) e o aviso ainda não chegou
+    cadNovaCompra(); cadNotaMarcar('fil', 'e6-branco'); cadNotaMarcar('fil', 'e6-preto');
+    // o mesmo Branco que a nota traz (o peso e o valor da última compra dele): o mesmo código fixo nos dois aparelhos
+    const itB = cadNotaEst.itens[0], vB = cadNotaValor(itB), codB = codigoCompra({ filamentoId: 'e6-branco', data: hoje(), pesoG: itB.q, valor: vB });
+    const b0 = noBanco('filamentos', 'e6-branco').estoqueG, p0 = noBanco('filamentos', 'e6-preto').estoqueG, doP0 = linhas32(d => d.filamentoId === 'e6-preto' && /^cp-/.test(d.id)).length;
+    doOutro36([{ c: 'compras', i: codB, t: 'novo', d: { data: hoje(), filamentoId: 'e6-branco', fornecedorId: 'e6-fo', pesoG: itB.q, valor: vB, precoKg: vB / (itB.q / 1000), obs: '', criadoEm: agoraISO() } },
+      { c: 'filamentos', i: 'e6-branco', t: 'mudar', p: [{ a: { estoqueG: itB.q } }] }], false);
+    await enviar36();
+    const doB = linhas32(d => d.id === codB), doP = linhas32(d => d.filamentoId === 'e6-preto' && /^cp-/.test(d.id)).length;
+    ok('Registrar compra: a mesma nota nos dois aparelhos, à vista (o outro gravou um item antes): o item dele entra uma vez só e o outro desta nota entra; o aviso conta isso',
+      doB.length === 1 && noBanco('filamentos', 'e6-branco').estoqueG === b0 + 1000 && noBanco('filamentos', 'e6-preto').estoqueG === p0 + 1000 && doP === doP0 + 1 &&
+      avisos32().some(t => /^1 de 2 itens entraram: outro aparelho já tinha registrado a compra de 1 kg de PLA Branco E6 pouco antes \(nada em dobro\)\./.test(t)), { avisos: avisos32(), codB, vB });
+    await carregarTudo(); await tela35('painel'); await assenta35(); limparAvisos();
+    // no boleto: Verde e Dourado; o outro aparelho gravou a mesma nota no boleto antes (os mesmos códigos)
+    cadNovaCompra(); cadNotaMarcar('fil', 'e6-verde'); cadNotaMarcar('fil', 'e6-dour');
+    cadPagar($('#modal .cad-pag button[data-pag="boleto"]'));
+    // os mesmos códigos que esta nota vai ter (o peso e o valor da última compra de cada rolo)
+    const [itV, itD] = cadNotaEst.itens, vV = cadNotaValor(itV), vD = cadNotaValor(itD);
+    const codV = codigoCompra({ filamentoId: 'e6-verde', data: hoje(), pesoG: itV.q, valor: vV }), codD = codigoCompra({ filamentoId: 'e6-dour', data: hoje(), pesoG: itD.q, valor: vD });
+    const nova = (id, f, it, v) => ({ c: 'compras', i: id, t: 'novo', d: { data: hoje(), filamentoId: f, fornecedorId: 'e6-fo2', pesoG: it.q, valor: v, precoKg: v / (it.q / 1000), obs: '', criadoEm: agoraISO() } });
+    doOutro36([nova(codV, 'e6-verde', itV, vV), nova(codD, 'e6-dour', itD, vD), { c: 'filamentos', i: 'e6-verde', t: 'mudar', p: [{ a: { estoqueG: itV.q } }] }, { c: 'filamentos', i: 'e6-dour', t: 'mudar', p: [{ a: { estoqueG: itD.q } }] },
+      { c: 'contas', i: codigoBoleto(codV), t: 'novo', d: { tipo: 'pagar', descricao: 'Boleto 3D Lab E6 (2 itens)', valor: arred(vV + vD, 2), vencimento: addDias(hoje(), 28), categoria: 'Insumos', fornecedorId: 'e6-fo2', jaNoCaixa: true, pagoEm: '', criadoEm: agoraISO() } }], false);
+    const antes = bancoTexto();
+    await enviar36();
+    ok('Registrar compra no boleto: a mesma nota nos dois aparelhos entra uma vez só, com uma conta só (o banco recusa a segunda inteira, e o aviso diz que nada desta compra foi gravado, nem o boleto)',
+      bancoTexto() === antes && linhas32(d => d.id === codV || d.id === codD).length === 2 && linhas32(d => d.id === codigoBoleto(codV)).length === 1 &&
+      avisos32().some(t => /^Nada desta compra foi gravado, nem o boleto: outro aparelho já tinha registrado/.test(t)), avisos32());
+    await carregarTudo();
+  });
+  await tenta(['Registrar compra: valor fora do comum fica em vermelho na linha e na prévia e pergunta antes de gravar, com o cursor em "Corrigir o valor"; nada é gravado até a resposta',
+    'Registrar compra: "Corrigir o valor" volta para a linha com o valor selecionado; "Registrar assim mesmo" grava'], async () => {
+    await tela35('painel'); await assenta35(); limparAvisos();
+    cadNovaCompra(); cadNotaMarcar('fil', 'e6-preto'); cadNotaMarcar('fil', 'e6-branco');
+    const v = $('#cadNV0'); v.value = '1045'; v.dispatchEvent(new Event('input', { bubbles: true }));
+    FORM.atualizar();
+    const conf = txt35($('#modal .cad-conf')), linha = txt35($('#cadNI0')), antes = bancoTexto();
+    $('#modal form').requestSubmit(); await pausa(100);
+    const pq = pergunta33(), bs = $$('#modal .pergunta-botoes .btn');
+    ok('Registrar compra: valor fora do comum fica em vermelho na linha e na prévia e pergunta antes de gravar, com o cursor em "Corrigir o valor"; nada é gravado até a resposta',
+      /^Confira o valor\. PLA Preto E6: R\$\s1\.045,00 por kg é [\d,]+ vezes o preço médio/.test(conf) && /confira o valor/.test(linha) && !!pq && pq.titulo === 'Confira o valor' &&
+      /PLA Preto E6 a R\$\s1\.045,00 por kg é/.test(pq.texto) && pq.botoes.join('|') === 'Registrar assim mesmo|Corrigir o valor' && document.activeElement === bs[1] && bancoTexto() === antes, { conf, linha, pq });
+    resposta33('Corrigir o valor');
+    const a = document.activeElement, volta = a === $('#cadNV0') && a.selectionStart === 0 && a.selectionEnd === a.value.length;
+    $('#modal form').requestSubmit(); await pausa(100);
+    resposta33('Registrar assim mesmo'); await pausa(300); await assenta35();
+    ok('Registrar compra: "Corrigir o valor" volta para a linha com o valor selecionado; "Registrar assim mesmo" grava', volta && linhas32(d => d.filamentoId === 'e6-preto' && d.valor === 1045 && /^cp-/.test(d.id)).length === 1 && !$('#modal.open'),
+      [volta, linhas32(d => d.filamentoId === 'e6-preto' && d.valor === 1045).length]);
+  });
+  await tenta(['Comprei de uma linha: "+ Veio mais alguma coisa na mesma nota" passa para a janela de vários itens com este item, e o que foi digitado vai junto (peso, valor e fornecedor)'], async () => {
+    await tela35('painel'); await assenta35();
+    cadComprei('fil', 'e6-verde');
+    campo36('pesoG', 2000); campo36('valor', '230,00');
+    const forn = campoDoForm($('#modal form'), 'fornecedorId').value;
+    cadMaisNaNota();
+    const it = (cadNotaEst && cadNotaEst.itens[0]) || {};
+    ok('Comprei de uma linha: "+ Veio mais alguma coisa na mesma nota" passa para a janela de vários itens com este item, e o que foi digitado vai junto (peso, valor e fornecedor)',
+      titulo35() === 'Registrar compra' && cadNotaEst.itens.length === 1 && it.id === 'e6-verde' && it.q === 2000 && ($('#cadNV0') || {}).value === '230,00' && cadNotaEst.forn === forn && forn === 'e6-fo2',
+      { t: titulo35(), it, forn, nota: cadNotaEst && cadNotaEst.forn });
+  });
+  await tenta(['Filamento novo: tipo, cor e fornecedor em botões; o nome se monta sozinho ("PETG Vermelho") e continua editável (o que a pessoa escreveu não muda mais)',
+    'Filamento novo com a primeira compra: o filamento e a compra numa gravação só, o preço médio nascendo do preço pago (a compra guarda precoAntes, estAntes e precoDepois)',
+    'Filamento novo "Já tinha aqui": cadastra sem compra (com o preço por kg e o estoque digitados)',
+    'Filamento novo: o mesmo nome de um que já existe pergunta antes, com o cursor em "Não cadastrar"',
+    'Filamento novo nos dois aparelhos ao mesmo tempo: fica um filamento só, e uma compra só'], async () => {
+    await tela35('filamentos'); await assenta35(); limparAvisos();
+    // os códigos que os filamentos novos vão ter (fixos pelo nome; desde a correção da revisão, curtos, com um resumo do nome)
+    const idPV = codigoFilamento('PETG Vermelho'), idAB = codigoFilamento('ABS Branco'), idPR = codigoFilamento('PLA Roxo');
+    cadEditarFilamento();
+    cadFilNovoTipo('PETG'); cadFilNovoCor('#c2181f', 'Vermelho');
+    const nome1 = campoDoForm($('#modal form'), 'nome').value, ativo = document.activeElement && document.activeElement.name;
+    campo36('nome', 'PETG Vermelho Fosco'); cadFilNovoCor('#1b1b1b', 'Preto');
+    const nome2 = campoDoForm($('#modal form'), 'nome').value;
+    campo36('nome', 'PETG Vermelho');
+    cadFilNovoCor('#c2181f', 'Vermelho');
+    ok('Filamento novo: tipo, cor e fornecedor em botões; o nome se monta sozinho ("PETG Vermelho") e continua editável (o que a pessoa escreveu não muda mais)',
+      titulo35() === 'Novo filamento' && nome1 === 'PETG Vermelho' && ativo === 'valor' && nome2 === 'PETG Vermelho Fosco' && $$('#cadFilNovo .cad-cor').length >= 16 && $$('#cadFilNovo .cad-fn-tipos .cad-ficha').length === cadTiposFilamento.length,
+      { nome1, ativo, nome2 });
+    campo36('valor', '115');
+    if (cadFilNovo.forn !== 'e6-fo') cadFilNovoForn('e6-fo');                 // o fornecedor em botão (já vem o da última compra)
+    const s0 = seqGrupo;
+    await enviar36();
+    const f = noBanco('filamentos', idPV) || {}, c = linhas32(d => d.filamentoId === idPV).map(l => l.d)[0] || {};
+    ok('Filamento novo com a primeira compra: o filamento e a compra numa gravação só, o preço médio nascendo do preço pago (a compra guarda precoAntes, estAntes e precoDepois)',
+      seqGrupo - s0 === 1 && f.nome === 'PETG Vermelho' && f.tipo === 'PETG' && f.cor === '#c2181f' && f.precoKg === 115 && f.estoqueG === 1000 && c.pesoG === 1000 && c.valor === 115 && c.fornecedorId === 'e6-fo' &&
+      c.precoAntes === 0 && c.estAntes === 0 && c.precoDepois === 115 && c.id.startsWith('cp-' + idPV + '-'), { grupos: seqGrupo - s0, f, c });
+    cadEditarFilamento();
+    cadFilNovoTipo('ABS'); cadFilNovoCor('#f2f2f2', 'Branco'); cadFilNovoModo('tinha');
+    campo36('precoKg', '88,50'); campo36('estoqueG', '640');
+    const ncomp = linhas32(d => /^cp-/.test(d.id)).length;
+    await enviar36();
+    const t = noBanco('filamentos', idAB) || {};
+    ok('Filamento novo "Já tinha aqui": cadastra sem compra (com o preço por kg e o estoque digitados)', t.nome === 'ABS Branco' && t.precoKg === 88.5 && t.estoqueG === 640 && linhas32(d => /^cp-/.test(d.id)).length === ncomp, t);
+    cadEditarFilamento();
+    campo36('nome', 'PLA Preto E6'); campo36('valor', '100');
+    $('#modal form').requestSubmit(); await pausa(100);
+    const pq = pergunta33(), bs = $$('#modal .pergunta-botoes .btn');
+    ok('Filamento novo: o mesmo nome de um que já existe pergunta antes, com o cursor em "Não cadastrar"', !!pq && pq.titulo === 'Filamento com o mesmo nome' && pq.botoes.join('|') === 'Cadastrar outro com o mesmo nome|Não cadastrar' &&
+      document.activeElement === bs[1] && S.filamentos.filter(x => x.nome === 'PLA Preto E6').length === 1, pq);
+    resposta33('Não cadastrar'); fechar35();
+    // dois aparelhos: o outro cadastrou o mesmo filamento (o mesmo código) com a primeira compra pouco antes
+    cadEditarFilamento();
+    cadFilNovoTipo('PLA'); cadFilNovoCor('#6c3aa8', 'Roxo'); campo36('valor', '120');
+    const codC = codigoCompra({ filamentoId: idPR, data: hoje(), pesoG: 1000, valor: 120 });
+    doOutro36([{ c: 'filamentos', i: idPR, t: 'novo', d: { nome: 'PLA Roxo', tipo: 'PLA', cor: '#6c3aa8', precoKg: 120, estoqueG: 1000 } },
+      { c: 'compras', i: codC, t: 'novo', d: { data: hoje(), filamentoId: idPR, fornecedorId: '', pesoG: 1000, valor: 120, precoKg: 120, obs: '', criadoEm: agoraISO() } }], false);
+    await enviar36();
+    ok('Filamento novo nos dois aparelhos ao mesmo tempo: fica um filamento só, e uma compra só', linhas32(d => d.nome === 'PLA Roxo').length === 1 && linhas32(d => d.filamentoId === idPR).length === 1 &&
+      (noBanco('filamentos', idPR) || {}).estoqueG === 1000 && avisos32().some(t => /já tinha cadastrado PLA Roxo pouco antes\. Nada foi gravado em dobro, nem a compra/.test(t)), avisos32());
+    await carregarTudo();
+  });
+  await tenta(['Nova ordem: os produtos em botões, os abaixo do mínimo primeiro ("faltam 12"), os outros com quantas prontas ("9 prontas"); todos continuam na lista',
+    'Nova ordem: tocar no produto escolhe na lista e põe a quantidade sugerida (o que falta para o mínimo); os atalhos da quantidade e do prazo (+7 dias)',
+    'Nova ordem: quando fica pronta pela previsão de sempre (no fim da fila), o lugar na fila e o material contando a fila ("falta 70 g" antes de criar)',
+    'Nova ordem: Passar na frente na própria janela: a prévia conta só o que imprime (1ª, "falta 30 g") e a ordem nasce na frente da fila, numa gravação só',
+    'Nova ordem: a pergunta de ordem igual continua (o cursor em "Não criar"), e a ordem que nasce da sugestão continua com o código fixo dela'], async () => {
+    await tela35('producao'); await assenta35(); limparAvisos();
+    opNovaOrdem();
+    const chips = $$('#op-prod .op-chip').map(b => b.dataset.id + ':' + txt35($('small', b))), opts = $$('#modal [name=produtoId] option').map(o => o.value).filter(Boolean);
+    ok('Nova ordem: os produtos em botões, os abaixo do mínimo primeiro ("faltam 12"), os outros com quantas prontas ("9 prontas"); todos continuam na lista',
+      chips[0] === 'e6-bola:faltam 12' && chips.includes('e6-noel:9 prontas') && chips.length <= 6 && opts.length === S.produtos.length && !campoDoForm($('#modal form'), 'produtoId').value, { chips, opts });
+    opNovaProduto('e6-bola');
+    const q1 = campoDoForm($('#modal form'), 'qtd').value, sel1 = campoDoForm($('#modal form'), 'produtoId').value, ativo = document.activeElement && document.activeElement.name;
+    opNovaQtd($$('#op-qtds .op-chip').find(b => b.dataset.n === '5'));
+    const q2 = campoDoForm($('#modal form'), 'qtd').value;
+    opNovaPrazo($$('#op-prazos .op-chip').find(b => b.dataset.dias === '7'));
+    const pz = campoDoForm($('#modal form'), 'prazo').value;
+    ok('Nova ordem: tocar no produto escolhe na lista e põe a quantidade sugerida (o que falta para o mínimo); os atalhos da quantidade e do prazo (+7 dias)',
+      sel1 === 'e6-bola' && q1 === '12' && ativo === 'qtd' && $$('#op-qtds .op-chip')[0].textContent === 'mínimo: 12' && q2 === '5' && pz === addDias(hoje(), 7) && !!$('#op-prazos .op-chip.on[data-dias="7"]'), { sel1, q1, ativo, q2, pz });
+    fechar35();
+    opNovaOrdem('e6-lua', '', 2);
+    const prev = txt35($('#preview')), fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila').length;
+    const fim = ms => opQuandoHora(Math.max(ms, ...fila.map(x => +x.fim)) + 2 * 2 * 36e5);
+    ok('Nova ordem: quando fica pronta pela previsão de sempre (no fim da fila), o lugar na fila e o material contando a fila ("falta 70 g" antes de criar)',
+      (prev.includes('Fica pronta' + fim(Date.now())) || prev.includes('Fica pronta' + fim(Date.now() + 60000))) && prev.includes('Lugar na fila' + (naFila + 1) + 'ª') && /PLA Roxo E6\s*80 g.*falta 70 g/.test(prev), prev);
+    const fr = campoDoForm($('#modal form'), 'frente'); fr.checked = true; fr.dispatchEvent(new Event('input', { bubbles: true }));
+    const prev2 = txt35($('#preview')), s0 = seqGrupo;
+    await enviar36();
+    const nova = S.ordens.filter(o => o.produtoId === 'e6-lua' && num(o.qtd) === 2 && o.status === 'fila'), primeira = filaProducao().find(x => x.o.status === 'fila');
+    ok('Nova ordem: Passar na frente na própria janela: a prévia conta só o que imprime (1ª, "falta 30 g") e a ordem nasce na frente da fila, numa gravação só',
+      /Lugar na fila1ª/.test(prev2) && /falta 30 g/.test(prev2) && nova.length === 1 && !!primeira && primeira.o.id === nova[0].id && seqGrupo - s0 === 1 && !!noBanco('ordens', nova[0].id), { prev2, nova, primeira: primeira && primeira.o.id });
+    opNovaOrdem('e6-lua', '', 2);
+    $('#modal form').requestSubmit(); await pausa(100);
+    const pq = pergunta33(), bs = $$('#modal .pergunta-botoes .btn');
+    const igual = !!pq && pq.titulo === 'Ordem igual' && pq.botoes.join('|') === 'Criar mais uma|Não criar' && document.activeElement === bs[1];
+    resposta33('Não criar'); await pausa(100);
+    opCriarSugerida('e6-bola', 12, codigoSugestao('e6-bola'));
+    const cod = codigoSugestao('e6-bola');
+    await enviar36();
+    ok('Nova ordem: a pergunta de ordem igual continua (o cursor em "Não criar"), e a ordem que nasce da sugestão continua com o código fixo dela',
+      igual && S.ordens.filter(o => o.produtoId === 'e6-lua' && num(o.qtd) === 2 && o.status === 'fila').length === 1 && !!noBanco('ordens', cod) && noBanco('ordens', cod).qtd === 12, { igual, cod });
+  });
+  await tenta(['Manutenção feita: o item tocado já vem marcado; marcar outro registra os dois numa gravação só, cada um com o seu código fixo, o seu "feitos" e o horímetro de agora',
+    'Manutenção feita pelo Buscar ou fazer e pelo botão da tela Manutenção: a mesma janela, com a vencida mais urgente já marcada',
+    'Manutenção feita: a que o outro aparelho já registrou (e chegou aqui) com a janela aberta fica de fora, sem nada em dobro, e a outra entra'], async () => {
+    await tela35('manutencao'); await assenta35(); limparAvisos();
+    opFeito('e6-m2');
+    const marcados = () => $$('#modal .op-item input[type=checkbox]').filter(c => c.checked).map(c => c.dataset.id), sub = () => txt35($('#modal button[type=submit]'));
+    const m0 = marcados(), s0txt = sub();
+    const cb = $$('#modal .op-item input[type=checkbox]').find(c => c.dataset.id === 'e6-m3'); cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true }));
+    const s1txt = sub(), h = horimetro(), g0 = seqGrupo;
+    await enviar36();
+    const hs = linhas32(d => d.itemId === 'e6-m2' || d.itemId === 'e6-m3').map(l => l.d);
+    ok('Manutenção feita: o item tocado já vem marcado; marcar outro registra os dois numa gravação só, cada um com o seu código fixo, o seu "feitos" e o horímetro de agora',
+      m0.join() === 'e6-m2' && s0txt === 'Registrar 1 manutenção' && s1txt === 'Registrar 2 manutenções' && seqGrupo - g0 === 1 && hs.length === 2 && hs.some(x => x.id === 'mh-e6-m2-0' && x.descricao === 'Lubrificar E6') &&
+      hs.some(x => x.id === 'mh-e6-m3-0') && hs.every(x => x.horimetro === h && x.data === hoje()) && noBanco('manutItens', 'e6-m2').feitos === 1 && noBanco('manutItens', 'e6-m3').feitos === 1 &&
+      noBanco('manutItens', 'e6-m2').ultimaH === h, { m0, s0txt, s1txt, grupos: seqGrupo - g0, hs });
+    iniManutencaoFeita();
+    const pelaBusca = { t: titulo35(), m: marcados() };
+    fechar35();
+    await tela35('manutencao');
+    const bt = $$('#main .head-acoes button').find(b => txt35(b) === 'Manutenção feita');
+    if (bt) bt.click();
+    const pelaTela = { t: titulo35(), m: marcados() };
+    ok('Manutenção feita pelo Buscar ou fazer e pelo botão da tela Manutenção: a mesma janela, com a vencida mais urgente já marcada', pelaBusca.t === 'Manutenção feita' && pelaBusca.m.join() === 'e6-m1' && pelaTela.t === 'Manutenção feita' && pelaTela.m.join() === 'e6-m1',
+      { pelaBusca, pelaTela });
+    fechar35();
+    opFeito('e6-m1');
+    const cb2 = $$('#modal .op-item input[type=checkbox]').find(c => c.dataset.id === 'e6-m2'); cb2.checked = true; cb2.dispatchEvent(new Event('change', { bubbles: true }));
+    doOutro36([{ c: 'manutHist', i: 'mh-e6-m1-0', t: 'novo', d: { data: hoje(), itemId: 'e6-m1', descricao: 'feito no outro aparelho', custo: 0, horimetro: horimetro(), criadoEm: agoraISO() } },
+      { c: 'manutItens', i: 'e6-m1', t: 'mudar', p: [{ s: { feitos: 1, ultimaH: horimetro() } }] }]);
+    await enviar36();
+    const m1 = linhas32(d => d.itemId === 'e6-m1').map(l => l.d), m2 = linhas32(d => d.itemId === 'e6-m2').map(l => l.d);
+    ok('Manutenção feita: a que o outro aparelho já registrou (e chegou aqui) com a janela aberta fica de fora, sem nada em dobro, e a outra entra',
+      m1.length === 1 && m1[0].descricao === 'feito no outro aparelho' && m2.length === 2 && m2.some(x => x.id === 'mh-e6-m2-1') && avisos32().some(t => /“Limpar a mesa E6” já foi registrada em outro aparelho\. Nada foi gravado em dobro\./.test(t)),
+      { m1, m2, avisos: avisos32() });
+  });
+  await tenta(['Sobras da etapa 4: cadBtnChegou (sem uso) saiu de views-cadastros.js'], async () => {
+    ok('Sobras da etapa 4: cadBtnChegou (sem uso) saiu de views-cadastros.js', typeof cadBtnChegou === 'undefined', typeof cadBtnChegou);
+  });
+  // 36b. correções da revisão da etapa 5: a mesma nota com frete em outra ordem (o frete repartido não depende da ordem das linhas, e o
+  // boleto leva o menor código delas), o centavo do frete nunca numa linha sem valor, o código curto do filamento novo (cada filamento
+  // com o seu código de falha e de compra), "Veio mais alguma coisa" com os códigos de quando a janela de um item abriu (e com o valor
+  // apagado em branco), Manutenção feita sem item com só a vencida mais urgente marcada, o Enter da busca da nota que não tira item, a
+  // outra cor que apaga o nome montado, digitar em "Com defeito" tira das boas, o Desfazer do Uma parte que pergunta como o do
+  // Concluir, a ordem do botão "faltam N" com o código fixo da sugestão, o insumo sem valor junto de uma linha com código, o aviso de
+  // sucesso que some com uma linha recusada, o produto excluído com o Uma parte aberto, o boleto que sai junto com a compra excluída,
+  // "Cadastrar outro com o mesmo nome", o aviso do insumo sem valor e o total no rodapé, o produto escolhido entre os 4 primeiros
+  // botões, os atalhos da quantidade que não são desenhados de novo, a lista ao lado da nota que fica parada e o cursor que volta para
+  // o botão apertado pelo teclado.
+  await carregarTudo(); await tela35('painel'); await assenta35(); limparAvisos();
+  fil36('e6b-p1', 'PLA Preto E6B', 100, 150); fil36('e6b-p2', 'PETG Preto E6B', 120, 1180); fil36('e6b-p3', 'PLA Azul E6B', 99, 900);
+  comp36('e6b-c1', 10, 'e6b-p1', 'e6-fo', 1000, 100); comp36('e6b-c2', 9, 'e6b-p2', 'e6-fo', 1000, 120); comp36('e6b-c3', 8, 'e6b-p3', 'e6-fo', 1000, 99);
+  put('insumos', { id: 'e6b-cx', nome: 'Saquinho E6B', unidade: 'un', custo: 0.5, estoque: 40, minimo: 0 });
+  await pausa(300); await assenta35();
+  const valorNaLinha36 = (k, v) => { const el = $('#cadNV' + k); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+  await tenta(['Frete da nota: a mesma nota em outra ordem dá o mesmo valor em cada item (os centavos que sobram ficam com o de maior valor, desempatado pelo código), e o boleto leva o menor código das linhas'], async () => {
+    const por = (vals, frete, chaves) => { const r = comFreteDividido(vals, frete, chaves); return Object.fromEntries(chaves.map((c, k) => [c, r[k]])); };
+    const casos = [[[100, 100, 100], 10, ['fil:f1', 'fil:f2', 'fil:f3'], [2, 1, 0]], [[100, 100], 9.99, ['fil:f1', 'fil:f2'], [1, 0]], [[100, 120, 99], 10, ['fil:f1', 'fil:f2', 'fil:f3'], [2, 1, 0]],
+      [[104.5, 139, 98, 101], 19, ['fil:a', 'fil:b', 'fil:c', 'fil:d'], [3, 1, 0, 2]]];
+    const difs = casos.filter(([v, fr, ch, ord]) => !iguais(por(v, fr, ch), por(ord.map(i => v[i]), fr, ord.map(i => ch[i])))).map(c => [c, por(c[0], c[1], c[2])]);
+    // a mesma nota no boleto (2 rolos de R$ 100, frete R$ 9,99) escolhida nas duas ordens: os mesmos códigos de compra e o mesmo boleto
+    // (nada é gravado: put só anota)
+    const putReal = put, gravados = [], copias = ['e6b-p1', 'e6b-p2'].map(id => copia(byId('filamentos', id)));
+    const nota = async ordem => {
+      gravados.length = 0;
+      cadNota(ordem.map(id => ({ t: 'fil', id, q: 1000, vTxt: '100' })));
+      cadNotaEst.frete = '9,99'; cadNotaEst.det = true; cadNotaEst.pag = 'boleto'; cadNotaEst.conferido = true;
+      cadNotaPintar(); $('#modal form').requestSubmit(); await pausa(0);
+      const r = gravados.filter(g => g.col === 'compras' || g.col === 'contas').map(g => g.rec.id).sort().join();
+      fechar35();
+      return r;
+    };
+    let a = '', b = '';
+    try {
+      put = (col, rec) => { gravados.push({ col, rec: copia(rec) }); return rec; };
+      a = await nota(['e6b-p1', 'e6b-p2']); b = await nota(['e6b-p2', 'e6b-p1']);
+    } finally { put = putReal; copias.forEach(c => igualar(byId('filamentos', c.id), c)); limparAvisos(); }
+    ok('Frete da nota: a mesma nota em outra ordem dá o mesmo valor em cada item (os centavos que sobram ficam com o de maior valor, desempatado pelo código), e o boleto leva o menor código das linhas',
+      !difs.length && !!a && a === b && a.split(',').length === 3 && /bl-cp-e6b-p1-/.test(a), { difs, a, b });
+  });
+  await tenta(['Frete da nota: o centavo que sobra nunca vai para uma linha sem valor (o insumo em branco não ganha custo e o brinde não fica negativo)',
+    'Registrar compra: o insumo sem valor por último numa nota com frete não muda o custo médio nem entra no Financeiro'], async () => {
+    const a = comFreteDividido([100, 100, 100, 0], 20, ['fil:a', 'fil:b', 'fil:c', 'fil:d']), b = comFreteDividido([104.5, 139, 98, 0], 19, ['fil:a', 'fil:b', 'fil:c', 'ins:d']);
+    ok('Frete da nota: o centavo que sobra nunca vai para uma linha sem valor (o insumo em branco não ganha custo e o brinde não fica negativo)',
+      a[3] === 0 && b[3] === 0 && arred(soma(a, x => x) - 300, 2) === 20 && arred(soma(b, x => x) - 341.5, 2) === 19 && a.every(x => x >= 0), { a, b });
+    // pela janela: 3 rolos (R$ 104,50, R$ 139,00 e R$ 98,00) e o saquinho sem valor por último, frete de R$ 19,00
+    const s0 = noBanco('insumos', 'e6b-cx'), l0 = linhas32(d => d.insumoId === 'e6b-cx').length;
+    cadNovaCompra(); ['e6b-p1', 'e6b-p2', 'e6b-p3'].forEach(id => cadNotaMarcar('fil', id)); cadNotaMarcar('ins', 'e6b-cx');
+    valorNaLinha36(0, '104,50'); valorNaLinha36(1, '139'); valorNaLinha36(2, '98');
+    cadNotaDetalhes(); const fr = $('#cadNotaFrete'); fr.value = '19'; fr.dispatchEvent(new Event('input', { bubbles: true }));
+    cadNotaEst.conferido = true;
+    await enviar36();
+    const s1 = noBanco('insumos', 'e6b-cx');
+    ok('Registrar compra: o insumo sem valor por último numa nota com frete não muda o custo médio nem entra no Financeiro',
+      !$('#modal.open') && s1.custo === s0.custo && s1.estoque > s0.estoque && linhas32(d => d.insumoId === 'e6b-cx').length === l0, { s0, s1 });
+  });
+  await tenta(['Filamento novo: dois nomes compridos com o mesmo final ganham códigos curtos e diferentes, e cada um tem o seu código de falha e de compra',
+    'Uma parte: 1 com defeito num produto com os dois filamentos de nome comprido registra as duas perdas (uma falha de cada filamento, ligadas)'], async () => {
+    await tela35('filamentos'); limparAvisos();
+    const n1 = 'PLA Preto Silk Brilhante Premium', n2 = 'PLA Branco Silk Brilhante Premium', id1 = codigoFilamento(n1), id2 = codigoFilamento(n2);
+    const criar = async (cor, nomeCor, nome) => { cadEditarFilamento(); cadFilNovoCor(cor, nomeCor); campo36('nome', nome); campo36('valor', '100'); await enviar36(); };
+    await criar('#1b1b1b', 'Preto', n1); await criar('#f2f2f2', 'Branco', n2);
+    const f1 = S.filamentos.find(f => f.nome === n1) || {}, f2 = S.filamentos.find(f => f.nome === n2) || {};
+    const fa = fid => codigoFalha({ id: 'o-e6b' }, fid, 0), cp = fid => codigoCompra({ filamentoId: fid, data: hoje(), pesoG: 1000, valor: 100 });
+    ok('Filamento novo: dois nomes compridos com o mesmo final ganham códigos curtos e diferentes, e cada um tem o seu código de falha e de compra',
+      f1.id === id1 && f2.id === id2 && id1 !== id2 && id1.length <= 24 && id2.length <= 24 && fa(id1) !== fa(id2) && cp(id1) !== cp(id2), { id1, id2, fa: [fa(id1), fa(id2)], cp: [cp(id1), cp(id2)] });
+    // o produto de duas cores com os dois, e a ordem de 3 imprimindo: 1 com defeito
+    prod36('e6b-silk', 'Enfeite Silk E6B', 0, 0, [[f1.id, 10], [f2.id, 5]], [], 1);
+    ord36('e6b-os', 'e6b-silk', 3, 600, { status: 'imprimindo', inicio: ha(90) });
+    await pausa(300); await assenta35(); await tela35('producao');
+    opUmaParte('e6b-os'); opPartePasso('ruins', 1);
+    await enviar36();
+    const fs = linhas32(d => d.ordemId === 'e6b-os').map(l => l.d), prim = fs.find(x => !x.evento) || {};
+    ok('Uma parte: 1 com defeito num produto com os dois filamentos de nome comprido registra as duas perdas (uma falha de cada filamento, ligadas)',
+      fs.length === 2 && fs.some(x => x.filamentoId === f1.id && x.gramas === 10) && fs.some(x => x.filamentoId === f2.id && x.gramas === 5) && fs.filter(x => x.evento === prim.id).length === 1, fs);
+  });
+  await tenta(['Comprei e "+ Veio mais alguma coisa na mesma nota": a mesma compra que o outro aparelho registrou com a janela aberta é recusada com aviso (nada em dobro)'], async () => {
+    await tela35('painel'); limparAvisos();
+    cadComprei('fil', 'e6b-p1');
+    const v = numTexto(campoDoForm($('#modal form'), 'valor').value), codP = codigoCompra({ filamentoId: 'e6b-p1', data: hoje(), pesoG: 1000, valor: v }), e0 = noBanco('filamentos', 'e6b-p1').estoqueG;
+    const iguais0 = linhas32(d => d.filamentoId === 'e6b-p1' && String(d.id).startsWith(codP.slice(0, -1))).length;
+    // o outro aparelho registrou a mesma compra, e ela chegou com a janela de um item aberta
+    doOutro36([{ c: 'compras', i: codP, t: 'novo', d: { data: hoje(), filamentoId: 'e6b-p1', fornecedorId: 'e6-fo', pesoG: 1000, valor: v, precoKg: v, obs: '', criadoEm: agoraISO() } },
+      { c: 'filamentos', i: 'e6b-p1', t: 'mudar', p: [{ a: { estoqueG: 1000 } }] }]);
+    cadMaisNaNota(); cadNotaMarcar('fil', 'e6b-p3');
+    $('#modal form').requestSubmit(); await pausa(100); await assenta35();
+    const cs = linhas32(d => d.filamentoId === 'e6b-p1' && String(d.id).startsWith(codP.slice(0, -1))).length;
+    ok('Comprei e "+ Veio mais alguma coisa na mesma nota": a mesma compra que o outro aparelho registrou com a janela aberta é recusada com aviso (nada em dobro)',
+      cs === iguais0 + 1 && noBanco('filamentos', 'e6b-p1').estoqueG === e0 + 1000 && avisos32().some(t => /Outro aparelho já registrou PLA Preto E6B enquanto esta janela estava aberta/.test(t)), { cs, iguais0, codP, avisos: avisos32() });
+    fechar35();
+  });
+  await tenta(['Repor e "+ Veio mais alguma coisa na mesma nota": o valor apagado continua em branco na nota (não volta o da última)'], async () => {
+    cadReporInsumo('e6-cx');
+    const v0 = campoDoForm($('#modal form'), 'valor').value;
+    campo36('valor', '');
+    cadMaisNaNota();
+    const it = (cadNotaEst && cadNotaEst.itens[0]) || {};
+    ok('Repor e "+ Veio mais alguma coisa na mesma nota": o valor apagado continua em branco na nota (não volta o da última)',
+      v0 !== '' && it.id === 'e6-cx' && it.vTxt === '' && ($('#cadNV0') || {}).value === '', { v0, vTxt: it.vTxt, mexeu: it.mexeu });
+    fechar35();
+  });
+  await tenta(['Manutenção feita sem dizer qual (Buscar ou fazer, o + e o botão da tela): com duas vencidas, só a mais urgente vem marcada'], async () => {
+    put('manutItens', { id: 'e6b-m1', nome: 'Bico E6B', intervaloH: 50, ultimaH: horimetro() - 60 });
+    put('manutItens', { id: 'e6b-m2', nome: 'Correia E6B', intervaloH: 100, ultimaH: horimetro() - 110 });
+    await pausa(200); await assenta35();
+    iniManutencaoFeita();
+    const marcados = $$('#modal .op-item input[type=checkbox]').filter(c => c.checked).map(c => c.dataset.id);
+    const venc = S.manutItens.map(i => ({ i, s: statusManutencao(i) })).filter(x => x.s.estado === 'vencida').sort((a, b) => b.s.pct - a.s.pct).map(x => x.i.id);
+    ok('Manutenção feita sem dizer qual (Buscar ou fazer, o + e o botão da tela): com duas vencidas, só a mais urgente vem marcada',
+      venc.length >= 2 && marcados.length === 1 && marcados[0] === venc[0] && txt35($('#modal button[type=submit]')) === 'Registrar 1 manutenção', { marcados, venc });
+    fechar35();
+  });
+  await tenta(['Registrar compra pelo teclado: buscar e dar Enter de novo põe o próximo achado e não tira o que já está na nota'], async () => {
+    await tela35('painel');
+    cadNovaCompra();
+    const q = $('#cadNotaQ'), buscar = t => { q.value = t; q.dispatchEvent(new Event('input', { bubbles: true })); q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
+    buscar('preto e6b');
+    const um = cadNotaEst.itens.map(i => i.id);
+    buscar('preto e6b');
+    const dois = cadNotaEst.itens.map(i => i.id);
+    ok('Registrar compra pelo teclado: buscar e dar Enter de novo põe o próximo achado e não tira o que já está na nota', um.length === 1 && dois.length === 2 && dois.includes('e6b-p1') && dois.includes('e6b-p2'), { um, dois });
+    fechar35();
+  });
+  await tenta(['Filamento novo: escolher uma cor e depois "Outra cor" apaga o nome montado com a cor de antes (nada de "PLA Preto" num rolo rosa)'], async () => {
+    await tela35('filamentos');
+    cadEditarFilamento(); cadFilNovoCor('#1b1b1b', 'Preto');
+    const antes = campoDoForm($('#modal form'), 'nome').value;
+    cadFilNovoCor('#ff3fa4', '');
+    const depois = campoDoForm($('#modal form'), 'nome').value;
+    ok('Filamento novo: escolher uma cor e depois "Outra cor" apaga o nome montado com a cor de antes (nada de "PLA Preto" num rolo rosa)',
+      antes === 'PLA Preto' && depois === '' && /Outra cor: escreva o nome/.test(txt35($('#cadFilNovo'))), { antes, depois });
+    fechar35();
+  });
+  await tenta(['Uma parte: digitar a quantidade em "Com defeito" tira o mesmo número de "Saíram boas" (como o +), enquanto as boas não foram mexidas'], async () => {
+    ord36('e6b-o20', 'e6-chave', 20, 610, { status: 'imprimindo', inicio: ha(100) });
+    await pausa(200); await assenta35(); await tela35('producao');
+    opUmaParte('e6b-o20');
+    campo36('ruins', 1);
+    const b1 = campoDoForm($('#modal form'), 'boas').value;
+    campo36('boas', 15); campo36('ruins', 2);
+    const b2 = campoDoForm($('#modal form'), 'boas').value;
+    ok('Uma parte: digitar a quantidade em "Com defeito" tira o mesmo número de "Saíram boas" (como o +), enquanto as boas não foram mexidas', b1 === '19' && b2 === '15', { b1, b2 });
+    fechar35();
+  });
+  await tenta(['Uma parte: o Desfazer pergunta antes, como o do Concluir, quando o outro aparelho já usou as peças que ela pôs no estoque (ele ficaria negativo)',
+    'Uma parte: o Desfazer pergunta antes quando o outro aparelho já iniciou outra ordem (as duas ficariam imprimindo)'], async () => {
+    const conf = [], confAntes = window.confirm;
+    try {
+      window.confirm = m => { conf.push(String(m)); return false; };
+      S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });   // só a ordem do teste imprime
+      prod36('e6b-pf', 'Peça E6B', 2, 0, [['e6b-p3', 10]], [], 1);
+      ord36('e6b-of', 'e6b-pf', 4, 620, { status: 'imprimindo', inicio: ha(100) });
+      await pausa(300); await assenta35(); await tela35('producao'); limparAvisos();
+      // as 4 boas (o estoque vai de 2 para 6); o outro aparelho usa 5 peças; Desfazer
+      opUmaParte('e6b-of'); await enviar36();
+      const est = noBanco('produtos', 'e6b-pf').estoque;
+      doOutro36([{ c: 'produtos', i: 'e6b-pf', t: 'mudar', p: [{ a: { estoque: -5 } }] }]);
+      conf.length = 0;
+      const antes = bancoTexto();
+      desfazer33(); await pausa(200); await assenta35();
+      ok('Uma parte: o Desfazer pergunta antes, como o do Concluir, quando o outro aparelho já usou as peças que ela pôs no estoque (ele ficaria negativo)',
+        est === 6 && conf.length === 1 && /Atenção: hoje há 1 peça pronta deste produto, então o estoque vai ficar negativo\./.test(conf[0]) && bancoTexto() === antes, { est, conf });
+      // 2 boas de 4 e "Não vou fazer"; o outro aparelho inicia a ordem da fila; Desfazer
+      ord36('e6b-og', 'e6b-pf', 4, 621, { status: 'imprimindo', inicio: ha(100) }); ord36('e6b-oh', 'e6b-pf', 1, 622);
+      await pausa(300); await assenta35(); await tela35('producao'); limparAvisos();
+      opUmaParte('e6b-og'); campo36('boas', 2); opParteResto($$('#op-parte-resto .op-chip').find(b => b.dataset.v === 'nao')); await enviar36();
+      doOutro36([{ c: 'ordens', i: 'e6b-oh', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: agoraISO() } }] }]);
+      conf.length = 0;
+      const antes2 = bancoTexto();
+      desfazer33(); await pausa(200); await assenta35();
+      ok('Uma parte: o Desfazer pergunta antes quando o outro aparelho já iniciou outra ordem (as duas ficariam imprimindo)',
+        conf.length === 1 && /^Já existe outra ordem imprimindo \(1× Peça E6B\)\. Desfazendo, as duas ficam imprimindo\./.test(conf[0]) && bancoTexto() === antes2, conf);
+    } finally { window.confirm = confAntes; }
+  });
+  await tenta(['Nova ordem: a ordem do botão "faltam N" (o produto da sugestão, com a quantidade dela) leva o código fixo da sugestão',
+    'Nova ordem: o botão "faltam N" nos dois aparelhos ao mesmo tempo entra uma vez só (o banco recusa a segunda pelo código da sugestão)'], async () => {
+    prod36('e6b-vaso', 'Vaso E6B', 0, 5, [['e6b-p3', 10]], [], 1); prod36('e6b-pote', 'Pote E6B', 0, 4, [['e6b-p3', 10]], [], 1);
+    await pausa(200); await assenta35(); await tela35('producao'); limparAvisos();
+    const cod = codigoSugestao('e6b-vaso');
+    opNovaOrdem(); opNovaProduto('e6b-vaso');
+    const q = campoDoForm($('#modal form'), 'qtd').value;
+    await enviar36();
+    ok('Nova ordem: a ordem do botão "faltam N" (o produto da sugestão, com a quantidade dela) leva o código fixo da sugestão', q === '5' && !!noBanco('ordens', cod) && noBanco('ordens', cod).qtd === 5,
+      { q, cod, ordens: linhas32(d => d.produtoId === 'e6b-vaso').map(l => l.d.id) });
+    // o outro aparelho criou a ordem da mesma sugestão (o "+4" da faixa) e ela ainda não chegou aqui
+    const cod2 = codigoSugestao('e6b-pote');
+    opNovaOrdem(); opNovaProduto('e6b-pote');
+    doOutro36([{ c: 'ordens', i: cod2, t: 'novo', d: { produtoId: 'e6b-pote', qtd: 4, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: agoraISO(), ordem: 700 } }], false);
+    await enviar36();
+    ok('Nova ordem: o botão "faltam N" nos dois aparelhos ao mesmo tempo entra uma vez só (o banco recusa a segunda pelo código da sugestão)', linhas32(d => d.produtoId === 'e6b-pote').length === 1,
+      linhas32(d => d.produtoId === 'e6b-pote').map(l => l.d));
+    await carregarTudo();
+  });
+  await tenta(['Registrar compra à vista: a mesma nota com um insumo sem valor nos dois aparelhos soma esse estoque uma vez só (a linha sem valor vai na gravação de uma linha com código), e o aviso diz o que ficou de fora'], async () => {
+    await tela35('painel'); limparAvisos();
+    cadNovaCompra(); cadNotaMarcar('fil', 'e6b-p2'); cadNotaMarcar('ins', 'e6b-cx');
+    const it = cadNotaEst.itens[0], v = cadNotaValor(it), q = cadNotaEst.itens[1].q, cod = codigoCompra({ filamentoId: 'e6b-p2', data: hoje(), pesoG: it.q, valor: v });
+    const cx0 = noBanco('insumos', 'e6b-cx').estoque, p0 = noBanco('filamentos', 'e6b-p2').estoqueG;
+    // o outro aparelho registrou a mesma nota pouco antes (o mesmo código do rolo, e o saquinho), e o aviso ainda não chegou
+    doOutro36([{ c: 'compras', i: cod, t: 'novo', d: { data: hoje(), filamentoId: 'e6b-p2', fornecedorId: 'e6-fo', pesoG: it.q, valor: v, precoKg: v / (it.q / 1000), obs: '', criadoEm: agoraISO() } },
+      { c: 'filamentos', i: 'e6b-p2', t: 'mudar', p: [{ a: { estoqueG: it.q } }] }, { c: 'insumos', i: 'e6b-cx', t: 'mudar', p: [{ a: { estoque: q } }] }], false);
+    cadNotaEst.conferido = true;
+    await enviar36();
+    ok('Registrar compra à vista: a mesma nota com um insumo sem valor nos dois aparelhos soma esse estoque uma vez só (a linha sem valor vai na gravação de uma linha com código), e o aviso diz o que ficou de fora',
+      q > 0 && noBanco('insumos', 'e6b-cx').estoque === cx0 + q && noBanco('filamentos', 'e6b-p2').estoqueG === p0 + it.q &&
+      avisos32().some(t => /^Nada desta compra foi gravado: outro aparelho já tinha registrado a compra de 1 kg de PETG Preto E6B pouco antes \(nada em dobro; Saquinho E6B ficou de fora junto\)\./.test(t)),
+      { cx: [cx0, noBanco('insumos', 'e6b-cx').estoque, q], avisos: avisos32() });
+    await carregarTudo();
+  });
+  await tenta(['Registrar compra à vista com uma linha recusada no meio: o aviso de sucesso some e fica só o que conta o que entrou'], async () => {
+    await tela35('painel'); limparAvisos();
+    cadNovaCompra(); ['e6b-p1', 'e6b-p2', 'e6b-p3'].forEach(id => { cadNotaMarcou = { k: '', t: 0 }; cadNotaMarcar('fil', id); });
+    const meio = cadNotaConta()[1], cod = codigoCompra({ filamentoId: meio.it.id, data: hoje(), pesoG: meio.it.q, valor: meio.v });
+    doOutro36([{ c: 'compras', i: cod, t: 'novo', d: { data: hoje(), filamentoId: meio.it.id, fornecedorId: 'e6-fo', pesoG: meio.it.q, valor: meio.v, precoKg: meio.v / (meio.it.q / 1000), obs: '', criadoEm: agoraISO() } },
+      { c: 'filamentos', i: meio.it.id, t: 'mudar', p: [{ a: { estoqueG: meio.it.q } }] }], false);
+    cadNotaEst.conferido = true;
+    await enviar36();
+    const av = avisos32();
+    ok('Registrar compra à vista com uma linha recusada no meio: o aviso de sucesso some e fica só o que conta o que entrou', meio.it.id === 'e6b-p2' && !av.some(t => /^Compra registrada: 3 itens/.test(t)) && av.some(t => /^2 de 3 itens entraram/.test(t)), av);
+    await carregarTudo();
+  });
+  await tenta(['Uma parte: o produto excluído no outro aparelho com a janela aberta: o aviso diz isso e a janela fecha, sem gravar nada'], async () => {
+    prod36('e6b-pz', 'Peça Z E6B', 1, 0, [['e6b-p3', 10]], [], 1);
+    ord36('e6b-oz', 'e6b-pz', 4, 630, { status: 'imprimindo', inicio: ha(100) });
+    await pausa(200); await assenta35(); await tela35('producao'); limparAvisos();
+    opUmaParte('e6b-oz'); campo36('boas', 1); opPartePasso('ruins', 1);
+    doOutro36([{ c: 'produtos', i: 'e6b-pz', t: 'apagar' }]);
+    const antes = bancoTexto();
+    await enviar36();
+    ok('Uma parte: o produto excluído no outro aparelho com a janela aberta: o aviso diz isso e a janela fecha, sem gravar nada',
+      !$('#modal.open') && bancoTexto() === antes && avisos32().some(t => /O produto desta ordem foi excluído no outro aparelho/.test(t)), avisos32());
+    fechar35();
+  });
+  await tenta(['Excluir uma compra registrada no boleto: a pergunta fala do boleto, e "Excluir a compra e o boleto" tira os dois numa gravação só'], async () => {
+    await tela35('painel'); limparAvisos();
+    cadComprei('fil', 'e6b-p3'); cadPagar($('#modal .cad-pag button[data-pag="boleto"]')); await enviar36();
+    const c = linhas32(d => d.filamentoId === 'e6b-p3' && /^cp-/.test(d.id)).map(l => l.d).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)))[0] || {};
+    const conta = noBanco('contas', codigoBoleto(c.id)), g0 = seqGrupo;
+    cadExcluirCompra(c.id); await pausa(100);
+    const pq = pergunta33();
+    if (pq) resposta33('Excluir a compra e o boleto');
+    await pausa(200); await assenta35();
+    ok('Excluir uma compra registrada no boleto: a pergunta fala do boleto, e "Excluir a compra e o boleto" tira os dois numa gravação só',
+      !!conta && !!pq && pq.titulo === 'Excluir a compra' && /O boleto dela/.test(pq.texto) && !noBanco('compras', c.id) && !noBanco('contas', conta.id) && seqGrupo - g0 === 1, { conta: !!conta, pq, c: c.id, grupos: seqGrupo - g0 });
+  });
+  await tenta(['Filamento novo: "Cadastrar outro com o mesmo nome" depois de o do outro aparelho chegar com a janela aberta grava o filamento e a compra (com o próximo código)'], async () => {
+    await tela35('filamentos'); limparAvisos();
+    cadEditarFilamento(); cadFilNovoCor('#e45c9c', 'Rosa'); campo36('valor', '100');
+    const id = codigoFilamento('PLA Rosa');
+    doOutro36([{ c: 'filamentos', i: id, t: 'novo', d: { nome: 'PLA Rosa', tipo: 'PLA', cor: '#e45c9c', precoKg: 95, estoqueG: 300 } }]);
+    $('#modal form').requestSubmit(); await pausa(100);
+    const pq = pergunta33();
+    if (pq) resposta33('Cadastrar outro com o mesmo nome');
+    await pausa(150); await assenta35();
+    const fs = linhas32(d => d.nome === 'PLA Rosa').map(l => l.d), outro = fs.find(f => f.id !== id) || {};
+    ok('Filamento novo: "Cadastrar outro com o mesmo nome" depois de o do outro aparelho chegar com a janela aberta grava o filamento e a compra (com o próximo código)',
+      !!pq && fs.length === 2 && outro.estoqueG === 1000 && outro.precoKg === 100 && linhas32(d => d.filamentoId === outro.id && /^cp-/.test(d.id)).length === 1, { pq: pq && pq.titulo, fs });
+    fechar35();
+  });
+  await tenta(['Registrar compra: a linha de insumo sem valor avisa que o custo não muda e nada entra no Financeiro, e o total fica também no rodapé, ao lado do Registrar'], async () => {
+    await tela35('painel');
+    cadNovaCompra(); cadNotaMarcar('fil', 'e6b-p1'); cadNotaMarcou = { k: '', t: 0 }; cadNotaMarcar('ins', 'e6b-cx'); cadPagar($('#modal .cad-pag button[data-pag="boleto"]'));
+    const origem = txt35($('#cadNO1')), rod = txt35($('#modal .actions #cadNotaRodape'));
+    ok('Registrar compra: a linha de insumo sem valor avisa que o custo não muda e nada entra no Financeiro, e o total fica também no rodapé, ao lado do Registrar',
+      /sem valor pago: o custo médio não muda e nada entra no Financeiro/.test(origem) && /^2 itens · R\$\s[\d.,]+ · boleto vence /.test(rod), { origem, rod });
+    fechar35();
+  });
+  await tenta(['Nova ordem: o produto que já vem escolhido fica entre os 4 primeiros botões (no celular só esses aparecem), aceso'], async () => {
+    await tela35('producao');
+    opNovaOrdem(); const ids = $$('#op-prod .op-chip').map(b => b.dataset.id); fechar35();
+    const alvo = ids[5] || ids[4];
+    opNovaOrdem(alvo);
+    const ids2 = $$('#op-prod .op-chip').map(b => b.dataset.id), on = $$('#op-prod .op-chip.on').map(b => b.dataset.id);
+    ok('Nova ordem: o produto que já vem escolhido fica entre os 4 primeiros botões (no celular só esses aparecem), aceso', ids.length >= 5 && ids2.indexOf(alvo) >= 0 && ids2.indexOf(alvo) < 4 && on.join() === alvo, { ids, ids2, alvo });
+    fechar35();
+  });
+  await tenta(['Nova ordem: os atalhos da quantidade não são desenhados de novo a cada clique (só a marca muda): o clique logo em seguida, no vizinho, vale'], async () => {
+    opNovaOrdem('e6-lua');
+    const b1 = $$('#op-qtds .op-chip').find(b => b.dataset.n === '1');
+    opNovaQtd(b1);
+    const b2 = $$('#op-qtds .op-chip').find(b => b.dataset.n === '2');
+    ok('Nova ordem: os atalhos da quantidade não são desenhados de novo a cada clique (só a marca muda): o clique logo em seguida, no vizinho, vale',
+      b1.isConnected && b1.classList.contains('on') && campoDoForm($('#modal form'), 'qtd').value === '1' && !!b2 && !b2.classList.contains('on'), { conectado: b1.isConnected });
+    fechar35();
+  });
+  await tenta(['Registrar compra (computador): a lista ao lado fica parada ao pôr e tirar itens (os mesmos botões, no mesmo lugar, e "+ filamento novo" continua lá)'], async () => {
+    await tela35('painel');
+    cadNovaCompra();
+    const bts = () => $$('#modal .cad-n-mats-l button'), pos = () => bts().map(b => b.offsetTop).join(), antes = bts(), p0 = pos();
+    cadNotaMarcar('fil', 'e6b-p1'); cadNotaMarcar('fil', 'e6b-p2'); cadNotaMarcou = { k: '', t: 0 }; cadNotaMarcar('fil', 'e6b-p1');
+    const depois = bts();
+    ok('Registrar compra (computador): a lista ao lado fica parada ao pôr e tirar itens (os mesmos botões, no mesmo lugar, e "+ filamento novo" continua lá)',
+      antes.length === depois.length && antes.every((b, i) => b === depois[i] && b.isConnected) && pos() === p0 && depois.some(b => /filamento novo/.test(b.textContent)) && cadNotaEst.itens.map(i => i.id).join() === 'e6b-p2',
+      { n: [antes.length, depois.length], p: [p0, pos()] });
+    fechar35();
+  });
+  await tenta(['Filamento novo e nota pelo teclado: o botão apertado continua com o cursor depois de a janela ser desenhada de novo (o Tab segue dali)'], async () => {
+    await tela35('filamentos');
+    cadEditarFilamento();
+    const petg = $('#cadFilNovo .cad-fn-tipos .cad-ficha[data-k="PETG"]'); petg.focus(); petg.click();
+    const a1 = document.activeElement, ok1 = !!a1 && a1.matches('#cadFilNovo .cad-ficha[data-k="PETG"]') && a1.classList.contains('on');
+    fechar35();
+    await tela35('painel');
+    cadNovaCompra(); cadNotaMarcou = { k: '', t: 0 }; cadNotaMarcar('fil', 'e6b-p1');
+    const kg2 = $('#modal .cad-n-peso button[data-g="2000"]'); kg2.focus(); kg2.click();
+    const a2 = document.activeElement, ok2 = !!a2 && a2.matches('#modal .cad-n-peso button[data-g="2000"]') && a2.classList.contains('on');
+    ok('Filamento novo e nota pelo teclado: o botão apertado continua com o cursor depois de a janela ser desenhada de novo (o Tab segue dali)', ok1 && ok2,
+      { a1: a1 && a1.outerHTML.slice(0, 90), a2: a2 && a2.outerHTML.slice(0, 90) });
+    fechar35();
+  });
   window.confirm = confirmarDeVerdade;
   await carregarTudo();
 

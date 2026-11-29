@@ -750,6 +750,107 @@ form.op-falha > .actions{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8p
 form.op-falha .actions .btn{min-height:50px}
 form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;margin-bottom:-2px}
 
+/* ---------- Janelas que pedem menos: Uma parte, Nova ordem, Manutenção feita ---------- */
+/* Uma parte: Saíram boas e Com defeito lado a lado, com − e +; o motivo (só com defeito) e o que fazer com o que falta */
+.op-duas{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.op-duas > div{border:1px solid var(--line);border-radius:12px;padding:12px;background:rgba(255,255,255,.015)}
+.op-duas .op-q-boas{border-color:rgba(53,194,107,.34)} .op-duas .op-q-ruins{border-color:rgba(255,90,103,.34)}
+.op-duas label{font:650 13px/1.2 var(--titulo);color:var(--text);margin-bottom:8px}
+.op-passo{display:grid;grid-template-columns:46px minmax(0,1fr) 46px;gap:6px;align-items:center}
+.op-passo button{height:46px;border-radius:11px;border:1px solid var(--line2);background:rgba(255,255,255,.04);color:#fff;font:700 22px/1 var(--titulo);cursor:pointer;transition:border-color .15s,background .15s}
+.op-passo button:hover{border-color:rgba(255,59,78,.6);background:rgba(227,24,45,.09)}
+.op-passo input{text-align:center;height:46px;font:700 20px/1 var(--titulo);font-variant-numeric:tabular-nums}
+#op-parte-motivo,#op-parte-resto{margin-top:4px}
+.op-res{display:grid;gap:6px;font-size:13px} .calc.op-res > div{display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;padding:0;color:var(--text2)} .op-res .op-i{flex:none;margin-top:1px}
+.op-res .ok .op-i{color:var(--ok)} .op-res .bad .op-i{color:var(--bad)} .op-res .info .op-i{color:var(--info)}
+.op-parte-erro{margin-top:12px}
+/* Nova ordem: os produtos em botões ("faltam 3", "9 prontas"), os atalhos da quantidade e do prazo e o material contando a fila */
+.op-prod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.op-prod .op-chip{display:flex;align-items:center;gap:9px;text-align:left;min-height:52px;padding:6px 9px}
+.op-prod .op-chip > span{min-width:0} .op-prod .op-chip b{display:block;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.op-prod .op-chip small.falta{color:var(--warn)} .op-prod .op-chip.on small.falta{color:#ffd0d4}
+.op-prod .op-foto.pq{width:34px;height:34px;flex:none}
+.op-ganho{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px} .op-ganho .op-chip{min-height:34px;padding:4px 11px;font-size:12.5px}
+.op-mats{margin:8px 0 6px;padding-top:8px;border-top:1px solid var(--line2);display:grid;gap:7px}
+.op-mat{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;color:var(--text2)}
+.op-mat > span{min-width:0;overflow-wrap:anywhere} .op-mat b{color:var(--text);font-weight:500;font-variant-numeric:tabular-nums;text-align:right} .op-mat small{color:var(--muted);font-size:11.5px}
+.op-mat em{font-style:normal;font-weight:650;font-size:12px;color:var(--bad);text-align:right} .op-mat i{color:var(--ok);justify-self:end} .op-mat i .op-i{width:14px;height:14px}
+@media (min-width:861px){
+  form.op-nova{max-width:940px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);column-gap:20px;align-items:start}
+  form.op-nova > .modal-head,form.op-nova > .actions{grid-column:1/-1}
+  form.op-nova > #preview{position:sticky;top:0} form.op-nova > #preview .calc{margin-top:0}
+  form.op-nova textarea{min-height:40px;height:40px}
+}
+/* Manutenção feita: cada item com a caixa de marcar e o custo */
+.op-manut-hint{margin:0 0 10px}
+.op-itens{display:grid;gap:8px}
+.op-item{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:9px 12px;background:rgba(255,255,255,.015);transition:border-color .15s,background .15s}
+.op-item.on{border-color:rgba(255,59,78,.5);background:rgba(227,24,45,.07)}
+.op-item .check{font-size:14px;align-items:flex-start;gap:11px} .op-item .check input{width:22px;height:22px;flex:none;margin-top:1px}
+.op-item .check small{display:block;color:var(--muted);font-size:12px;margin-top:1px} .op-item .check small.neg{color:var(--bad)} .op-item .check small.aviso{color:var(--warn)}
+.op-rs input{padding-left:34px;text-align:right} .op-rs::after{left:11px;right:auto}
+.op-manut-outra{margin:2px 0 0}
+
+/* ---------- Registrar compra (um ou vários itens, à vista ou boleto) e Filamento novo ---------- */
+.cad-ficha.on{border-color:var(--red2);background:var(--red-suave);box-shadow:0 0 0 1px rgba(255,59,78,.25)}
+.cad-pag{display:grid;gap:8px;margin-top:4px} .cad-pag .rotulo{margin-bottom:0}
+.cad-pag > .cad-seg{justify-self:start}
+.cad-venc-l{display:flex;flex-wrap:wrap;align-items:center;gap:8px} .cad-venc-l input{max-width:180px} .cad-venc .cad-fichas{margin-top:0;justify-content:flex-start}
+.cad-mais-nota{margin-top:12px}
+form.cad-n-larga{max-width:1080px}
+.cad-n-corpo{display:flex;flex-direction:column;gap:14px}
+.cad-n-duo{display:grid;grid-template-columns:262px minmax(0,1fr);gap:22px;align-items:stretch}
+.cad-n-mats{display:flex;flex-direction:column;border-right:1px solid var(--line);padding-right:16px;min-width:0}
+.cad-n-mats-l{flex:1 1 0;min-height:min(54vh,470px);max-height:min(60vh,520px);overflow:auto;margin-top:8px;padding-right:4px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.cad-n-grupo{color:#7c7c89;font:650 10px/1 var(--titulo);letter-spacing:.2em;text-transform:uppercase;padding:10px 4px 6px}
+.cad-n-mat{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:5px 10px;margin-bottom:4px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.025);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,background .2s}
+.cad-n-mat:hover{border-color:rgba(255,59,78,.55);background:rgba(227,24,45,.08)} .cad-n-mat .espaco{min-width:0;overflow-wrap:anywhere} .cad-n-mat .dot{margin-right:0}
+.cad-n-mat b{font-size:12.5px;font-weight:500;color:var(--muted);font-family:var(--titulo);white-space:nowrap}
+.cad-n-mat.n-falta b,.cad-n-mat.n-acabou b{color:var(--bad)} .cad-n-mat.n-acabando b{color:var(--warn)}
+.cad-n-mat.on{border-color:var(--red2);background:var(--red-suave)} .cad-n-mat.on::after{content:"✓";color:var(--red3);font-weight:700}
+.cad-n-todos{border-style:dashed;color:var(--text2)}
+.cad-n-dir{display:flex;flex-direction:column;gap:14px;min-width:0}
+.cad-n-vazio{margin:0}
+/* o total da nota no rodapé preso, ao lado do Registrar (com muitos itens, a prévia fica fora da vista) */
+.cad-n-rodape{flex:1 1 auto;align-self:center;min-width:0;color:var(--text2);font-size:13px;font-variant-numeric:tabular-nums} .cad-n-rodape:empty{display:none}
+.cad-n-mat:disabled{cursor:default;opacity:.55} .cad-n-mat:disabled:hover{border-color:var(--line);background:rgba(255,255,255,.025)}
+/* computador estreito (861 a 959 px, o tablet deitado): o nome de cada linha da nota em cima, o peso, o valor e o ✕ embaixo (a coluna do
+   nome ficava com 39 px e o nome quebrava no meio) */
+@media (min-width:861px) and (max-width:959px){ .cad-n-cab{display:none} .cad-n-it{grid-template-columns:minmax(0,1fr) 128px 34px} .cad-n-nome{grid-column:1/-1} }
+.cad-n-itens{display:grid;gap:7px}
+.cad-n-cab{display:grid;grid-template-columns:minmax(0,1fr) 236px 128px 34px;gap:12px;padding:0 13px;font-size:12px;color:var(--muted)}
+.cad-n-it{display:grid;grid-template-columns:minmax(0,1fr) 236px 128px 34px;gap:6px 12px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(90deg,rgba(255,255,255,.03),rgba(255,255,255,.01))}
+.cad-n-nome{min-width:0} .cad-n-nome > span{display:flex;align-items:center;gap:2px 7px;flex-wrap:wrap} .cad-n-nome b{font-size:14.5px;overflow-wrap:anywhere} .cad-n-nome .dot{margin-right:0}
+.cad-n-nome small{display:block;color:var(--muted);font-size:12px;margin-top:3px;line-height:1.4} .cad-n-nome small b{font-size:12px;font-weight:600;color:var(--text2)}
+.cad-n-it .rotulo,.cad-n-it label{display:none}
+.cad-n-peso .cad-seg{display:flex} .cad-n-peso .cad-seg button{flex:1;padding:6px 4px}
+.cad-n-outro{margin-top:6px}
+.cad-n-origem{display:block;color:var(--muted);font-size:11.5px;margin-top:4px;line-height:1.35}
+.cad-n-tira{margin:0}
+.cad-n-pe{display:flex;flex-direction:column;gap:12px}
+.cad-n-forn .cad-fichas{justify-content:flex-start;margin-top:0} .cad-n-fornnovo{max-width:240px}
+.cad-n-det{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px}
+.cad-n-mais{align-self:flex-start;background:none;border:0;padding:0;color:var(--text2);font:inherit;font-size:13px;cursor:pointer;text-align:left} .cad-n-mais:hover{color:#fff} .cad-n-mais u{text-underline-offset:3px}
+.cad-n-dir .calc{margin-top:0} .cad-n-calc .tot:first-child{border-top:0;margin-top:0;padding-top:0}
+.cad-n-pal{display:flex;flex-direction:column;gap:8px}
+.cad-n-fichas{display:flex;flex-wrap:wrap;gap:7px}
+.cad-n-ficha{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 12px;border-radius:10px;border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);font:inherit;font-weight:600;cursor:pointer;text-align:left;transition:border-color .2s,background .2s}
+.cad-n-ficha:hover{border-color:rgba(255,59,78,.6);background:rgba(227,24,45,.08)} .cad-n-ficha .dot{margin-right:0} .cad-n-ficha small{color:var(--muted);font-weight:400;font-size:12px;white-space:nowrap}
+.cad-n-ficha.n-falta small,.cad-n-ficha.n-acabou small{color:var(--bad)} .cad-n-ficha.n-acabando small{color:var(--warn)}
+.cad-n-ficha.on{border-color:var(--red2);background:var(--red-suave)} .cad-n-ficha.fraca{color:var(--text2);border-style:dashed}
+.cad-n-maiscoisa{align-self:flex-start}
+/* Filamento novo: tipo, cor (bolinhas) e fornecedor em botões, o nome montado sozinho, e o peso e o valor da primeira compra */
+.cad-fn{display:flex;flex-direction:column;gap:14px}
+.cad-fn .cad-fichas{justify-content:flex-start;margin-top:0}
+.cad-cores{display:flex;flex-wrap:wrap;gap:8px}
+.cad-cor{width:36px;height:36px;border-radius:50%;border:2px solid rgba(255,255,255,.2);cursor:pointer;padding:0;margin:0;position:relative;display:inline-block;transition:transform .2s var(--mola),box-shadow .2s}
+.cad-cor:hover{transform:scale(1.08)}
+.cad-cor.on{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--red2),0 0 16px rgba(255,59,78,.5)}
+.cad-cor.outra{background:conic-gradient(#e3182d,#f1c40f,#157a3a,#1f58c7,#6c3aa8,#e3182d);overflow:hidden} .cad-cor.outra input{position:absolute;inset:-8px;width:60px;height:60px;opacity:0;cursor:pointer;padding:0;border:0}
+.cad-fn-compra{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 18px;align-items:end}
+.cad-fn-outro{margin-top:6px}
+.cad-fn-tinha{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
+
 /* ---------- Buscar ou fazer (Ctrl K, / e o + do celular) ---------- */
 .ini-q{display:flex;align-items:center;gap:10px;border:1px solid rgba(255,59,78,.5);border-radius:12px;padding:0 12px;background:rgba(0,0,0,.5);box-shadow:0 0 0 3px rgba(227,24,45,.13),0 0 24px rgba(227,24,45,.12)}
 .ini-q .ic{color:var(--red2)}
@@ -997,7 +1098,7 @@ form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;marg
   #op-fila tbody tr:last-child,#op-feitas tbody tr:last-child{border-bottom:0;padding-bottom:0}
   #main #op-fila td,#main #op-feitas td{display:block;position:static;border:0;padding:0;background:none;box-shadow:none;text-align:left;min-width:0!important;max-width:none}
   #op-fila .op-pos{grid-area:1/1;width:auto;font-size:19px;padding-top:2px;text-align:left}
-  #op-fila .op-c-nome{grid-area:1/2;min-width:0} #op-fila .op-c-nome .op-nl{font-size:15px;line-height:1.3;min-height:44px;display:block;text-align:left}
+  #op-fila .op-c-nome{grid-area:1/2;min-width:0} #op-fila .op-c-nome .op-nl{font-size:15px;line-height:1.3;display:block;text-align:left}
   #op-fila .op-so-cel,#op-feitas .op-so-cel{display:inline} #op-fila small.op-so-cel{display:block}
   #op-fila .op-mat{grid-area:2/2} #op-fila .op-mat .op-fio{white-space:normal}
   #op-fila .op-c-prazo{grid-area:3/2;font-size:12.5px} #op-fila .op-c-prazo:not(.nada)::before{content:"Prazo ";color:var(--muted)}
@@ -1040,10 +1141,38 @@ form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;marg
   .com-item-t > b{font-size:13.5px;line-height:1.26} .com-item-t small{font-size:11.5px;line-height:1.25}
   .cad-escolha-item{min-height:54px}
   .ges-barra{min-height:52px}
+  /* Uma parte, Nova ordem e Manutenção feita: alvos de 44 px; na Nova ordem, 4 produtos em botões (todos na lista) e cliente, data e
+     observações recolhidos */
+  .op-duas{gap:8px} .op-duas > div{padding:10px 8px} .op-passo{grid-template-columns:44px minmax(44px,1fr) 44px;gap:3px} .op-passo button,.op-passo input{height:50px}
+  .op-prod{grid-template-columns:1fr 1fr} .op-prod .op-chip:nth-child(n+5){display:none} .op-prod .op-chip{min-height:58px;font-size:14px;padding:7px 9px}
+  .op-ganho .op-chip{min-height:44px;flex:1 1 auto;font-size:14px}
+  .op-nova-mais summary{min-height:46px;display:flex;align-items:center;gap:9px;font-size:14.5px;color:var(--text2);border:1px solid var(--line);border-radius:10px;padding:0 12px}
+  .op-nova-mais summary::after{content:"";margin-left:auto;width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px)} .op-nova-mais[open] summary::after{transform:rotate(-135deg) translate(-2px,-2px)}
+  .op-item{grid-template-columns:minmax(0,1fr) 98px;padding:8px 10px} .op-item .check{min-height:46px;align-items:center} .op-item .check input{width:26px;height:26px;margin-top:0}
+  /* Registrar compra e Filamento novo no celular: uma coluna, alvos de 44 px */
+  .cad-pag > .cad-seg{justify-self:stretch} .cad-venc-l input{max-width:none;flex:1 1 100%} .cad-venc .cad-fichas{flex:1 1 100%;flex-wrap:nowrap} .cad-venc .cad-ficha{flex:1}
+  .cad-mais-nota{width:100%}
+  .cad-n-itens{gap:9px}
+  .cad-n-it{position:relative;grid-template-columns:minmax(0,1fr) 112px;gap:8px 10px;padding:10px 12px;align-items:start}
+  .cad-n-nome{grid-column:1/-1;padding-right:46px} .cad-n-tira{position:absolute;top:3px;right:3px}
+  .cad-n-it .rotulo,.cad-n-it label{display:block}
+  .cad-n-peso .cad-seg button{padding:10px 2px;font-size:13px}
+  .cad-n-det{grid-template-columns:1fr 1fr} .cad-n-det > :last-child{grid-column:1/-1}
+  .cad-n-mais{min-height:44px} .cad-n-fornnovo{max-width:none}
+  .cad-n-ficha{min-height:44px;font-size:14px}
+  .cad-n-maiscoisa{align-self:stretch}
+  form.cad-nota > .actions{flex-wrap:wrap} form.cad-nota .cad-n-rodape{flex:1 1 100%;order:-1;text-align:center;margin:-2px 0 -4px}
+  .cad-cor{width:44px;height:44px}
+  .cad-fn-compra{grid-template-columns:minmax(0,1fr)}
 }
 @keyframes sobe-rodape{from{opacity:0;transform:translateY(40px)}}
 @keyframes toast-desce{from{opacity:0;transform:translateY(-20px) scale(.96)}}
 @media (max-width:520px){ .btn{white-space:normal;text-align:center} .btn.sm{white-space:nowrap} }
 @media (max-width:420px){ .cards{grid-template-columns:1fr} }
+/* celular estreito (360 px): o peso de cada linha da compra (500 g, 1 kg, 2 kg, outro) continua com 44 px de largura */
+@media (max-width:380px){ .cad-n-it{grid-template-columns:minmax(0,1fr) 100px;padding:10px} .op-passo input{padding-left:2px;padding-right:2px} }
+/* celular de 320 a 350 px: o peso de cada linha da compra ocupa a linha toda (botões de 44 px) e o valor vai embaixo; no Uma parte, as
+   caixas de Saíram boas e Com defeito uma embaixo da outra (a janela não passa da largura da tela e o número aparece inteiro) */
+@media (max-width:350px){ .cad-n-it{grid-template-columns:minmax(0,1fr)} .op-duas{grid-template-columns:minmax(0,1fr)} }
 @media (max-width:350px){ .ini-barra a,.ini-barra button{font-size:10.5px} }
 @media (prefers-reduced-motion:reduce){ *,*::before,*::after{animation:none!important;transition:none!important} .luz-mouse{display:none} }

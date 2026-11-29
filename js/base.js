@@ -997,7 +997,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 20;
+const VERSAO = 21;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1727,6 +1727,58 @@ function setCampo(nome, valor) {
   if (el.dataset && el.dataset.num) validarNumero(el);
   FORM.sujo = true; FORM.atualizar();
 }
+/* No celular, tocar num número já preenchido da janela seleciona o número inteiro: digitar troca o valor (como no computador, onde o
+   cursor já começa no número, selecionado). Sem isso, o cursor cai onde o dedo tocou e os dígitos se juntam ("104,50109,90", "250").
+   Vale para os campos de número que a janela desenhar depois (as linhas da compra de vários itens são redesenhadas a cada toque). */
+function tocarSeleciona(form) {
+  if (!form || !('ontouchstart' in window) || form.dataset.tocaSeleciona) return;
+  form.dataset.tocaSeleciona = '1';
+  let entrou = null;
+  const numero = e => (e.target && e.target.matches && e.target.matches('input[data-num]') ? e.target : null);
+  form.addEventListener('focusin', e => { const el = numero(e); if (el) entrou = el; });
+  form.addEventListener('focusout', e => { if (numero(e) === entrou) entrou = null; });
+  // o toque põe o cursor onde o dedo caiu; o fim do mesmo toque seleciona o número inteiro. Vale no mouseup, e não só no clique: o
+  // toque logo depois de a janela abrir, no mesmo lugar do toque que a abriu, tem o clique barrado pela trava do toque repetido
+  const seleciona = e => {
+    const el = numero(e);
+    if (!el) return;
+    if (entrou === el && el.value) { if (e.type === 'mouseup' && e.cancelable) e.preventDefault(); el.select(); }
+    entrou = null;
+  };
+  form.addEventListener('mouseup', seleciona);
+  form.addEventListener('click', seleciona);
+}
+/* Troca o conteúdo de uma parte da janela sem perder o lugar do cursor: o campo (pelo id ou pelo nome) ou o botão equivalente (o mesmo
+   data-i e o que o distingue) volta a ter o foco, com o texto selecionado como estava, sem rolar a janela. Sem isso, o botão apertado
+   pelo teclado (ou o campo em que se digitava) sumia, o cursor caía no começo da página e o Tab seguinte recomeçava do alto. */
+const CHAVES_FOCO = ['i', 'k', 'id', 'c', 'g', 'm', 'n', 'pag', 'dias', 'v'];
+function chaveDoFoco(el) {
+  if (!el || !el.tagName) return '';
+  if (el.id) return '#' + CSS.escape(el.id);
+  if (el.name && el.tagName !== 'BUTTON') return `${el.tagName.toLowerCase()}[name="${CSS.escape(el.name)}"]`;
+  const ds = CHAVES_FOCO.filter(k => el.dataset[k] !== undefined).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('');
+  return ds ? el.tagName.toLowerCase() + ds : '';
+}
+function trocarHTML(box, html) {
+  const a = document.activeElement, chave = a && a !== box && box.contains(a) ? chaveDoFoco(a) : '';
+  let sel = null;
+  try { if (chave && typeof a.selectionStart === 'number') sel = [a.selectionStart, a.selectionEnd]; } catch (e) { sel = null; }
+  box.innerHTML = html;
+  const novo = chave ? box.querySelector(chave) : null;
+  if (!novo || !novo.getClientRects().length) return;
+  try { novo.focus({ preventScroll: true }); if (sel && novo.setSelectionRange) novo.setSelectionRange(sel[0], sel[1]); } catch (e) { /* sem foco: segue */ }
+}
+/* Nas janelas com botões de escolher (tipo, cor, peso, fornecedor, atalhos): o clique do mouse num desses botões não tira o cursor do
+   campo em que se digitava. O valor digitado continua com o cursor, e o Enter grava a janela (antes, depois do clique, o Enter não
+   fazia nada). Pelo teclado nada muda: o botão apertado continua com o cursor. */
+function manterCursorNoCampo(form) {
+  if (!form || form.dataset.manterCursor) return;
+  form.dataset.manterCursor = '1';
+  form.addEventListener('mousedown', e => {
+    const b = e.target && e.target.closest ? e.target.closest('button[type=button]') : null, a = document.activeElement;
+    if (b && form.contains(b) && a && a !== b && form.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=color]), textarea')) e.preventDefault();
+  });
+}
 /* setLinhas('materiais', [{ filamentoId, pesoG }]): troca todas as linhas de um campo de linhas do formulário aberto. */
 function setLinhas(k, linhas) {
   if (!FORM || !FORM.form) return;
@@ -1842,12 +1894,11 @@ function iniAcoes() {
     ['Retirada de sócio', 'financeiro', 'retirar dinheiro', () => gesNovoLancamento('retirada')], ['Manutenção avulsa', 'manutencao', 'conserto', () => opManutAvulsa()],
   ].map(([t, ic, outras, fn]) => ({ t, ic, outras, fn }));
 }
-/* Manutenção feita sem dizer qual: pergunta qual (a mais urgente primeiro) e abre a janela de sempre dela. */
+/* Manutenção feita sem dizer qual: a janela de marcar o que foi feito (uma ou várias juntas; a mais urgente já vem marcada, se estiver
+   vencida, e a avulsa fica num link dela). Sem item cadastrado, a avulsa. */
 function iniManutencaoFeita() {
-  const itens = S.manutItens.map(i => ({ i, s: statusManutencao(i) })).sort((a, b) => b.s.pct - a.s.pct);
-  if (!itens.length) return opManutAvulsa();
-  perguntar('Manutenção feita', 'Qual foi feita?', [...itens.slice(0, 6).map(x => ({ rotulo: x.i.nome + (x.s.estado === 'vencida' ? ' (vencida)' : x.s.estado === 'proxima' ? ' (perto de vencer)' : ''), fn: () => opFeito(x.i.id) })),
-    { rotulo: 'Outra (avulsa)', fn: () => opManutAvulsa() }, { rotulo: 'Cancelar' }]);
+  if (!S.manutItens.length) return opManutAvulsa();
+  opFeito('');
 }
 /* As formas de uma palavra digitada: ela mesma e, no plural simples, o singular ("gnomos" acha Gnomo, "árvores" acha Árvore,
    "ordens" acha ordem). */

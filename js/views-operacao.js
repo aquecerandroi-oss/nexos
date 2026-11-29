@@ -145,6 +145,8 @@ const opNomeOrdem = (o, cls = '') => `<button type="button" class="op-nome${cls}
    para a frente). */
 const opAlertaFalta = (quem, falta) => `<div class="op-alerta">${opSvg('aviso')}<div>${quem} precisa de mais ${falta.map(f => `<b>${gramas(f.falta)} de ${esc(f.f.nome)}</b>`).join(' e ')}.</div>
   <span class="op-alerta-b"><button type="button" class="btn ghost sm" data-id="${esc(falta[0].id)}" onclick="cadNovaCompra(this.dataset.id)">Comprei</button><button type="button" class="btn ghost sm" onclick="opEscolherOutra()">Escolher outra</button></span></div>`;
+/* "Uma parte" (pronta ou com defeito), entre o Concluir e o Falhou da ordem que imprime, quando ela tem mais de uma peça. */
+const opBtnParte = x => (x.p && num(x.o.qtd) > 1 ? opBtnAcao('Uma parte', 'opUmaParte', x.o.id, 'ghost', 'title="Saiu uma parte (pronta ou com defeito) e o resto continua"') : '');
 function opTempo(a, x) {
   if (a.semConta) return `<div class="op-tempo"><b>imprimindo</b> <span>${x.o.inicio ? 'iniciou ' + opQuandoHora(x.o.inicio) : ''}${x.horas > 0 ? '' : (x.o.inicio ? ' · ' : '') + 'sem tempo no cadastro'}</span></div>`;
   if (a.passou) return `<div class="op-tempo passou"><b>passou ${horasFmt(a.passou / 36e5)}</b> <span>era ${opQuandoCurto(a.prev)}</span></div>`;
@@ -160,7 +162,7 @@ function opCardImpressora(x, prox, mat) {
   return `<article class="op-card foco" id="op-imp"><div class="op-top"><span class="op-rot">Na impressora</span>${opSeloFalhou(o)}${situacao}${opBtnMais('imp', o.id)}</div>
     <div class="op-peca">${opFotoViva(p, a.semConta ? 100 : a.pct)}<div class="op-peca-t">${opNomeOrdem(o)}${opLinhaSub(opSubOrdem(o), x)}${opTempo(a, x)}
       ${a.semConta ? '' : medidor(a.pct, a.passou ? 'warn' : '')}${opFios(mat.por.get(o.id))}</div></div>
-    <div class="op-acoes">${principal}<div class="op-sec">${segue ? opBtnAcao('Só concluir', 'opConcluir', o.id) : ''}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div>
+    <div class="op-acoes">${principal}<div class="op-sec">${segue ? opBtnAcao('Só concluir', 'opConcluir', o.id) : ''}${opBtnParte(x)}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div>
       ${faltaProx.length ? opAlertaFalta(`A próxima (${nf(prox.o.qtd)}× ${opProduto(prox.o.produtoId)})`, faltaProx) : ''}</div></article>`;
 }
 /* Duas (ou mais) imprimindo: cada uma com o seu Concluir e o seu Falhou. A previsão continua supondo uma impressora. */
@@ -169,7 +171,7 @@ function opCardVarias(imp) {
     const a = opAndamento(x), o = x.o;
     return `<div><div class="op-quem">${opFoto(x.p)}<div>${opNomeOrdem(o, ' menor')}<div class="op-sub">${a.semConta ? (o.inicio ? 'iniciou ' + opQuandoHora(o.inicio) : 'imprimindo') : a.passou ? 'já devia ter terminado' : 'termina ' + opQuandoHora(a.prev)}</div></div>${opSeloFalhou(o)}${opBtnMais('imp', o.id)}</div>
       ${a.semConta ? '' : `<div class="op-tempo${a.passou ? ' passou' : ''}"><b>${a.passou ? 'passou ' + horasFmt(a.passou / 36e5) : 'faltam ' + horasFmt(Math.max(1 / 60, a.falta / 36e5))}</b></div>${medidor(a.pct, a.passou ? 'warn' : '')}`}
-      <div class="op-sec">${opBtnAcao('Concluir', 'opConcluir', o.id, '')}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div></div>`;
+      <div class="op-sec">${opBtnAcao('Concluir', 'opConcluir', o.id, '')}${opBtnParte(x)}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div></div>`;
   }).join('')}</div></article>`;
 }
 /* Nada imprimindo: a primeira da fila, pronta para iniciar (ou "Nenhuma ordem na fila"). */
@@ -883,6 +885,141 @@ function opDesfazerSoFalha(ids) {
   opRender();
   toast('Desfeito: a falha saiu e o filamento voltou para o estoque.');
 }
+/* ---------- Uma parte pronta ou com defeito ----------
+   Uma janela só, aberta da ordem que imprime (de mais de uma peça; o Concluir e o Falhou continuam): quantas saíram boas, quantas com
+   defeito (com o motivo em botões, como no Falhou; "Outro" já vem marcado) e o que fazer com o que falta: continua na impressora, volta
+   para a fila ou não vou fazer. A conta é a de concluirParte (calc.js): as boas entram no estoque (ou vão para o acabamento) numa ordem
+   já concluída, as com defeito viram falha (o código fixo de cada filamento, uma falha só para as duas cores; sem defeito, nenhuma) e o
+   que falta continua nesta ordem, com o mesmo prazo e cliente. Tudo numa gravação só, que confere a versão da ordem: se o outro
+   aparelho mexeu nela com a janela aberta, nada entra e o aviso explica. O cursor começa em "Saíram boas" (no computador), e Desfazer
+   por 8 s volta tudo como estava (também numa gravação só). */
+const opRestos = [['agora', 'Continua na impressora'], ['fila', 'Volta para a fila'], ['nao', 'Não vou fazer']];
+/* opParteQ: as peças da ordem; opParteBoas: a pessoa mexeu em "Saíram boas" (enquanto não mexeu, digitar em "Com defeito" tira o mesmo
+   número das boas, como o + faz). */
+let opParteQ = 0, opParteBoas = false;
+const opParteLer = form => { const el = form.elements; return { b: Math.round(num(el.namedItem('boas').value)), r: Math.round(num(el.namedItem('ruins').value)), resto: el.namedItem('resto').value || 'agora' }; };
+function opUmaParte(id) {
+  const o = byId('ordens', id);
+  if (!o || o.status !== 'imprimindo') return render();
+  const p = byId('produtos', o.produtoId), q = num(o.qtd);
+  if (!p) { toast('O produto desta ordem foi excluído: use Concluir ou Falhou.', 'bad'); return render(); }
+  if (q < 2) return opConcluir(id);
+  // como a ordem estava ao abrir a janela: o código das falhas e a conferência de que nada mudou no outro aparelho
+  const n0 = falhasDaOrdem(o), nCod = nCodigoFalha(o), vistos = codigosNaTela('falhas'), inicio0 = o.inicio;
+  opParteQ = q; opParteBoas = false;
+  const caixa = (nome, rot, v) => `<div class="op-q-${nome}" role="group" aria-label="${rot}"><label for="op-${nome}">${rot}</label><div class="op-passo"><button type="button" aria-label="Menos" data-i="${nome}-" onclick="opPartePasso('${nome}', -1)">−</button>` +
+    `<input id="op-${nome}" name="${nome}" type="text" inputmode="numeric" autocomplete="off" data-num="1" data-int="1" value="${v}"><button type="button" aria-label="Mais" data-i="${nome}+" onclick="opPartePasso('${nome}', 1)">+</button></div></div>`;
+  openForm({
+    title: 'Uma parte: ' + opOrdemTxt(o), saveLabel: 'Registrar', foco: 'boas',
+    fields: [
+      { type: 'html', html: `<div class="op-duas">${caixa('boas', 'Saíram boas', q)}${caixa('ruins', 'Com defeito', 0)}</div>` },
+      { type: 'html', html: `<div id="op-parte-motivo" hidden><div class="op-rot2">O que aconteceu com as de defeito?</div><div class="op-chips" id="op-parte-motivos">${opMotivos.map((m, i) => `<button type="button" class="op-chip${m === 'Outro' ? ' on' : ''}" data-i="m${i}" data-v="${esc(m)}" onclick="opChipMotivo(this)">${esc(m)}</button>`).join('')}</div></div>` },
+      { type: 'html', html: `<div id="op-parte-resto"><div class="op-rot2">E o que falta?</div><div class="op-chips tres">${opRestos.map(([k, t]) => `<button type="button" class="op-chip${k === 'agora' ? ' on' : ''}" data-i="r-${k}" data-v="${k}" onclick="opParteResto(this)">${t}</button>`).join('')}</div></div>` +
+        '<input type="hidden" name="motivo" value="Outro"><input type="hidden" name="resto" value="agora">' },
+    ],
+    change: (el, form) => {
+      // digitar em "Com defeito" tira o mesmo número das boas (como o +), enquanto a pessoa não mexeu nas boas
+      if (el && el.name === 'boas') opParteBoas = true;
+      else if (el && el.name === 'ruins' && !opParteBoas) { const c = campoDoForm(form, 'boas'); c.value = String(Math.max(0, q - Math.max(0, Math.round(num(el.value))))); validarNumero(c); }
+      opParteMostrar();
+    },
+    preview: (d, form) => {
+      const { b, r, resto } = opParteLer(form), falta = q - b, mats = r > 0 ? opMatsDaOrdem(p, r) : [];
+      if (b < 0 || r < 0 || b + r > q) return `<p class="neg op-parte-erro">São ${opPl(q, 'peça', 'peças')} nesta ordem: confira quantas saíram boas e com defeito.</p>`;
+      if (b + r < 1) return '<p class="hint op-parte-erro">Informe quantas saíram boas ou com defeito.</p>';
+      const li = (cls, ic, txt) => `<div class="${cls}">${opSvg(ic)}<span>${txt}</span></div>`;
+      return `<div class="calc op-res">${b ? li('ok', 'ok', b === q ? `todas prontas: ${opDestino(p, b)} (é o Concluir)` : opDestino(p, b)) : ''}` +
+        `${r ? li('bad', 'aviso', `${opPl(r, 'com defeito', 'com defeito')}: ${mats.length ? mats.map(m => gramas(m.g) + ' de ' + esc(m.f.nome)).join(' e ') + ' entram em Falhas' : 'o produto não tem filamento cadastrado'}`) : ''}` +
+        `${falta > 0 ? li('info', 'reabrir', resto === 'nao' ? (falta - r > 0 ? `${opPl(falta - r, 'peça não vai ser feita', 'peças não vão ser feitas')}: a ordem fica com ${nf(b)}` : `as com defeito não vão ser refeitas: a ordem fica com ${nf(b)}`)
+          : `${falta === 1 ? 'falta 1 peça' : 'faltam ' + nf(falta) + ' peças'}${r ? ' (com as de defeito)' : ''}, na mesma ordem, com o mesmo prazo e cliente: ${resto === 'agora' ? 'continua na impressora' : 'volta para a fila'}`) : ''}</div>`;
+    },
+    save: (d, form) => {
+      const { b, r, resto } = opParteLer(form), motivo = form.elements.namedItem('motivo').value || 'Outro';
+      if (b < 0 || r < 0 || b + r > q || b + r < 1) { toast(`São ${opPl(q, 'peça', 'peças')} nesta ordem: confira quantas saíram boas e com defeito.`, 'bad'); return false; }
+      if (!b && resto === 'nao') { toast('Nenhuma saiu boa e o resto não vai ser feito: use Falhou e depois exclua a ordem.', 'bad'); return false; }
+      // o produto foi excluído no outro aparelho com a janela aberta: as quantidades não têm o que corrigir (a janela fecha)
+      if (!byId('produtos', p.id)) { toast('O produto desta ordem foi excluído no outro aparelho enquanto esta janela estava aberta. Nada foi gravado: use Concluir ou Falhou.', 'bad'); return; }
+      const at = byId('ordens', id);
+      if (!at || at.status !== 'imprimindo' || at.inicio !== inicio0 || falhasDaOrdem(at) !== n0 || at.produtoId !== p.id || num(at.qtd) !== q) {
+        toast('Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado: confira e registre de novo, se ainda precisar.', 'bad');
+        return;
+      }
+      // a falha das com defeito: o código fixo de cada filamento (o mesmo do Falhou); se o outro aparelho já registrou, nada em dobro
+      const codigos = {}, mats = r > 0 && b < q ? opMatsDaOrdem(p, r) : [];
+      mats.forEach(m => { codigos[m.id] = codigoFalha({ id }, m.id, nCod, vistos); });
+      const ja = Object.values(codigos).map(c => byId('falhas', c)).find(Boolean);
+      if (ja) {
+        const f = byId('filamentos', ja.filamentoId);
+        toast(`Outro aparelho já registrou esta falha (${gramas(ja.gramas)}${f ? ' de ' + f.nome : ''}) enquanto esta janela estava aberta. Nada foi gravado em dobro: confira e registre de novo, se ainda precisar.`, 'bad');
+        return;
+      }
+      const antes = copia(at), txt = opOrdemTxt(at), marca = marcaDesfazer();
+      const res = concluirParte(at, { boas: b, ruins: r, resto, motivo, codigos, data: hoje(), obs: `${opPl(r, 'peça', 'peças')} com defeito (de ${txt})` });
+      if (!res) { toast('Confira as quantidades: nada foi gravado.', 'bad'); return false; }
+      const depois = copia(byId('ordens', id) || at), falta = q - b;
+      opRender();
+      // o aviso curto (2 linhas no celular de 360 px, como os de sempre: no alto, ele não tampa o botão de baixo dele)
+      const ond = p.acabamento ? 'no acabamento' : 'no estoque';
+      const msg = b === q ? (p.acabamento ? `Impressão terminada: ${nf(b)} ${ond}.` : `Ordem concluída: ${nf(b)} ${ond}.`)
+        : [[b ? `${nf(b)} ${ond}` : '', r ? `${nf(r)} ${mats.length ? 'em Falhas' : 'com defeito'}` : ''].filter(Boolean).join(', '),
+          resto === 'nao' ? (falta - r > 0 ? opPl(falta - r, 'não vai ser feita', 'não vão ser feitas') : '') : `${falta === 1 ? 'falta 1' : 'faltam ' + nf(falta)}, ${resto === 'agora' ? 'imprimindo' : 'na fila'}`]
+          .filter(Boolean).map(maiuscula).join('. ') + '.';
+      avisoDesfazer(msg, marca, () => opDesfazerParte(id, res, antes, depois));
+      // uma gravação só: se o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia), nada entrou, e o aviso diz isso
+      FILA.filter(g => g.n > marca).forEach(g => { g.explicar = recusas => {
+        const x = recusas[0] || {}, outro = x.motivo === 'existe' ? 'Outro aparelho já tinha registrado esta falha' : x.motivo === 'apagado' ? 'Outro aparelho excluiu esta ordem' : `Outro aparelho mexeu na ordem de ${txt}`;
+        toast(`${outro} pouco antes. Nada foi gravado: nem as peças nem a falha. A tela já mostra como ficou: confira e registre de novo, se ainda precisar.`, 'bad');
+        return true;
+      }; });
+    },
+  });
+  FORM.form.classList.add('op-parte');
+  tocarSeleciona(FORM.form);                                        // celular: tocar no número seleciona (digitar troca)
+  manterCursorNoCampo(FORM.form);
+  opParteMostrar();
+}
+/* − e + das quantidades: boas e com defeito nunca passam do total da ordem (aumentar uma diminui a outra, se precisar). */
+function opPartePasso(nome, dir) {
+  const form = FORM && FORM.form, c = form && campoDoForm(form, nome), outro = form && campoDoForm(form, nome === 'boas' ? 'ruins' : 'boas');
+  if (!c || !outro) return;
+  if (nome === 'boas') opParteBoas = true;
+  const v = Math.max(0, Math.min(opParteQ, Math.round(num(c.value)) + dir));
+  c.value = String(v); validarNumero(c);
+  if (num(outro.value) + v > opParteQ) { outro.value = String(opParteQ - v); validarNumero(outro); }
+  FORM.sujo = true;
+  opParteMostrar();
+  FORM.atualizar();
+}
+function opParteResto(el) {
+  const c = FORM && FORM.form && campoDoForm(FORM.form, 'resto');
+  if (!c) return;
+  $$('.op-chip', el.closest('.op-chips')).forEach(x => x.classList.toggle('on', x === el));
+  c.value = el.dataset.v; FORM.sujo = true;
+  FORM.atualizar();
+}
+/* O motivo só aparece com alguma peça com defeito; o que fazer com o que falta, só quando falta alguma. */
+function opParteMostrar() {
+  const form = FORM && FORM.form, m = form && $('#op-parte-motivo', form), r = form && $('#op-parte-resto', form);
+  if (!m || !r) return;
+  const { b, r: ruins } = opParteLer(form);
+  m.hidden = !(ruins > 0);
+  r.hidden = !(b < opParteQ);
+}
+/* Desfazer o Uma parte (uma gravação só): as falhas saem (o filamento volta), a ordem das boas sai (o material volta e as peças saem
+   do estoque) e a ordem volta como estava, se nada mudou depois (aqui ou no outro aparelho). Como no Desfazer do Concluir, pergunta
+   antes quando o outro aparelho já iniciou outra ordem (as duas ficariam imprimindo) ou já usou as peças que esta ação pôs no estoque
+   (ele ficaria negativo). */
+function opDesfazerParte(id, res, antes, depois) {
+  const a = byId('ordens', id), n = res.nova ? byId('ordens', res.nova.id) : null;
+  if (!a || a.status !== depois.status || num(a.qtd) !== num(depois.qtd) || (res.nova && (!n || !ORDEM_IMPRESSA(n)))) return opJaMudou();
+  const alertas = [...opAvisosDesfazer(a, antes, depois, [id]), n && n.status === 'concluido' ? opAvisoNegativo(n).trim() : ''].filter(Boolean);
+  if (alertas.length && !confirmar(`${alertas.join('\n\n')}\n\nDesfazer mesmo assim?`)) return;
+  res.falhas.forEach(c => { const f = byId('falhas', c); if (f) excluirFalha(f); });
+  if (n) excluirOrdem(n);
+  opVoltarCampos(a, antes, depois, x => { if (ORDEM_IMPRESSA(x)) reabrirOrdem(x, 'imprimindo'); });
+  opRender();
+  toast(`Desfeito: a ordem voltou como estava (${opOrdemTxt(a)}, imprimindo).`);
+}
 /* Imprimindo: volta para a fila na hora. Em acabamento: pergunta antes, porque o material volta para o estoque
    e a ordem precisa ser impressa de novo. */
 function opVoltarFila(id) {
@@ -977,18 +1114,12 @@ function opEditarOrdem(id) {
 }
 function opFormOrdem(o, produtoId, clienteId, qtd, sugestao) {
   if (!o && !S.produtos.length) { toast('Cadastre um produto primeiro.'); ir('produtos'); return; }
-  /* código da ordem da sugestão: o que o botão levava, ou contado ao abrir a janela (vale só se o produto continuar o da
-     sugestão) */
-  const codSug = !o && sugestao && byId('produtos', produtoId) ? codigoDaSugestao(produtoId, sugestao) : '';
-  let criarMesmoIgual = false;
+  if (!o) return opFormNovaOrdem(produtoId, clienteId, qtd, sugestao);
   const produtos = opPorNome(S.produtos), optsProd = produtos.map(p => [p.id, p.nome]);
-  if (o && !byId('produtos', o.produtoId)) optsProd.unshift([o.produtoId || '', 'Produto excluído']);
-  /* Ordem nova com mais de um produto e nenhum indicado: a pessoa escolhe, nada vem marcado por engano. */
-  const prodIni = byId('produtos', produtoId) ? produtoId : produtos.length === 1 ? produtos[0].id : '';
-  if (!o && !prodIni) optsProd.unshift(['', '— escolha o produto —']);
+  if (!byId('produtos', o.produtoId)) optsProd.unshift([o.produtoId || '', 'Produto excluído']);
   const optsCli = [['', '— sem cliente —']].concat(opPorNome(S.clientes).map(c => [c.id, c.nome]));
   /* Ordem já impressa (concluída ou em acabamento): o material já saiu do estoque. */
-  const impressa = !!o && ORDEM_IMPRESSA(o), id = o ? o.id : '';
+  const impressa = ORDEM_IMPRESSA(o), id = o.id;
   /* O que esta ordem já tirou do estoque (se já impressa) volta quando ela é refeita ao salvar. */
   const jaBaixado = { fil: new Map(), ins: new Map() };
   if (impressa) {
@@ -996,8 +1127,8 @@ function opFormOrdem(o, produtoId, clienteId, qtd, sugestao) {
     (o.insumosUsados || []).forEach(x => jaBaixado.ins.set(x.insumoId, num(jaBaixado.ins.get(x.insumoId)) + num(x.qtd)));
   }
   openForm({
-    title: o ? 'Editar ordem de produção' : 'Nova ordem de produção',
-    registro: o ? ['ordens', o.id] : null,
+    title: 'Editar ordem de produção',
+    registro: ['ordens', o.id],
     fields: [
       { k: 'produtoId', label: 'Produto', type: 'select', options: optsProd, req: true, full: true },
       { k: 'qtd', label: 'Quantidade de peças', type: 'number', req: true },
@@ -1006,33 +1137,14 @@ function opFormOrdem(o, produtoId, clienteId, qtd, sugestao) {
       { k: 'clienteId', label: 'Cliente', type: 'select', options: optsCli },
       { k: 'obs', label: 'Observações', type: 'textarea', rows: 2 },
     ],
-    vals: o
-      ? { produtoId: o.produtoId, qtd: o.qtd, data: o.data, prazo: o.prazo, clienteId: o.clienteId, obs: o.obs }
-      : { produtoId: prodIni, qtd: Math.max(1, Math.round(num(qtd))), data: hoje(), prazo: '', clienteId: byId('clientes', clienteId) ? clienteId : '', obs: '' },
+    vals: { produtoId: o.produtoId, qtd: o.qtd, data: o.data, prazo: o.prazo, clienteId: o.clienteId, obs: o.obs },
     preview: d => opPreviaOrdem(d, jaBaixado, impressa ? o.status : ''),
     save: d => {
-      const atual = id ? byId('ordens', id) : null;
-      if (id && !atual) { toast('Esta ordem não existe mais.', 'bad'); return; }
+      const atual = byId('ordens', id);
+      if (!atual) { toast('Esta ordem não existe mais.', 'bad'); return; }
       /* na edição vale manter o produto que a ordem já tinha, mesmo que ele tenha sido excluído */
-      if (!byId('produtos', d.produtoId) && !(atual && d.produtoId === atual.produtoId)) { toast('Escolha o produto.', 'bad'); return false; }
+      if (!byId('produtos', d.produtoId) && d.produtoId !== atual.produtoId) { toast('Escolha o produto.', 'bad'); return false; }
       if (!(d.qtd >= 1) || d.qtd !== Math.round(d.qtd)) { toast('Informe a quantidade em peças inteiras (1 ou mais).', 'bad'); return false; }
-      if (!atual) {
-        // nada em dobro: ordem igual que acabou de entrar (ou a desta sugestão, criada no outro aparelho) pergunta antes
-        const daSug = codSug && d.produtoId === produtoId, sugUsada = daSug ? byId('ordens', codSug) : null;
-        const igual = criarMesmoIgual ? null : sugUsada || ordemIgualRecente(d);
-        criarMesmoIgual = false;
-        if (igual) { opPerguntarIgual(igual, () => { criarMesmoIgual = true; FORM.form.requestSubmit(); }); return false; }
-        const marca = marcaDesfazer();
-        const n = novaOrdem({ ...d, id: daSug && !sugUsada ? codSug : '' });
-        avisoDesfazer('Ordem criada. Ela entrou no fim da fila.', marca, () => {
-          const a = byId('ordens', n.id);
-          if (!a || a.status !== 'fila') return opJaMudou();
-          excluirOrdem(a);
-          opRender();
-          toast('Desfeito: a ordem saiu da fila.');
-        });
-        return;
-      }
       const antes = atual.status;
       const refaz = ORDEM_IMPRESSA(atual) && (d.produtoId !== atual.produtoId || d.qtd !== num(atual.qtd));
       if (editarOrdem(atual, d) === false) {
@@ -1044,6 +1156,167 @@ function opFormOrdem(o, produtoId, clienteId, qtd, sugestao) {
       toast(refaz ? 'Ordem atualizada. A baixa de estoque foi refeita.' + (direto ? ' Como este produto não passa por acabamento, as peças entraram no estoque.' : '') : 'Ordem atualizada.');
     },
   });
+}
+/* ---------- Nova ordem que ajuda a decidir ----------
+   Os produtos em botões (os abaixo do mínimo primeiro, com "faltam 3", pelas sugestões de sempre; depois os mais usados, com "9
+   prontas"; todos continuam na lista), a quantidade e o prazo em atalhos, quando fica pronta (pela previsão de sempre, de uma
+   impressora), o material contando a fila (materialDaFila: "falta X g" já antes de criar; passando na frente, só o que imprime conta,
+   como no Iniciar: gastoSeIniciar) e Passar na frente na própria janela. Continuam: a pergunta de ordem igual de menos de 5 minutos (o
+   cursor, o Enter e o botão vermelho em "Não criar") e o código fixo da ordem que nasce de uma sugestão. No celular, cliente, data e
+   observações ficam recolhidos (um toque abre). Nada é gravado até Salvar. */
+const opNova = { mexeuQtd: false, prazo: '' };
+/* A quantidade que o botão do produto põe: o que falta para o mínimo (sugestão); senão a da última ordem dele; senão 1. */
+function opQtdSugerida(id) {
+  const s = sugestoesProducao().find(x => x.p.id === id);
+  if (s) return s.falta;
+  const u = opRecentes(S.ordens.filter(o => o.produtoId === id))[0];
+  return u ? Math.max(1, Math.round(num(u.qtd))) : 1;
+}
+function opFormNovaOrdem(produtoId, clienteId, qtd, sugestao) {
+  /* código da ordem da sugestão: o que o botão levava, ou contado ao abrir a janela (vale só se o produto continuar o da
+     sugestão) */
+  const codSug = sugestao && byId('produtos', produtoId) ? codigoDaSugestao(produtoId, sugestao) : '';
+  let criarMesmoIgual = false;
+  const produtos = opPorNome(S.produtos), sug = sugestoesProducao(), uso = new Map();
+  // a ordem que nasce do botão "faltam N" (o produto da sugestão, com a quantidade dela) também leva o código fixo da sugestão, contado
+  // ao abrir a janela (como o "+N" da faixa): os dois aparelhos que criam a ordem da mesma sugestão não criam duas
+  const codsSug = new Map(sug.map(s => [s.p.id, { cod: codigoSugestao(s.p.id), falta: s.falta }]));
+  /* com mais de um produto e nenhum indicado: a pessoa escolhe, nada vem marcado por engano */
+  const prodIni = byId('produtos', produtoId) ? produtoId : produtos.length === 1 ? produtos[0].id : '';
+  S.ordens.forEach(x => uso.set(x.produtoId, num(uso.get(x.produtoId)) + 1));
+  let cand = [...sug.map(s => s.p), ...produtos.slice().sort((a, b) => num(uso.get(b.id)) - num(uso.get(a.id)))].filter((p, i, l) => l.indexOf(p) === i).slice(0, 6);
+  // o produto que já vem escolhido fica entre os 4 primeiros botões (no celular só esses 4 aparecem: ele fica aceso à vista)
+  const iIni = prodIni ? cand.findIndex(p => p.id === prodIni) : -1;
+  if (prodIni && (iIni < 0 || iIni > 3)) cand = [byId('produtos', prodIni), ...cand.filter(p => p.id !== prodIni)].slice(0, 6);
+  const abertas = id => soma(S.ordens.filter(x => x.produtoId === id && ORDEM_ABERTA(x)), 'qtd');
+  const rot = p => [opPl(p.estoque, 'pronta', 'prontas'), num(p.estoqueMinimo) ? 'mín. ' + nf(p.estoqueMinimo) : '', abertas(p.id) ? nf(abertas(p.id)) + ' na produção' : ''].filter(Boolean).join(' · ');
+  const chip = p => { const s = sug.find(y => y.p.id === p.id); return `<button type="button" class="op-chip${p.id === prodIni ? ' on' : ''}" data-id="${esc(p.id)}" onclick="opNovaProduto(this.dataset.id)">${opFoto(p, 'pq')}<span><b>${esc(p.nome)}</b><small class="${s ? 'falta' : ''}">${s ? 'faltam ' + nf(s.falta) : opPl(p.estoque, 'pronta', 'prontas')}</small></span></button>`; };
+  const temFila = S.ordens.some(x => x.status === 'fila');
+  opNova.mexeuQtd = false; opNova.prazo = '';
+  openForm({
+    title: 'Nova ordem de produção', foco: 'qtd',
+    fields: [
+      { type: 'html', html: `<div class="op-rot2">Produto</div><div class="op-prod" id="op-prod">${cand.map(chip).join('')}</div>` },
+      { k: 'produtoId', label: 'Todos os produtos', type: 'select', req: true, full: true, options: [...(prodIni ? [] : [['', '— escolha o produto —']]), ...produtos.map(p => [p.id, `${p.nome} (${rot(p)})`])] },
+      { k: 'qtd', label: 'Quantidade de peças', type: 'number', req: true },
+      { k: 'prazo', label: 'Prazo (opcional)', type: 'date' },
+      { k: 'clienteId', label: 'Cliente', type: 'select', options: [['', '— sem cliente —']].concat(opPorNome(S.clientes).map(c => [c.id, c.nome])) },
+      { k: 'data', label: 'Data da ordem', type: 'date', req: true },
+      { k: 'obs', label: 'Observações', type: 'textarea', rows: 2 },
+      ...(temFila ? [{ k: 'frente', label: 'Passar na frente da fila', type: 'check', full: true }] : []),
+    ],
+    vals: { produtoId: prodIni, qtd: Math.max(1, Math.round(num(qtd))), data: hoje(), prazo: '', clienteId: byId('clientes', clienteId) ? clienteId : '', obs: '', frente: false },
+    change: el => {
+      if (el.name === 'produtoId') opNovaDepoisProduto(false);
+      else if (el.name === 'qtd') { opNova.mexeuQtd = true; opNovaPintar(); }
+      else if (el.name === 'prazo') { opNova.prazo = ''; opNovaPintar(); }
+      else if (el.name === 'clienteId') opNovaResumo();
+    },
+    preview: d => opPreviaNovaOrdem(d),
+    save: d => {
+      if (!byId('produtos', d.produtoId)) { toast('Escolha o produto.', 'bad'); return false; }
+      if (!(d.qtd >= 1) || d.qtd !== Math.round(d.qtd)) { toast('Informe a quantidade em peças inteiras (1 ou mais).', 'bad'); return false; }
+      // nada em dobro: ordem igual que acabou de entrar (ou a desta sugestão, criada no outro aparelho) pergunta antes
+      const daSug = codSug && d.produtoId === produtoId, s0 = codsSug.get(d.produtoId);
+      const cod = daSug ? codSug : s0 && s0.falta === d.qtd ? s0.cod : '', sugUsada = cod ? byId('ordens', cod) : null;
+      const igual = criarMesmoIgual ? null : sugUsada || ordemIgualRecente(d);
+      criarMesmoIgual = false;
+      if (igual) { opPerguntarIgual(igual, () => { criarMesmoIgual = true; FORM.form.requestSubmit(); }); return false; }
+      const marca = marcaDesfazer();
+      const n = novaOrdem({ ...d, id: cod && !sugUsada ? cod : '' });
+      // Passar na frente: a mesma conta do "Na frente" (menor que a posição de todas as que usam a impressora), na mesma gravação
+      const frente = !!d.frente && S.ordens.some(x => x.status === 'fila' && x.id !== n.id);
+      if (frente) { n.ordem = Math.min(...S.ordens.filter(ORDEM_ATIVA).map(x => num(x.ordem))) - 1; put('ordens', n); }
+      // o aviso curto (2 linhas no celular de 360 px, como os de sempre)
+      avisoDesfazer(frente ? 'Ordem criada na frente: é a próxima.' : 'Ordem criada. Ela entrou no fim da fila.', marca, () => {
+        const a = byId('ordens', n.id);
+        if (!a || a.status !== 'fila') return opJaMudou();
+        excluirOrdem(a);
+        opRender();
+        toast('Desfeito: a ordem saiu da fila.');
+      });
+    },
+  });
+  const form = FORM.form, dono = k => { const c = campoDoForm(form, k); return c && c.closest('.grid > div'); };
+  form.classList.add('op-nova');
+  const q = dono('qtd'), pz = dono('prazo');
+  if (q) q.insertAdjacentHTML('beforeend', '<div class="op-ganho" id="op-qtds"></div>');
+  if (pz) pz.insertAdjacentHTML('beforeend', `<div class="op-ganho" id="op-prazos">${[['Hoje', 0], ['+3 dias', 3], ['+7 dias', 7], ['Sem prazo', -1]].map(([t, n]) => `<button type="button" class="op-chip" data-i="pz${n}" data-dias="${n}" onclick="opNovaPrazo(this)">${t}</button>`).join('')}</div>`);
+  if (opNoCelular()) {                                              // celular: o essencial primeiro, o resto num toque
+    const det = document.createElement('details');
+    det.className = 'full op-det op-nova-mais'; det.innerHTML = '<summary>Cliente, data e observações</summary><div class="grid"></div>';
+    const c = dono('clienteId');
+    if (c) { c.before(det); ['clienteId', 'data', 'obs'].forEach(k => { const x = dono(k); if (x) det.lastElementChild.appendChild(x); }); }
+    opNovaResumo();
+  }
+  tocarSeleciona(form);                                             // celular: tocar na quantidade seleciona o número (digitar troca)
+  manterCursorNoCampo(form);
+  opNovaPintar();
+  FORM.sujo = false;
+}
+/* Celular: o título da parte recolhida mostra o cliente que já vem (o Repetir de uma ordem com cliente), para ele não ficar escondido. */
+function opNovaResumo() {
+  const form = FORM && FORM.form, s = form && $('details.op-nova-mais > summary', form), c = form && campoDoForm(form, 'clienteId');
+  if (!s || !c) return;
+  const cli = byId('clientes', c.value);
+  s.innerHTML = cli ? `Cliente: <b>${esc(cli.nome)}</b> · data e observações` : 'Cliente, data e observações';
+}
+/* Tocar no produto: escolhe na lista, põe a quantidade sugerida (se a pessoa ainda não mexeu nela) e leva o cursor para a quantidade,
+   com o número selecionado (no computador; no celular o teclado não abre sozinho). */
+function opNovaProduto(id) {
+  const s = FORM && FORM.form && campoDoForm(FORM.form, 'produtoId');
+  if (!s || !byId('produtos', id)) return;
+  if (![...s.options].some(x => x.value === id)) return;
+  s.value = id;
+  FORM.sujo = true;
+  opNovaDepoisProduto(true);
+}
+function opNovaDepoisProduto(foco) {
+  const form = FORM && FORM.form, id = form && campoDoForm(form, 'produtoId').value, c = form && campoDoForm(form, 'qtd');
+  if (!form) return;
+  if (id && !opNova.mexeuQtd) { c.value = paraCampo(opQtdSugerida(id)); validarNumero(c); }
+  opNovaPintar();
+  FORM.atualizar();
+  if (foco && c && !('ontouchstart' in window)) { c.focus(); c.select(); }
+}
+/* Os atalhos da quantidade (o que falta para o mínimo, 1, 2, 5 e 10) e do prazo, e o produto escolhido aceso nos botões. Os atalhos
+   da quantidade só são desenhados de novo quando mudam (outro produto); senão só a marca muda: o clique de propósito no vizinho, logo
+   em seguida, vale (a trava do toque repetido barrava), e o cursor fica no atalho apertado pelo teclado. */
+function opNovaPintar() {
+  const form = FORM && FORM.form;
+  if (!form) return;
+  const id = campoDoForm(form, 'produtoId').value, q = num(campoDoForm(form, 'qtd').value), s = sugestoesProducao().find(x => x.p.id === id);
+  $$('#op-prod .op-chip', form).forEach(b => { b.classList.toggle('on', b.dataset.id === id); b.setAttribute('aria-pressed', String(b.dataset.id === id)); });
+  const cx = $('#op-qtds', form), qs = [...(s ? [[s.falta, 'mínimo: ' + nf(s.falta)]] : []), ...[1, 2, 5, 10].filter(n => !s || n !== s.falta).map(n => [n, String(n)])];
+  if (cx && $$('.op-chip', cx).map(b => b.dataset.n + ':' + b.textContent).join() === qs.map(([n, t]) => n + ':' + t).join()) $$('.op-chip', cx).forEach(b => b.classList.toggle('on', q === Number(b.dataset.n)));
+  else if (cx) trocarHTML(cx, qs.map(([n, t]) => `<button type="button" class="op-chip${q === n ? ' on' : ''}" data-i="q${n}" data-n="${n}" onclick="opNovaQtd(this)">${t}</button>`).join(''));
+  const pz = campoDoForm(form, 'prazo').value;
+  $$('#op-prazos .op-chip', form).forEach(b => { const n = Number(b.dataset.dias), on = n < 0 ? !pz && opNova.prazo === 'sem' : !!pz && pz === addDias(hoje(), n); b.classList.toggle('on', on); });
+}
+function opNovaQtd(el) { opNova.mexeuQtd = true; setCampo('qtd', Number(el.dataset.n)); opNovaPintar(); }
+function opNovaPrazo(el) { const n = Number(el.dataset.dias); opNova.prazo = n < 0 ? 'sem' : ''; setCampo('prazo', n < 0 ? '' : addDias(hoje(), n)); opNovaPintar(); }
+/* Quando fica pronta (a previsão de sempre: a impressora rodando sem parar, uma ordem por vez; no fim da fila ou, passando na frente,
+   logo depois do que imprime), o lugar na fila, o material contando a fila (uma linha por material: precisa, tem, o que a fila usa e
+   "falta X g"), o custo e os avisos de sempre. */
+function opPreviaNovaOrdem(d) {
+  const p = byId('produtos', d.produtoId);
+  if (!p) return '<div class="calc"><p class="muted">Escolha o produto para ver quando fica pronta, o material (contando a fila) e o custo.</p></div>';
+  const q = Math.max(1, Math.round(num(d.qtd))), c = custoProduto(p), horas = c.horas * q, fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila');
+  const frente = !!d.frente && naFila.length > 0, base = frente ? fila.filter(x => x.o.status === 'imprimindo') : fila;
+  const ini = Math.max(Date.now(), ...base.map(x => +x.fim)), fim = ini + horas * 36e5, passa = !!d.prazo && dataLocal(new Date(fim)) > d.prazo;
+  const m = materialDaFila(), r = frente ? gastoSeIniciar({ id: '', produtoId: p.id, qtd: q }) : gastoNaFila(p, q, new Map(m.fil), new Map(m.ins));
+  const linha = (nome, precisa, tem, usa, falta) => `<div class="op-mat${falta ? ' falta' : ''}"><span>${nome}</span><b>${precisa}</b><small>${tem}${usa ? ' · ' + usa : ''}</small>${falta ? `<em>falta ${falta}</em>` : `<i>${opSvg('ok')}</i>`}</div>`;
+  const fils = r.fils.map(x => (x.f ? linha(cor(x.f.cor) + esc(x.f.nome), gramas(x.g), 'tem ' + gramas(x.f.estoqueG), num(x.f.estoqueG) - x.tem > 0.4 ? (frente ? 'o que imprime usa ' : 'a fila usa ') + gramas(num(x.f.estoqueG) - x.tem) : '', x.falta ? gramas(x.falta) : '')
+    : linha('<span class="muted">Filamento não encontrado</span>', gramas(x.g), 'confira o cadastro do produto', '', ''))).join('');
+  const ins = r.ins.map(x => linha(esc(x.i.nome), nf(x.q, 2) + ' ' + esc(x.i.unidade || 'un'), 'tem ' + nf(x.i.estoque, 2), num(x.i.estoque) - x.tem > 0.004 ? (frente ? 'o que imprime usa ' : 'a fila usa ') + nf(num(x.i.estoque) - x.tem, 2) : '', x.falta ? nf(x.falta, 2) + ' ' + esc(x.i.unidade || 'un') : '')).join('');
+  const falta = r.fils.some(x => x.falta) || r.ins.some(x => x.falta);
+  return `<div class="calc op-nova-calc"><div><span>Fica pronta</span><b class="${passa ? 'aviso' : ''}">${opQuandoHora(fim)}${passa ? ' · passa do prazo' : ''}</b></div>
+    <div><span>Tempo de impressão</span><b>${horasFmt(horas)}</b></div><div><span>Lugar na fila</span><b>${frente ? '1ª (a próxima)' : nf(naFila.length + 1) + 'ª'}</b></div>
+    ${fils || ins ? `<section class="op-mats">${fils}${ins}</section>` : ''}
+    ${c.semFilamento ? '<p class="aviso txt-sm" style="margin:6px 0">Confira os filamentos no cadastro deste produto: o custo pode estar incompleto.</p>' : ''}
+    <div><span>Custo por peça</span><b>${brl(c.custo)}</b></div><div class="tot"><span>Custo total</span><b>${brl(c.custo * q)}</b></div>
+    ${falta ? `<p class="neg txt-sm" style="margin-top:8px">Falta material para esta ordem${frente ? '' : ', contando a fila'}. Dá para salvar assim mesmo e repor antes de imprimir.</p>` : ''}
+    ${p.acabamento ? `<p class="hint" style="margin-top:8px">Este produto passa por acabamento${p.etapasAcabamento ? ` (${esc(p.etapasAcabamento)})` : ''}: quando a impressão terminar, a ordem vai para Em acabamento.</p>` : ''}</div>`;
 }
 /* Ordem igual a uma que acabou de entrar (aqui ou no outro aparelho): pergunta com botões grandes antes de criar outra. O
    cursor (e o Enter) fica em "Não criar", o botão vermelho, embaixo, onde estava o Salvar no celular: nem o segundo Enter nem
@@ -1267,8 +1540,10 @@ VIEWS.manutencao = function () {
       <td class="right num">${nf(m.horimetro, 1)} h</td>
       <td class="right num">${brl(m.custo)}</td>
       <td><div class="rowbtns">${opBtn('Excluir', 'opExcluirHist', m.id, 'danger')}</div></td></tr>`).join('');
+  // "Manutenção feita": marcar uma ou várias (a mais urgente já vem marcada, se estiver vencida) e registrar juntas
   return head('Manutenção', 'Avisos por horas impressas e histórico de custos',
-    '<button type="button" class="btn" onclick="opEditarItem()">+ Novo item</button><button type="button" class="btn ghost" onclick="opManutAvulsa()">Registrar manutenção avulsa</button>') +
+    (itens.length ? '<button type="button" class="btn" onclick="opFeito(\'\')">Manutenção feita</button>' : '') +
+    `<button type="button" class="btn${itens.length ? ' ghost' : ''}" onclick="opEditarItem()">+ Novo item</button><button type="button" class="btn ghost" onclick="opManutAvulsa()">Registrar manutenção avulsa</button>`) +
     `<div class="cards">
       ${kpi('Horímetro', nf(h, 1) + ' h', 'horas impressas')}
       ${kpi('Gasto com manutenção', brl(soma(S.manutHist, 'custo')), opPl(S.manutHist.length, 'registro no histórico', 'registros no histórico'))}
@@ -1336,50 +1611,87 @@ function opExcluirItem(id) {
   opRender();
   toast('Item excluído.');
 }
-/* Manutenção feita em um item da lista (zera a contagem dele) ou avulsa (sem item). */
+/* ---------- Manutenção feita: uma ou várias juntas ----------
+   Os itens da lista, cada um com a caixa de marcar e o custo (só se gastou): o item tocado já vem marcado; sem item escolhido (o Buscar
+   ou fazer, o + e o botão do alto da tela Manutenção), só o mais urgente, se estiver vencido (marcar outros fica por conta da pessoa:
+   dois Enter seguidos não registram o que não foi feito); a data e o que foi feito (opcional) valem para todos. Registrar
+   grava os marcados numa gravação só, cada um com o seu código fixo (o item e quantos "Feito" ele tinha quando a janela abriu: os dois
+   aparelhos que registram a mesma manutenção chegam ao mesmo código, e nada entra em dobro), o seu "feitos" e o horímetro de agora
+   (registrarManutencao, em calc.js). O custo do primeiro item se chama "custo" (como na janela de um item só). */
 function opFeito(id) {
-  const item = byId('manutItens', id);
-  if (!item) { toast('Este item não existe mais.', 'bad'); return render(); }
-  opFormManut(item);
-}
-function opManutAvulsa() { opFormManut(null); }
-function opFormManut(item) {
-  const itemId = item ? item.id : '';
-  // código da manutenção: o item e quantos "Feito" ele já teve, contados ao abrir a janela. Dois aparelhos que abriram
-  // o mesmo item chegam ao mesmo código, e o segundo "Feito" volta com aviso em vez de registrar em dobro. Cada "Feito"
-  // soma 1 na contagem do item (também sem internet), e a próxima manutenção dele ganha outro código. Código já usado
-  // antes de a janela abrir (ex.: item excluído e criado de novo com o mesmo código) passa para o próximo livre.
-  let feitos = 0, idManut = '';
-  if (item) {
-    const raiz = ('mh-' + item.id).slice(0, 40) + '-';
-    feitos = Math.max(0, Math.floor(num(item.feitos)));
+  if (id && !byId('manutItens', id)) { toast('Este item não existe mais.', 'bad'); return render(); }
+  if (!S.manutItens.length) return opManutAvulsa();
+  // o código de cada manutenção, contado ao abrir a janela (código já usado antes, como o de um item excluído e criado de novo com o
+  // mesmo código, passa para o próximo livre)
+  const itens = S.manutItens.map(i => ({ i, s: statusManutencao(i) })).sort((a, b) => (b.i.id === id) - (a.i.id === id) || b.s.pct - a.s.pct).map(x => {
+    const raiz = ('mh-' + x.i.id).slice(0, 40) + '-';
+    let feitos = Math.max(0, Math.floor(num(x.i.feitos)));
     while (byId('manutHist', raiz + feitos)) feitos++;
-    idManut = raiz + feitos;
-  }
-  const explica = item
-    ? `O horímetro marca ${nf(horimetro(), 1)} h. Ao salvar, a contagem de <b>${esc(item.nome)}</b> volta a zero.`
-    : 'Use para consertos e trocas que não estão na lista de itens. Não zera a contagem de nenhum item.';
+    return { ...x, feitos, cod: raiz + feitos };
+  });
+  const marcado = x => (id ? x.i.id === id : x === itens[0] && x.s.estado === 'vencida'), custo = k => (k ? 'custo' + k : 'custo');
+  const situacao = x => (x.s.estado === 'vencida' ? `<small class="neg">vencida: ${nf(x.s.usadoH)} h de ${nf(x.i.intervaloH)} h</small>` : x.s.estado === 'proxima' ? `<small class="aviso">faltam ${nf(x.s.faltaH)} h</small>`
+    : `<small>em dia: ${nf(x.s.usadoH)} h de ${nf(x.i.intervaloH)} h</small>`);
+  const linha = (x, k) => `<div class="op-item${marcado(x) ? ' on' : ''}"><label class="check"><input type="checkbox" name="item${k}" data-id="${esc(x.i.id)}"${marcado(x) ? ' checked' : ''} onchange="opItensManut()"><span><b>${esc(x.i.nome)}</b>${situacao(x)}</span></label>` +
+    `<span class="op-un op-rs" data-un="R$"><input type="text" inputmode="decimal" autocomplete="off" data-num="1" name="${custo(k)}" placeholder="0" aria-label="Quanto custou: ${esc(x.i.nome)}"></span></div>`;
   openForm({
-    title: item ? 'Manutenção feita' : 'Registrar manutenção avulsa',
+    title: 'Manutenção feita', saveLabel: 'Registrar',
     fields: [
-      { type: 'html', html: `<p class="hint" style="margin:0">${explica}</p>` },
+      { type: 'html', html: `<p class="hint op-manut-hint">O horímetro marca ${nf(horimetro(), 1)} h. Ao registrar, a contagem de cada item marcado volta a zero. O custo é só se gastou (peças e materiais).</p><div class="op-itens">${itens.map(linha).join('')}</div>` },
+      { k: 'data', label: 'Feita em', type: 'date', req: true },
+      { k: 'descricao', label: 'O que foi feito (opcional)', ph: 'Ex.: Troca do bico 0,4 mm' },
+      { type: 'html', html: '<p class="op-sub op-manut-outra">Foi outra coisa, fora da lista? <button type="button" class="link" onclick="opManutAvulsaDaJanela()">Registrar manutenção avulsa</button></p>' },
+    ],
+    vals: { data: hoje(), descricao: '' },
+    save: (d, form) => {
+      const sel = itens.map((x, k) => ({ ...x, on: !!(campoDoForm(form, 'item' + k) || {}).checked, custo: num((campoDoForm(form, custo(k)) || {}).value) })).filter(x => x.on);
+      if (!sel.length) { toast('Marque o que foi feito.', 'bad'); return false; }
+      const nomes = l => cadJuntar(l.map(x => '“' + x.i.nome + '”'));
+      // excluído no outro aparelho, ou registrado lá com esta janela aberta (o mesmo código): fica de fora, e nada entra em dobro
+      const fora = sel.filter(x => !byId('manutItens', x.i.id)), ja = sel.filter(x => !fora.includes(x) && byId('manutHist', x.cod)), vale = sel.filter(x => !fora.includes(x) && !ja.includes(x));
+      if (ja.length) toast(sel.length === 1 ? 'Esta manutenção já foi registrada em outro aparelho. Nada foi gravado em dobro.'
+        : `${nomes(ja)} já ${ja.length === 1 ? 'foi registrada' : 'foram registradas'} em outro aparelho. Nada foi gravado em dobro.`, 'bad');
+      if (fora.length) toast(`${nomes(fora)} não existe${fora.length === 1 ? '' : 'm'} mais: foi excluído no outro aparelho.`, 'bad');
+      if (!vale.length) return;
+      const descricao = x => (!d.descricao ? x.i.nome : vale.length === 1 ? d.descricao : x.i.nome + ': ' + d.descricao);
+      vale.forEach(x => registrarManutencao({ id: x.cod, feitos: x.feitos, itemId: x.i.id, data: d.data, custo: x.custo, descricao: descricao(x) }));
+      // uma gravação só: se o outro aparelho registrou uma delas (ou excluiu o item) pouco antes, nenhuma entra, e o aviso diz isso
+      const g = grupoAtual && grupoAtual.ops.size ? grupoAtual : null;
+      if (g && vale.length > 1) g.explicar = recusas => {
+        const x = recusas[0] || {};
+        toast(`${x.motivo === 'existe' ? 'Uma delas já tinha sido registrada em outro aparelho' : 'Outro aparelho mexeu num destes itens'} pouco antes. Nada foi gravado: confira em Manutenção e registre de novo o que faltar.`, 'bad');
+        return true;
+      };
+      toast(vale.length === 1 ? 'Manutenção registrada. A contagem do item voltou a zero.' : `${nf(vale.length)} manutenções registradas. As contagens voltaram a zero.`);
+    },
+  });
+  FORM.form.classList.add('op-manut-feita');
+  opItensManut();
+}
+/* O botão Registrar diz quantas vão ser registradas (e não vale sem nenhuma marcada). */
+function opItensManut() {
+  const form = FORM && FORM.form;
+  if (!form) return;
+  const cs = $$('.op-item input[type=checkbox]', form), n = cs.filter(c => c.checked).length, b = $('button[type=submit]', form);
+  cs.forEach(c => c.closest('.op-item').classList.toggle('on', c.checked));
+  if (b) { b.textContent = n ? `Registrar ${opPl(n, 'manutenção', 'manutenções')}` : 'Marque o que foi feito'; b.disabled = !n; }
+}
+function opManutAvulsaDaJanela() { if (FORM) FORM.sujo = false; fecharForm(); opManutAvulsa(); }
+/* Manutenção avulsa: consertos e trocas que não estão na lista de itens (não zera a contagem de nenhum item). */
+function opManutAvulsa() {
+  openForm({
+    title: 'Registrar manutenção avulsa',
+    fields: [
+      { type: 'html', html: '<p class="hint" style="margin:0">Use para consertos e trocas que não estão na lista de itens. Não zera a contagem de nenhum item.</p>' },
       { k: 'data', label: 'Data', type: 'date', req: true },
       { k: 'custo', label: 'Quanto custou (R$)', type: 'number', hint: 'Peças e materiais. Deixe vazio se não gastou nada.' },
-      { k: 'descricao', label: 'O que foi feito', req: !item, full: true, ph: 'Ex.: Troca do bico 0,4 mm' },
+      { k: 'descricao', label: 'O que foi feito', req: true, full: true, ph: 'Ex.: Troca do bico 0,4 mm' },
     ],
-    vals: { data: hoje(), custo: '', descricao: item ? item.nome : '' },
+    vals: { data: hoje(), custo: '', descricao: '' },
     save: d => {
-      if (!itemId) {
-        if (!d.descricao) { toast('Descreva o que foi feito.', 'bad'); return false; }
-        registrarManutencao({ data: d.data, descricao: d.descricao, custo: d.custo });
-        toast('Manutenção registrada.');
-        return;
-      }
-      if (!byId('manutItens', itemId)) { toast('Este item não existe mais.', 'bad'); return; }
-      // outro aparelho já registrou esta mesma manutenção (abriu a janela no mesmo momento do item): não registra em dobro
-      if (idManut && byId('manutHist', idManut)) { toast('Esta manutenção já foi registrada em outro aparelho. Nada foi gravado em dobro.', 'bad'); return; }
-      registrarManutencao({ id: idManut, feitos, itemId, data: d.data, custo: d.custo, descricao: d.descricao });
-      toast('Manutenção registrada. A contagem do item voltou a zero.');
+      if (!d.descricao) { toast('Descreva o que foi feito.', 'bad'); return false; }
+      registrarManutencao({ data: d.data, descricao: d.descricao, custo: d.custo });
+      toast('Manutenção registrada.');
     },
   });
 }
