@@ -451,6 +451,7 @@ VIEWS.config = function () {
         <button class="btn">Salvar configuração</button>
       </div>
     </form>
+    ${gesPainelAparelho()}
     ${gesPainelPessoas()}
     ${gesPainelCanais()}
     ${typeof shopeePainelConfig === 'function' ? shopeePainelConfig() : ''}`;
@@ -520,6 +521,23 @@ function gesSalvarConfig(e) {
   mexidos.forEach(k => { S.config[k] = tela[k]; });
   gesRascunho = null;
   saveMeta('config'); render(); toast('Configuração salva.');
+}
+
+/* ---------- Este aparelho: a barra de baixo do celular ----------
+   Qual barra fica embaixo no celular (as 4 opções da pergunta do estudo; a padrão é Painel, Produção, Compra e Venda). Vale só neste
+   aparelho (fica guardada no navegador, não vai para o banco) e troca na hora, sem Salvar. O + do meio é sempre o mesmo. */
+function gesPainelAparelho() {
+  const atual = iniBarraEscolhida();
+  return `<div class="panel" id="ges-aparelho"><h2>Este aparelho</h2><div class="rotulo" id="ges-barra-rot">Barra de baixo do celular (este aparelho)</div>
+    <div class="ges-barras" role="radiogroup" aria-labelledby="ges-barra-rot">${Object.keys(INI_BARRAS).map(k => `<button type="button" role="radio" aria-checked="${k === atual}" class="ges-barra${k === atual ? ' on' : ''}" data-k="${k}" onclick="gesEscolherBarra(this.dataset.k)"><b>${k.toUpperCase()}</b><span>${esc(INI_BARRAS_TXT[k])}${k === 'a' ? ' <small>(padrão)</small>' : ''}</span></button>`).join('')}</div>
+    <p class="hint">O + do meio sempre abre Buscar ou fazer: as ações, a busca e as 16 telas. A escolha vale só neste aparelho e aparece quando a tela é estreita (celular).</p></div>`;
+}
+function gesEscolherBarra(k) {
+  if (!INI_BARRAS[k]) return;
+  const guardou = iniGuardarBarra(k);
+  render();
+  if (guardou) toast(`Barra de baixo deste aparelho: ${INI_BARRAS_TXT[k]}.`);
+  else toast('Este aparelho não deixa guardar a escolha: a barra continua a padrão (Painel, Produção, Compra e Venda).', 'warn');
 }
 
 /* ---------- Pessoas da mão de obra ---------- */

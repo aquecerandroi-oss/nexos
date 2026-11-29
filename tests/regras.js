@@ -666,7 +666,7 @@
   await tenta(['nada em dobro: "Criar ordem" com a tela parada embaixo do mouse (a ordem da mesma sugestão chegou do outro PC, com outra quantidade) pergunta antes'], async () => {
     put('produtos', { id: 'prod-e1c', nome: 'Caixinha Etapa Um', materiais: [{ filamentoId: 'fil-e1', pesoG: 5 }], horas: 0.5, estoque: 0, estoqueMinimo: 3, precos: { direta: 10 } });
     await pausa();
-    const m = /data-id="prod-e1c" data-qtd="(\d+)" data-cod="([^"]+)"/.exec(opListaSugestoes(sugestoesProducao()));   // o botão como estava na tela
+    const m = /data-id="prod-e1c" data-qtd="(\d+)" data-cod="([^"]+)"/.exec(opFaixaSugestoes(sugestoesProducao()));   // o botão como estava na tela (desde a versão 20, na faixa Produzir da Produção)
     outroPC([{ n: 25, ops: [{ c: 'ordens', i: m[2], t: 'novo', d: { produtoId: 'prod-e1c', qtd: 8, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: agoraISO(), ordem: Date.now() + 3e6 } }] }]);
     await carregarTudo(true);                                       // a ordem do outro PC chega; a tela ficou parada com o botão antigo
     opCriarSugerida('prod-e1c', m[1], m[2]);
@@ -2177,18 +2177,24 @@
       opListaAberta.caminho = true; const abertas = $$('#op-material .cad-grupo + .op-lista li', dom34(VIEWS.painel())).length; opListaAberta.caminho = false;
       ok('Painel: A caminho mostra os primeiros 5 e "Ver mais" (em Compras, todos)', n >= 7 && linhasP === 5 && !!verMais && txt34(verMais) === 'Ver mais ' + (n - 5) && linhasC === n && abertas === n, { n, linhasP, linhasC, abertas, verMais: verMais && txt34(verMais) });
     });
-    await tenta(['Filamentos, Insumos e Peças prontas: Acertar vem no fim da linha (Comprei, Editar, Excluir e o Vender continuam onde estavam na versão 18)',
+    // desde a versão 20 (etapa 4), Filamentos e Insumos ficam pelo que acaba primeiro: na linha, Comprei (ou Repor, ou Chegou) e Acertar à
+    // vista e, no ⋯, Editar, Já pedi (ou Não veio) e Excluir; nas peças prontas, Vender e Acertar como antes. O que esta verificação
+    // confere continua o mesmo: Acertar na linha e nada do que estava nela some.
+    await tenta(['Filamentos, Insumos e Peças prontas: Acertar na linha, e nada do que estava nela some (Editar e Excluir no ⋯ desde a versão 20; nas peças, Vender e Acertar)',
       'Filamentos e Insumos: o Chegou da linha leva a marca vista na tela, e "pedido há N dias por ..." pode quebrar a linha na coluna do nome'], async () => {
       put('produtos', { id: 'r3-peca', nome: 'Peça R3', materiais: [], insumos: [], horas: 1, estoque: 4, precos: { direta: 10 } });
       await pausa(200);
       const fil = dom34(VIEWS.filamentos()), ins = dom34(VIEWS.insumos()), ven = dom34(VIEWS.vendas());
       const comAcertar = d => $$('tr', d).filter(tr => $$('button', tr).some(b => b.textContent.trim() === 'Acertar'));
-      const rotulos = tr => $$('.rowbtns button', tr).map(b => b.textContent.trim());
-      const fimDaLinha = d => comAcertar(d).length > 0 && comAcertar(d).every(tr => { const r = rotulos(tr); return r[r.length - 1] === 'Acertar' && $$('.rowbtns button', tr).pop().classList.contains('cad-acertar'); });
+      const rotulos = tr => $$('.rowbtns button', tr).map(b => b.textContent.trim() || b.getAttribute('aria-label'));
+      const menu = (t, id) => { cadMais(t, id); const r = $$('#modal .pergunta-botoes .btn').map(b => b.textContent.trim()); if ($('#modal.open')) fecharModal(); return r.join('|'); };
+      const naLinha = (d, t) => comAcertar(d).length > 0 && comAcertar(d).every(tr => { const r = rotulos(tr), m = $('.rowbtns button.cad-mais', tr);
+        return /^(Comprei|Repor|Chegou) Acertar Mais opções$/.test(r.join(' ')) && $$('.rowbtns button', tr)[1].classList.contains('cad-acertar') && !!m && m.getAttribute('onclick') === 'cadMais(this.dataset.t, this.dataset.id)' && m.dataset.t === t; });
       const peca = comAcertar(ven).find(tr => /Peça R3/.test(tr.textContent));
-      const r = { fil: fimDaLinha(fil) && comAcertar(fil).every(tr => rotulos(tr).join(' ').endsWith('Editar Excluir Acertar')), ins: fimDaLinha(ins) && comAcertar(ins).every(tr => rotulos(tr).join(' ').endsWith('Editar Excluir Acertar')),
-        ven: fimDaLinha(ven) && !!peca && rotulos(peca).join(' ') === 'Vender Acertar' };
-      ok('Filamentos, Insumos e Peças prontas: Acertar vem no fim da linha (Comprei, Editar, Excluir e o Vender continuam onde estavam na versão 18)', Object.values(r).every(Boolean), { r, peca: peca && rotulos(peca) });
+      const r = { fil: naLinha(fil, 'fil') && /^Editar\|(Já pedi|Não veio \(tira a marca de pedido\))\|Excluir\|Fechar$/.test(menu('fil', S.filamentos[0].id)),
+        ins: naLinha(ins, 'ins') && /^Editar\|(Já pedi|Não veio \(tira a marca de pedido\))\|Excluir\|Fechar$/.test(menu('ins', S.insumos[0].id)),
+        ven: !!peca && rotulos(peca).join(' ') === 'Vender Acertar' && $$('.rowbtns button', peca).pop().classList.contains('cad-acertar') };
+      ok('Filamentos, Insumos e Peças prontas: Acertar na linha, e nada do que estava nela some (Editar e Excluir no ⋯ desde a versão 20; nas peças, Vender e Acertar)', Object.values(r).every(Boolean), { r, peca: peca && rotulos(peca) });
       const marcado = S.filamentos.find(f => f.pedidoEm), linha = marcado && $$('tr', fil).find(tr => tr.querySelector(`button[data-id="${marcado.id}"]`)), ch = linha && $$('button', linha).find(b => b.textContent.trim() === 'Chegou');
       const insM = S.insumos.find(i => i.pedidoEm), linhaI = insM && $$('tr', ins).find(tr => tr.querySelector(`button[data-id="${insM.id}"]`)), chI = linhaI && $$('button', linhaI).find(b => b.textContent.trim() === 'Chegou');
       ok('Filamentos e Insumos: o Chegou da linha leva a marca vista na tela, e "pedido há N dias por ..." pode quebrar a linha na coluna do nome', !!ch && ch.dataset.em === marcado.pedidoEm && ch.dataset.t === 'fil' &&
@@ -2196,6 +2202,540 @@
         { ch: ch && ch.outerHTML.slice(0, 300), chI: chI && chI.outerHTML.slice(0, 300) });
     });
   }
+  window.confirm = confirmarDeVerdade;
+  await carregarTudo();
+
+  // 35. versão 20, etapa 4: Painel e celular. Os 6 botões grandes do Painel, os números do mês no alto e a ordem das listas (O que
+  // comprar, Precisa de atenção, Contas); a barra de baixo do celular e a escolha dela em Configuração (só neste aparelho, sem
+  // armazenamento vale a padrão); Vender com o último canal deste aparelho; a Produção mais curta (ícones e o ⋯ com tudo o que estava
+  // na linha, Repetir, a faixa Produzir em 1 clique com Desfazer, Trocar na Próxima); Filamentos, Insumos e Peças prontas pelo que
+  // acaba primeiro (as contas da etapa 3, Nome lembrado no aparelho); escolher o que acertar; o Buscar ou fazer (acha e abre as
+  // janelas de sempre, nunca grava nada sozinho; Ctrl K e / não atrapalham quem digita nem uma janela aberta); a parte da tela onde foi
+  // o toque não pula. Banco limpo; as escolhas deste aparelho voltam ao que eram no fim.
+  for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
+  const chaves35 = ['nexos-barra', 'nexos-canal', 'nexos-ordem-estoque'], guardadas35 = chaves35.map(k => [k, localStorage.getItem(k)]);
+  localStorage.removeItem(DEMO_KEY); chaves35.forEach(k => localStorage.removeItem(k));
+  const tela35 = async pg => { ir(pg); render(); await pausa(60); };
+  await carregarTudo(); await tela35('painel'); limparAvisos();
+  window.confirm = () => true;
+  const dom35 = h => { const d = document.createElement('div'); d.innerHTML = h; return d; };
+  const txt35 = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  const titulo35 = () => txt35($('#modal.open h3'));
+  const fechar35 = () => { if (FORM) FORM.sujo = false; if ($('#modal.open')) fecharModal(); };
+  const assenta35 = async () => { for (let i = 0; i < 80 && temPendencias(); i++) await pausa(50); };
+  put('fornecedores', { id: 'e4-fo', nome: 'Voolt E4', contato: '', obs: '' });
+  const fil35 = (id, nome, tipo, cor, precoKg, estoqueG, extra = {}) => put('filamentos', { id, nome, tipo, cor, precoKg, estoqueG, ...extra });
+  fil35('e4-preto', 'PLA Preto E4', 'PLA', '#111111', 104, 165); fil35('e4-branco', 'PLA Branco E4', 'PLA', '#eeeeee', 98, 2000); fil35('e4-tpu', 'TPU Preto E4', 'TPU', '#222222', 168, 560);
+  fil35('e4-cinza', 'PLA Cinza E4', 'PLA', '#8d8f94', 97, 930); fil35('e4-transl', 'PETG Translúcido E4', 'PETG', '#cfe6ee', 118, 0, { pedidoEm: ha(2 * 1440), pedidoPor: 'Ana', pedidoN: 7 });
+  const ins35 = (id, nome, custo, estoque, minimo) => put('insumos', { id, nome, unidade: 'un', custo, estoque, minimo });
+  ins35('e4-cx', 'Caixa E4', 2.1, 7, 15); ins35('e4-arg', 'Argola E4', 0.18, 5, 0); ins35('e4-etq', 'Etiqueta E4', 0.06, 410, 100);
+  const prod35 = (id, nome, estoque, estoqueMinimo, mats, ins, preco) => put('produtos', { id, nome, estoque, estoqueMinimo, materiais: mats.map(([filamentoId, pesoG]) => ({ filamentoId, pesoG })),
+    insumos: ins.map(([insumoId, qtd]) => ({ insumoId, qtd })), horas: 1, maoObra: [], precos: { direta: preco, shopee: Math.round(preco * 1.35), ml: Math.round(preco * 1.3) } });
+  prod35('e4-gnomo', 'Gnomo E4', 12, 5, [['e4-branco', 18]], [['e4-cx', 1]], 39); prod35('e4-chave', 'Chaveiro E4', 0, 0, [['e4-preto', 9], ['e4-branco', 3]], [['e4-arg', 1]], 14);
+  prod35('e4-bola', 'Bola E4', 0, 12, [['e4-branco', 22]], [], 25); prod35('e4-rena', 'Rena E4', 6, 8, [['e4-cinza', 62]], [], 45); prod35('e4-neg', 'Vaso E4', -1, 0, [['e4-cinza', 40]], [], 30);
+  prod35('e4-ok', 'Suporte E4', 5, 0, [['e4-cinza', 30]], [], 29);
+  put('contas', { id: 'e4-ct', tipo: 'pagar', descricao: 'Conta de luz E4', valor: 100, vencimento: hoje(), categoria: 'Energia', obs: '', criadoEm: ha(100) });
+  put('clientes', { id: 'e4-cli', nome: 'Marina E4', telefone: '', email: '', cidade: '', obs: '' });
+  put('compras', { id: 'e4-c1', data: addDias(hoje(), -21), filamentoId: 'e4-preto', fornecedorId: 'e4-fo', pesoG: 1000, valor: 104.5, precoKg: 104.5, obs: '', criadoEm: ha(30000) });
+  put('compras', { id: 'e4-c2', data: addDias(hoje(), -4), filamentoId: 'e4-tpu', fornecedorId: 'e4-fo', pesoG: 1000, valor: 168, precoKg: 168, obs: '', criadoEm: ha(6000) });
+  const ord35 = (id, produtoId, qtd, ordem, extra = {}) => put('ordens', { id, produtoId, qtd, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(300), ordem, ...extra });
+  ord35('e4-o1', 'e4-chave', 20, 101); ord35('e4-o2', 'e4-gnomo', 2, 102); ord35('e4-o3', 'e4-rena', 1, 103);
+  for (let i = 1; i <= 7; i++) ord35('e4-f' + i, 'e4-gnomo', 3 + i, 0, { status: 'concluido', clienteId: i === 1 ? 'e4-cli' : '', fim: addDias(hoje(), -i) + 'T10:00:00.000Z', inicio: addDias(hoje(), -i) + 'T08:00:00.000Z', consumo: [], custoUnit: 5 });
+  await pausa(300); await assenta35();
+  const banco35 = () => bancoTexto();
+  await tenta(['Painel: os 6 botões grandes no alto (Nova ordem, Vender, Registrar compra, Acertar estoque, Novo orçamento, Lançar gasto), cada um com a janela de sempre',
+    'Painel: os números do mês pequenos no alto (faturamento e lucro); os 4 cartões, as Metas e as Últimas vendas continuam embaixo',
+    'Painel: as listas na ordem do exemplo (O que comprar, Precisa de atenção, Contas), e os três ícones do celular na mesma ordem'], async () => {
+    await tela35('painel');
+    const d = $('#main'), at = $$('.op-atalhos .op-atalho', d);
+    const fns = at.map(b => b.dataset.atalho + '=' + b.getAttribute('onclick') + '=' + txt35(b)).join(' | ');
+    const janelas = [];
+    for (const b of at) { b.click(); await pausa(80); janelas.push(titulo35()); fechar35(); }
+    ok('Painel: os 6 botões grandes no alto (Nova ordem, Vender, Registrar compra, Acertar estoque, Novo orçamento, Lançar gasto), cada um com a janela de sempre',
+      fns === "ordem=opNovaOrdem()=Nova ordem | vender=comVender()=Vender | comprei=cadNovaCompra()=Registrar compra | acertar=cadAcertarEscolher()=Acertar estoque | orcamento=comEditarOrcamento()=Novo orçamento | gasto=gesNovoLancamento('gasto')=Lançar gasto" &&
+      janelas.join(' | ') === 'Nova ordem de produção | Vender: o que saiu? | Registrar compra de filamento | Acertar estoque | Novo orçamento | Novo gasto' &&
+      at[0].compareDocumentPosition($('#op-agora', d)) === Node.DOCUMENT_POSITION_FOLLOWING, { fns, janelas });
+    const mes = txt35($('.op-head .op-mes', d)), rv = resumoVendas(vendasDoMes(mesAtual()));
+    ok('Painel: os números do mês pequenos no alto (faturamento e lucro); os 4 cartões, as Metas e as Últimas vendas continuam embaixo',
+      mes.includes('Faturamento de ' + nomeMes(mesAtual()).split('/')[0]) && mes.includes(brl(rv.bruto).replace(/\s/g, ' ')) && mes.includes('Lucro') && $$('.cards .kpi', d).length === 4 &&
+      /Metas do mês/.test(txt35(d)) && /Últimas vendas/.test(txt35(d)) && $('.op-blocos', d).compareDocumentPosition($('.cards', d)) === Node.DOCUMENT_POSITION_FOLLOWING, mes);
+    const listas = $$('.op-blocos .op-bloco', d).map(s => s.id).join(), saltos = $$('.op-saltos .op-salto', d).map(b => b.getAttribute('aria-label').replace(/: \d+$/, '') + '>' + /opIrBloco\('([^']+)'\)/.exec(b.getAttribute('onclick'))[1]).join(', ');
+    ok('Painel: as listas na ordem do exemplo (O que comprar, Precisa de atenção, Contas), e os três ícones do celular na mesma ordem', listas === 'op-material,op-atencao,op-contas' &&
+      saltos === 'O que comprar>op-material, Precisa de atenção>op-atencao, Contas>op-contas', { listas, saltos });
+  });
+  await tenta(['barra de baixo: Painel, Produção, o + no meio (Buscar ou fazer), Compra e Venda, a padrão sem nada guardado',
+    'barra de baixo: as 4 opções da pergunta do estudo, lembradas neste aparelho (b: Filamentos e Vendas; c: Nova ordem; d: Falhou); um valor estranho vale a padrão',
+    'barra de baixo: sem armazenamento (o aparelho não deixa guardar), vale a padrão e a escolha avisa',
+    'Configuração: "Barra de baixo do celular (este aparelho)" com as 4 opções, a atual marcada, e a troca vale na hora',
+    'barra de baixo: não aparece no computador e fica fora da área de trabalho (não rola com a tela)'], async () => {
+    const seq = () => $$('#barra > *').map(x => (x.dataset.pg ? 'tela:' + x.dataset.pg : x.dataset.atalho) + (x.getAttribute('onclick') && !x.dataset.pg ? '=' + x.getAttribute('onclick') : '')).join(' ');
+    await tela35('painel');
+    const a = seq();
+    ok('barra de baixo: Painel, Produção, o + no meio (Buscar ou fazer), Compra e Venda, a padrão sem nada guardado', iniBarraEscolhida() === 'a' &&
+      a === 'tela:painel tela:producao buscar=iniBuscar() comprei=cadNovaCompra() vender=comVender()' && $$('#barra > *').map(txt35).join('|') === 'Painel|Produção||Compra|Venda' &&
+      $('#barra .ini-meio').getAttribute('aria-label') === 'Buscar ou fazer' && $('#barra a.on').dataset.pg === 'painel', a);
+    const seqs = {};
+    for (const k of ['b', 'c', 'd', 'x']) { localStorage.setItem('nexos-barra', k); render(); seqs[k] = seq(); }
+    localStorage.removeItem('nexos-barra'); render();
+    ok('barra de baixo: as 4 opções da pergunta do estudo, lembradas neste aparelho (b: Filamentos e Vendas; c: Nova ordem; d: Falhou); um valor estranho vale a padrão',
+      seqs.b === 'tela:painel tela:producao buscar=iniBuscar() tela:filamentos tela:vendas' && seqs.c === 'tela:painel ordem=opNovaOrdem() buscar=iniBuscar() comprei=cadNovaCompra() vender=comVender()' &&
+      seqs.d === 'tela:painel tela:producao buscar=iniBuscar() falhou=opRegistrarFalha() comprei=cadNovaCompra()' && seqs.x === a, seqs);
+    const g = Storage.prototype.getItem, s = Storage.prototype.setItem;
+    let semGuardar;
+    try {
+      Storage.prototype.getItem = function () { throw new Error('bloqueado'); }; Storage.prototype.setItem = function () { throw new Error('bloqueado'); };
+      limparAvisos();
+      const guardou = iniGuardarBarra('b'), escolhida = iniBarraEscolhida();
+      gesEscolherBarra('c');
+      semGuardar = { guardou, escolhida, depois: iniBarraEscolhida(), aviso: $$('#toasts .toast').map(txt35).find(t => /não deixa guardar/.test(t)) || '' };
+    } finally { Storage.prototype.getItem = g; Storage.prototype.setItem = s; }
+    render();
+    ok('barra de baixo: sem armazenamento (o aparelho não deixa guardar), vale a padrão e a escolha avisa', semGuardar.guardou === false && semGuardar.escolhida === 'a' && semGuardar.depois === 'a' &&
+      /^Este aparelho não deixa guardar a escolha: a barra continua a padrão \(Painel, Produção, Compra e Venda\)\./.test(semGuardar.aviso), semGuardar);
+    limparAvisos();
+    const cfg = dom35(VIEWS.config()), op = $$('#ges-aparelho .ges-barra', cfg);
+    const antes = op.map(b => b.dataset.k + ':' + b.getAttribute('aria-checked') + ':' + txt35(b.querySelector('b')) + ' ' + txt35(b.querySelector('span'))).join(' | ');
+    gesEscolherBarra('d');
+    const depois = [localStorage.getItem('nexos-barra'), seq(), $$('#toasts .toast').map(txt35).find(t => /^Barra de baixo deste aparelho/.test(t)) || ''];
+    localStorage.removeItem('nexos-barra'); await tela35('painel'); limparAvisos();
+    ok('Configuração: "Barra de baixo do celular (este aparelho)" com as 4 opções, a atual marcada, e a troca vale na hora', /Barra de baixo do celular \(este aparelho\)/.test(txt35($('#ges-aparelho', cfg))) &&
+      antes === 'a:true:A Painel, Produção, Compra e Venda (padrão) | b:false:B Painel, Produção, Filamentos e Vendas | c:false:C Painel, Nova ordem, Compra e Venda | d:false:D Painel, Produção, Falhou e Compra' &&
+      depois[0] === 'd' && /falhou=opRegistrarFalha\(\)/.test(depois[1]) && depois[2] === 'Barra de baixo deste aparelho: Painel, Produção, Falhou e Compra.', { antes, depois });
+    ok('barra de baixo: não aparece no computador e fica fora da área de trabalho (não rola com a tela)', getComputedStyle($('#barra')).display === 'none' && !$('#main').contains($('#barra')) && $('#app').contains($('#barra')), getComputedStyle($('#barra')).display);
+  });
+  await tenta(['Vender: escolher o produto num toque (os que têm peça pronta primeiro) e a venda de sempre abre com ele',
+    'Vender: o último canal fica lembrado neste aparelho (a segunda venda na Shopee já abre na Shopee, com o preço de lá)', 'Vender: quantidade de fora ("vender gnomo 2") e canal lembrado que não existe mais (vale o primeiro)'], async () => {
+    comVender();
+    const itens = $$('#modal .com-item').map(b => b.dataset.id), t1 = titulo35();
+    $$('#modal .com-item').find(b => b.dataset.id === 'e4-gnomo').click();
+    await pausa(80);
+    const f = $('#modal form'), venda = f ? [titulo35(), $('[data-col=produtoId]', f).value, $('[data-col=qtd]', f).value, f.elements.canalId.value, $('[data-col=precoUnit]', f).value] : null;
+    ok('Vender: escolher o produto num toque (os que têm peça pronta primeiro) e a venda de sempre abre com ele', t1 === 'Vender: o que saiu?' && itens.length === 6 &&
+      itens.slice(0, 3).sort().join() === 'e4-gnomo,e4-ok,e4-rena' && !!venda && venda.join('|') === 'Novo pedido|e4-gnomo|1|direta|39', { t1, itens, venda });
+    f.elements.canalId.value = 'shopee'; f.elements.canalId.dispatchEvent(new Event('input', { bubbles: true }));
+    f.requestSubmit(); await pausa(250); await assenta35();
+    const lembrado = localStorage.getItem('nexos-canal');
+    comNovaVenda('e4-gnomo');
+    const f2 = $('#modal form'), segunda = [f2.elements.canalId.value, $('[data-col=precoUnit]', f2).value];
+    fechar35();
+    ok('Vender: o último canal fica lembrado neste aparelho (a segunda venda na Shopee já abre na Shopee, com o preço de lá)', lembrado === 'shopee' && segunda.join('|') === 'shopee|53', { lembrado, segunda });
+    comNovaVenda('e4-gnomo', 2);
+    const q = $('#modal [data-col=qtd]').value;
+    fechar35();
+    localStorage.setItem('nexos-canal', 'canal-que-saiu');
+    comNovaVenda('e4-gnomo');
+    const c = $('#modal form').elements.canalId.value;
+    fechar35(); localStorage.removeItem('nexos-canal');
+    ok('Vender: quantidade de fora ("vender gnomo 2") e canal lembrado que não existe mais (vale o primeiro)', q === '2' && c === 'direta', { q, c });
+  });
+  await tenta(['Produção: a fila com Iniciar e os ícones (Passar na frente, Subir, Descer, Editar, Excluir) e o ⋯ com tudo o que estava na linha',
+    'Produção: as concluídas mostram as 5 mais recentes (Mostrar mais), com Repetir, Reabrir, Editar e Excluir (e o ⋯)',
+    'Produção: Repetir abre a nova ordem com o mesmo produto, a mesma quantidade e o mesmo cliente; nada é gravado antes de Salvar',
+    'Produção: "+N" da faixa Produzir cria a ordem da sugestão em 1 clique, com o código fixo e Desfazer, igual ao Criar ordem do Painel',
+    'Painel: Trocar na Próxima abre "Qual vem agora?" e a escolhida passa para a frente (2 cliques)'], async () => {
+    await tela35('producao');
+    const linhas = $$('#op-fila tbody tr'), rot = b => b.getAttribute('aria-label') || txt35(b);
+    const desc = tr => $$('.rowbtns button', tr).map(b => rot(b) + (b.disabled ? '(off)' : '') + '=' + (b.getAttribute('onclick') || '').replace(/\(.*$/, '')).join(' ');
+    const fila = linhas.map(desc), menus = linhas.map(tr => { opMais(tr.dataset.ordem, 'linha'); const r = $$('#modal .pergunta-botoes .btn').map(txt35).join('|'); fechar35(); return r; });
+    ok('Produção: a fila com Iniciar e os ícones (Passar na frente, Subir, Descer, Editar, Excluir) e o ⋯ com tudo o que estava na linha', fila.length === 3 &&
+      fila[0] === 'Iniciar=opIniciar Passar na frente(off)=opFrente Subir na fila(off)=opMover Descer na fila=opMover Editar a ordem=opEditarOrdem Excluir a ordem=opExcluirOrdem Mais opções=opMais' &&
+      fila[2] === 'Iniciar=opIniciar Passar na frente=opFrente Subir na fila=opMover Descer na fila(off)=opMover Editar a ordem=opEditarOrdem Excluir a ordem=opExcluirOrdem Mais opções=opMais' &&
+      menus[0] === 'Descer uma posição|Editar a ordem|Excluir a ordem|Fechar' && menus[1] === 'Passar na frente|Subir uma posição|Descer uma posição|Editar a ordem|Excluir a ordem|Fechar' &&
+      menus[2] === 'Passar na frente|Subir uma posição|Editar a ordem|Excluir a ordem|Fechar', { fila, menus });
+    const feitas = $$('#op-feitas tbody tr'), mais = $$('#op-feitas button').find(b => txt35(b) === 'Mostrar mais');
+    opMais('e4-f1', 'feita'); const menuF = $$('#modal .pergunta-botoes .btn').map(txt35).join('|'); fechar35();
+    ok('Produção: as concluídas mostram as 5 mais recentes (Mostrar mais), com Repetir, Reabrir, Editar e Excluir (e o ⋯)', feitas.length === 5 && !!mais && /as 5 mais recentes de 7/.test(txt35($('#op-feitas h2'))) &&
+      desc(feitas[0]) === 'Repetir=opRepetir Reabrir: volta a imprimir ou para a fila=opReabrir Editar a ordem=opEditarOrdem Excluir a ordem=opExcluirOrdem Mais opções=opMais' &&
+      menuF === 'Reabrir (volta a imprimir ou para a fila)|Editar a ordem|Excluir a ordem|Fechar', { feitas: feitas.map(desc), menuF });
+    const antes = banco35();
+    $$('#op-feitas tbody tr')[0].querySelector('button').click();             // Repetir (a mais recente: 4× Gnomo E4, da Marina E4)
+    await pausa(80);
+    const fr = $('#modal form'), rep = fr ? [titulo35(), campoDoForm(fr, 'produtoId').value, campoDoForm(fr, 'qtd').value, campoDoForm(fr, 'clienteId').value] : null, nadaAinda = banco35() === antes;
+    if (fr) { fr.requestSubmit(); await pausa(250); await assenta35(); }
+    const nova = S.ordens.filter(o => o.status === 'fila' && o.produtoId === 'e4-gnomo' && num(o.qtd) === 4 && o.clienteId === 'e4-cli');
+    ok('Produção: Repetir abre a nova ordem com o mesmo produto, a mesma quantidade e o mesmo cliente; nada é gravado antes de Salvar', !!rep && rep.join('|') === 'Nova ordem de produção|e4-gnomo|4|e4-cli' && nadaAinda && nova.length === 1, { rep, nadaAinda, nova: nova.length });
+    if (nova[0]) { excluirOrdem(nova[0]); await assenta35(); }
+    limparAvisos(); await tela35('producao');
+    const sug = $$('#op-sug button').find(b => b.dataset.id === 'e4-bola'), cod = codigoSugestao('e4-bola'), antes2 = banco35();
+    const naLista = (dom35(VIEWS.painel()).querySelector('#op-atencao li button[data-id="e4-bola"]') || {}).getAttribute;
+    const mesmoDoPainel = !!sug && !!naLista && dom35(VIEWS.painel()).querySelector('#op-atencao li button[data-id="e4-bola"]').getAttribute('onclick') === sug.getAttribute('onclick');
+    sug.click(); await pausa(250); await assenta35();
+    const criada = noBanco('ordens', cod), semJanela = !$('#modal.open'), aviso = $$('#toasts .toast.com-acao').map(txt35).find(t => /^Ordem criada: 12× Bola E4/.test(t)) || '';
+    desfazer33(); await pausa(250); await assenta35();
+    ok('Produção: "+N" da faixa Produzir cria a ordem da sugestão em 1 clique, com o código fixo e Desfazer, igual ao Criar ordem do Painel', !!sug && txt35(sug) === '+12Bola E4' && sug.dataset.qtd === '12' && sug.dataset.cod === cod &&
+      sug.getAttribute('onclick') === 'opCriarDaSugestao(this.dataset.id, this.dataset.qtd, this.dataset.cod)' && mesmoDoPainel && !!criada && num(criada.qtd) === 12 && semJanela && !!aviso && banco35() === antes2,
+      { sug: sug && sug.outerHTML.slice(0, 300), criada, semJanela, aviso, mesmoDoPainel });
+    limparAvisos(); await tela35('painel');
+    const trocar = $$('#op-prox button').find(b => txt35(b) === 'Trocar');
+    if (trocar) trocar.click();
+    const escolhas = $$('#modal .op-esc').map(b => b.dataset.id), titulo = titulo35();
+    const rena = $$('#modal .op-esc').find(b => b.dataset.id === 'e4-o3');
+    if (rena) rena.click();
+    await pausa(250); await assenta35();
+    const primeira = filaProducao().find(x => x.o.status === 'fila').o.id;
+    if (primeira === 'e4-o3') { desfazer33(); await pausa(250); await assenta35(); }
+    ok('Painel: Trocar na Próxima abre "Qual vem agora?" e a escolhida passa para a frente (2 cliques)', !!trocar && trocar.getAttribute('onclick') === 'opEscolherOutra()' && titulo === 'Qual vem agora?' &&
+      escolhas.join() === 'e4-o1,e4-o2,e4-o3' && primeira === 'e4-o3', { trocar: !!trocar, titulo, escolhas, primeira });
+  });
+  await tenta(['Filamentos: pelo que acaba primeiro (a mesma ordem do O que comprar), com a barra do que tem contra o que a fila usa, Comprei (ou Chegou) e Acertar na linha e o resto no ⋯',
+    'Filamentos: "Falta para a fila" e cada "faltam" são as contas da etapa 3 (situacaoMaterial), sem outra conta nem outro limite',
+    'Filamentos e Insumos: o filtro Todos, Acabando e A caminho', 'Filamentos, Insumos e Peças prontas: Nome volta à ordem por nome, e a escolha fica lembrada neste aparelho (sem armazenamento, vale até recarregar)',
+    'Insumos: pelo que acaba primeiro, com Repor e Acertar na linha', 'Peças prontas: pelo estoque contra o mínimo (o negativo e o que acabou primeiro), com a barra, Produzir, Vender e Acertar'], async () => {
+    await tela35('filamentos');
+    const ids = () => $$('#cad-tab-fil tbody tr').filter(tr => !tr.hidden).map(tr => tr.dataset.id);
+    const urg = materiaisParaComprar().todos.filter(m => m.t === 'fil').map(m => m.id), linhaDe = id => $$('#cad-tab-fil tbody tr').find(tr => tr.dataset.id === id);
+    const btns = id => $$('.rowbtns button', linhaDe(id)).map(b => (b.getAttribute('aria-label') || txt35(b)) + (b.classList.contains('btn') && !b.classList.contains('ghost') ? '*' : '')).join(' ');
+    const r = { ordem: ids().join(), urg: urg.join(), preto: btns('e4-preto'), transl: btns('e4-transl'), chegou: (linhaDe('e4-transl').querySelector('button[data-em]') || {}).dataset,
+      niveis: $$('#cad-tab-fil tbody tr').every(tr => tr.classList.contains('n-' + situacaoMaterial('fil', byId('filamentos', tr.dataset.id)).nivel)), barras: $$('#cad-tab-fil tbody tr .cad-c-est .cad-nivel').length };
+    ok('Filamentos: pelo que acaba primeiro (a mesma ordem do O que comprar), com a barra do que tem contra o que a fila usa, Comprei (ou Chegou) e Acertar na linha e o resto no ⋯',
+      r.ordem === r.urg && r.ordem.split(',')[0] === 'e4-preto' && r.preto === 'Comprei* Acertar Mais opções' && r.transl === 'Chegou Acertar Mais opções' && !!r.chegou && r.chegou.em === byId('filamentos', 'e4-transl').pedidoEm &&
+      r.niveis && r.barras === 5, r);
+    const kpis = $$('.kpi', dom35(VIEWS.filamentos())).map(txt35).find(t => /^Falta para a fila/.test(t)) || '', faltaG = soma(S.filamentos.map(f => situacaoMaterial('fil', f)), 'falta');
+    const selos = $$('#cad-tab-fil tbody tr').map(tr => [tr.dataset.id, txt35(tr.querySelector('.cad-c-sobra .cad-so-pc .selo'))]).filter(x => /faltam/.test(x[1]));
+    ok('Filamentos: "Falta para a fila" e cada "faltam" são as contas da etapa 3 (situacaoMaterial), sem outra conta nem outro limite', faltaG > 0 && kpis.includes(gramas(faltaG)) &&
+      selos.every(([id, t]) => t === 'faltam ' + gramas(situacaoMaterial('fil', byId('filamentos', id)).falta)) && selos.length === S.filamentos.filter(f => situacaoMaterial('fil', f).falta).length, { kpis, faltaG, selos });
+    cadMostrarEstoque('fil', 'baixo'); const baixo = ids(); cadMostrarEstoque('fil', 'caminho'); const caminho = ids(); cadMostrarEstoque('fil', 'tudo');
+    const seg = $$('#cad-tab-fil .cad-filtro .cad-seg:not(.cad-seg-ordem) button').map(txt35).join('|');
+    await tela35('insumos'); cadMostrarEstoque('ins', 'baixo'); const baixoI = $$('#cad-tab-ins tbody tr').map(tr => tr.dataset.id); cadMostrarEstoque('ins', 'tudo');
+    ok('Filamentos e Insumos: o filtro Todos, Acabando e A caminho', seg === 'Todos 5|Acabando 2|A caminho 1' && baixo.join() === urg.filter(id => situacaoMaterial('fil', byId('filamentos', id)).nivel !== 'ok').join() &&
+      caminho.join() === 'e4-transl' && baixoI.join() === materiaisParaComprar().todos.filter(m => m.t === 'ins' && m.nivel !== 'ok').map(m => m.id).join(), { seg, baixo, caminho, baixoI });
+    await tela35('filamentos');
+    cadOrdenarEstoque('nome');
+    const porNome = ids(), guardou = localStorage.getItem('nexos-ordem-estoque');
+    await tela35('insumos'); const insNome = $$('#cad-tab-ins tbody tr').map(tr => tr.dataset.id);
+    await tela35('vendas'); const pecasNome = $$('#cad-tab-prod tbody tr[data-id]').map(tr => tr.dataset.id);
+    cadOrdenarEstoque('acaba');
+    const g = Storage.prototype.getItem, s = Storage.prototype.setItem;
+    let sem;
+    try {
+      Storage.prototype.getItem = function () { throw new Error('bloqueado'); }; Storage.prototype.setItem = function () { throw new Error('bloqueado'); };
+      const antes = cadOrdemEstoque(); cadOrdenarEstoque('nome'); sem = [antes, cadOrdemEstoque()];
+    } finally { Storage.prototype.getItem = g; Storage.prototype.setItem = s; }
+    cadOrdenarEstoque('acaba');
+    const nomes = l => l.map(id => (byId('filamentos', id) || byId('insumos', id) || byId('produtos', id)).nome), emOrdem = l => nomes(l).every((n, i, a) => !i || a[i - 1].localeCompare(n, 'pt-BR', { sensitivity: 'base' }) <= 0);
+    ok('Filamentos, Insumos e Peças prontas: Nome volta à ordem por nome, e a escolha fica lembrada neste aparelho (sem armazenamento, vale até recarregar)', emOrdem(porNome) && emOrdem(insNome) && emOrdem(pecasNome) && guardou === 'nome' &&
+      sem[0] === 'acaba' && sem[1] === 'nome' && cadOrdemEstoque() === 'acaba' && localStorage.getItem('nexos-ordem-estoque') === 'acaba', { porNome: nomes(porNome), guardou, sem });
+    await tela35('insumos');
+    const ins = $$('#cad-tab-ins tbody tr').map(tr => tr.dataset.id), cx = $$('#cad-tab-ins tbody tr').find(tr => tr.dataset.id === 'e4-cx');
+    ok('Insumos: pelo que acaba primeiro, com Repor e Acertar na linha', ins.join() === materiaisParaComprar().todos.filter(m => m.t === 'ins').map(m => m.id).join() && ins[0] === 'e4-arg' &&
+      $$('.rowbtns button', cx).map(b => b.getAttribute('aria-label') || txt35(b)).join(' ') === 'Repor Acertar Mais opções', ins);
+    await tela35('vendas');
+    const pecas = $$('#cad-tab-prod tbody tr[data-id]').map(tr => tr.dataset.id), linhaP = id => $$('#cad-tab-prod tbody tr').find(tr => tr.dataset.id === id);
+    const bp = id => $$('.rowbtns button', linhaP(id)).map(txt35).join(' ');
+    ok('Peças prontas: pelo estoque contra o mínimo (o negativo e o que acabou primeiro), com a barra, Produzir, Vender e Acertar', pecas.join() === 'e4-neg,e4-bola,e4-rena,e4-gnomo,e4-ok' &&
+      bp('e4-bola') === 'Produzir Vender Acertar' && bp('e4-ok') === 'Vender Acertar' && !!linhaP('e4-rena').querySelector('.cad-nivel.n-acabando') && linhaP('e4-neg').classList.contains('n-acabou') &&
+      $$('#cad-tab-prod .cad-seg:not(.cad-seg-ordem) button').map(txt35).join('|') === 'Todos 5|Acabando 3', { pecas, bola: bp('e4-bola') });
+  });
+  await tenta(['Acertar estoque (botão do Painel): escolher o item (o mais urgente primeiro, ou procurar) e a janela de um campo de sempre'], async () => {
+    cadAcertarEscolher();
+    const lista = $$('#cadAl button').map(b => b.dataset.t + ':' + b.dataset.id), urg = materiaisParaComprar().todos.map(m => m.t + ':' + m.id);
+    cadAcertarFiltro('prod'); const prods = $$('#cadAl button').map(b => b.dataset.t);
+    cadAcertarFiltro('tudo'); const q = $('#cadAq'); q.value = 'cinza'; q.dispatchEvent(new Event('input', { bubbles: true }));
+    const achou = $$('#cadAl button').map(b => b.dataset.id);
+    $('#cadAl button').click(); await pausa(80);
+    const abriu = [titulo35(), txt35($('#modal .cad-cab b'))];
+    fechar35();
+    ok('Acertar estoque (botão do Painel): escolher o item (o mais urgente primeiro, ou procurar) e a janela de um campo de sempre', lista.slice(0, urg.length).join() === urg.join() && lista.length === urg.length + S.produtos.length &&
+      prods.length === S.produtos.length && prods.every(t => t === 'prod') && achou.join() === 'e4-cinza' && abriu.join('|') === 'Acertar estoque|PLA Cinza E4', { lista, achou, abriu });
+  });
+  await tenta(['Buscar ou fazer: "preto" mostra o rolo com Comprei, Acertar e Editar (e quanto tem, o que a fila usa e o que falta)', 'Buscar ou fazer: "vender gnomo 2" abre a venda já preenchida (o produto e 2 peças)',
+    'Buscar ou fazer: "tpu" mostra quanto tem sem nenhum clique; acha cliente, produto, ordem, conta e tela', 'Buscar ou fazer: nunca grava nada sozinho (procurar e abrir cada resultado só abre as janelas e telas de sempre)',
+    'Buscar ou fazer: Ctrl K e / abrem; não atrapalham quem digita num campo nem uma janela aberta'], async () => {
+    await tela35('painel');
+    const preto = iniProcurar('preto'), p0 = preto[0];
+    ok('Buscar ou fazer: "preto" mostra o rolo com Comprei, Acertar e Editar (e quanto tem, o que a fila usa e o que falta)', !!p0 && p0.grupo === 'Filamentos' && p0.t === 'PLA Preto E4' && p0.a.map(x => x[0]).join() === 'Comprei,Acertar,Editar' &&
+      /165 g/.test(p0.s) && /a fila usa/.test(p0.s) && /faltam/.test(p0.s) && preto.some(x => x.t === 'TPU Preto E4'), preto.map(x => x.grupo + ':' + x.t + ':' + x.a.map(y => y[0]).join('/')));
+    const v = iniProcurar('vender gnomo 2')[0];
+    if (v) v.a[0][1]();
+    const fv = $('#modal form'), venda = fv ? [titulo35(), $('[data-col=produtoId]', fv).value, $('[data-col=qtd]', fv).value] : null;
+    fechar35();
+    ok('Buscar ou fazer: "vender gnomo 2" abre a venda já preenchida (o produto e 2 peças)', !!v && v.t === 'Gnomo E4' && v.a[0][0] === 'Vender 2' && !!venda && venda.join('|') === 'Novo pedido|e4-gnomo|2', { v: v && [v.t, v.a.map(x => x[0])], venda });
+    const tpu = iniProcurar('tpu')[0], cli = iniProcurar('marina')[0], rel = iniProcurar('relat')[0], ordem = iniProcurar('chaveiro').find(x => x.grupo === 'Ordens na fila'), cx = iniProcurar('caixa')[0], acertar = iniProcurar('acertar cinza')[0];
+    ok('Buscar ou fazer: "tpu" mostra quanto tem sem nenhum clique; acha cliente, produto, ordem, conta e tela', !!tpu && tpu.t === 'TPU Preto E4' && /560 g/.test(tpu.s) && !!cli && cli.grupo === 'Clientes' && cli.t === 'Marina E4' &&
+      cli.a.map(x => x[0]).join() === 'Histórico,Vender,Editar' && !!rel && rel.t === 'Relatórios' && rel.grupo === 'Ir para' && !!ordem && /Chaveiro E4/.test(ordem.t) && ordem.a.map(x => x[0]).includes('Editar') &&
+      !!cx && cx.t === 'Caixa E4' && cx.a.map(x => x[0]).join() === 'Repor,Acertar,Editar' && !!acertar && acertar.a[0][0] === 'Acertar', { tpu, cli: cli && [cli.grupo, cli.t], rel: rel && rel.t, ordem: ordem && ordem.t, cx: cx && cx.t, acertar: acertar && acertar.a.map(x => x[0]) });
+    const antes = banco35(), gravou = [];
+    for (const termo of ['preto', 'tpu', 'gnomo', 'vender gnomo 2', 'produzir bola', 'marina', 'caixa', 'acertar cinza', 'chaveiro', 'relat', 'nova ordem', 'gasto', 'feito', 'pagar', 'comprar']) {
+      const lista = iniProcurar(termo);
+      for (let i = 0; i < lista.length; i++) for (let k = 0; k < lista[i].a.length; k++) {
+        const [rotulo, fn] = lista[i].a[k];
+        if (rotulo === 'PDF' || lista[i].t === 'Copiar lista de compras') continue;
+        try { fn(); } catch (e) { gravou.push(termo + ' ' + rotulo + ': erro ' + e.message); }
+        await pausa(20);
+        if (temPendencias() || banco35() !== antes) gravou.push(termo + ' → ' + lista[i].t + ' → ' + rotulo);
+        fechar35(); if (paginaAtual() !== 'painel') await tela35('painel');
+      }
+    }
+    ok('Buscar ou fazer: nunca grava nada sozinho (procurar e abrir cada resultado só abre as janelas e telas de sempre)', !gravou.length && banco35() === antes, gravou.slice(0, 6));
+    await tela35('painel');
+    const tecla = (alvo, k, ctrl) => alvo.dispatchEvent(new KeyboardEvent('keydown', { key: k, ctrlKey: !!ctrl, bubbles: true, cancelable: true }));
+    tecla(document.body, 'k', true); const ctrlK = !!$('#modal.open #iniQ'); fechar35();
+    tecla(document.body, '/'); const barra = !!$('#modal.open #iniQ'); fechar35();
+    await tela35('produtos'); const campo = $('#cadBuscaProd'); campo.focus(); tecla(campo, 'k', true); tecla(campo, '/'); const noCampo = !$('#modal.open');
+    await tela35('painel'); comNovaVenda('e4-gnomo'); tecla(document.body, 'k', true); tecla(document.body, '/'); const comJanela = titulo35() === 'Novo pedido' && !$('#iniQ'); fechar35();
+    ok('Buscar ou fazer: Ctrl K e / abrem; não atrapalham quem digita num campo nem uma janela aberta', ctrlK && barra && noCampo && comJanela, { ctrlK, barra, noCampo, comJanela });
+  });
+  await tenta(['a parte da tela onde foi o toque não pula: se o que fica acima dela cresce ou diminui no redesenho, ela fica no mesmo lugar'], async () => {
+    await tela35('painel'); window.scrollTo(0, 0); await pausa(50);
+    const topo = () => Math.round($('#op-material').getBoundingClientRect().top), orig = VIEWS.painel, t0 = topo();
+    toqueNaTela = { id: 'op-material', t: Date.now() };
+    VIEWS.painel = () => '<div style="height:120px"></div>' + orig();          // o que fica acima da lista cresce
+    render(); const cresceu = [topo(), window.scrollY];
+    VIEWS.painel = orig; toqueNaTela = { id: 'op-material', t: Date.now() };
+    render(); const voltou = [topo(), window.scrollY];
+    window.scrollTo(0, 0); await pausa(50);
+    const t1 = topo();
+    toqueNaTela = { id: '', t: 0 };
+    VIEWS.painel = () => '<div style="height:90px"></div>' + orig(); render();   // sem toque recente: nada muda de lugar de propósito
+    const t2 = topo();
+    VIEWS.painel = orig; toqueNaTela = { id: 'op-material', t: Date.now() }; render();   // diminui no alto da página: a lista ganha folga
+    const encolheu = [topo(), (folgaTela || {}).px || 0];
+    await tela35('vendas'); await tela35('painel'); window.scrollTo(0, 0);
+    ok('a parte da tela onde foi o toque não pula: se o que fica acima dela cresce ou diminui no redesenho, ela fica no mesmo lugar', cresceu[0] === t0 && cresceu[1] === 120 && voltou[0] === t0 && voltou[1] === 0 &&
+      t2 === t1 + 90 && encolheu[0] === t2 && encolheu[1] === 90 && !folgaTela, { t0, cresceu, voltou, t1, t2, encolheu });
+  });
+  await tenta(['celular: o cartão do que está bem fica fechado (ok e vai acabar, sem pedido; o que falta, acabou, está acabando ou foi pedido fica aberto), o aberto continua aberto ao redesenhar e no computador tocar na linha não faz nada',
+    'a busca de Filamentos já vale no desenho (a linha que não bate vem escondida) e buscar ou abrir um cartão guarda o lugar novo dos botões (a espera de 1 s é só para o que o outro aparelho mudou)'], async () => {
+    cadAbertos.clear(); await tela35('filamentos');
+    const linhas = () => $$('#cad-tab-fil tbody tr[data-id]');
+    const certo = linhas().map(tr => { const x = situacaoMaterial('fil', byId('filamentos', tr.dataset.id)), f = (x.nivel === 'ok' || x.nivel === 'vai') && !x.pedido;
+      return tr.classList.contains('cad-fecha') === f && !!tr.getAttribute('onclick') === f ? '' : tr.dataset.id + ':' + x.nivel; }).filter(Boolean);
+    const tipos = new Set(linhas().map(tr => tr.classList.contains('cad-fecha')));
+    const tr0 = linhas().find(tr => tr.classList.contains('cad-fecha')), k = tr0 ? tr0.dataset.k : '';
+    if (tr0) cadAbrirCartao({ target: tr0 }, tr0);
+    const noPc = !!tr0 && !tr0.classList.contains('aberta') && !cadAbertos.has(k);                   // esta página tem a largura do computador
+    cadAbertos.add(k); render();
+    const aberto = !!$(`#cad-tab-fil tr[data-k="${k}"].aberta`);
+    await tela35('painel'); await tela35('filamentos');
+    const saiu = !$(`#cad-tab-fil tr[data-k="${k}"].aberta`) && !cadAbertos.size;                    // ao trocar de tela, fecha de novo
+    ok('celular: o cartão do que está bem fica fechado (ok e vai acabar, sem pedido; o que falta, acabou, está acabando ou foi pedido fica aberto), o aberto continua aberto ao redesenhar e no computador tocar na linha não faz nada',
+      !certo.length && tipos.size === 2 && noPc && aberto && saiu, { certo, tipos: [...tipos], noPc, aberto, saiu });
+    cadFiltroEstoque.fil.busca = 'preto';
+    const html = dom35(VIEWS.filamentos()), vis = [...html.querySelectorAll('#cad-tab-fil tbody tr[data-id]')].filter(tr => !tr.hasAttribute('hidden')).map(tr => tr.dataset.id).sort().join();
+    const esperado = S.filamentos.filter(f => cadNorm(f.nome + ' ' + (f.tipo || '')).includes('preto')).map(f => f.id).sort().join();
+    cadFiltroEstoque.fil.busca = '';
+    await tela35('filamentos');
+    cadBuscarEstoque('fil', 'branco');
+    const lugar = () => JSON.stringify([...opBotoesAntes].sort()), agora = JSON.stringify([...opLugaresDosBotoes()].sort());
+    const guardou = lugar() === agora && $$('#cad-tab-fil tbody tr[data-id]').some(tr => tr.hidden);
+    cadBuscarEstoque('fil', '');
+    ok('a busca de Filamentos já vale no desenho (a linha que não bate vem escondida) e buscar ou abrir um cartão guarda o lugar novo dos botões (a espera de 1 s é só para o que o outro aparelho mudou)',
+      !!esperado && vis === esperado && guardou, { vis, esperado, guardou });
+    cadAbertos.clear(); await tela35('painel');
+  });
+  await tenta(['no computador, a coluna do nome da fila, de Filamentos e de Insumos não tem botão (o aviso nasce em cima dela; Editar fica no ícone ou no ⋯) e, com as faixas empilhadas (861 a 1180 px), Produzir vem antes da manutenção'], async () => {
+    await tela35('producao');
+    const fila = $$('#op-fila tbody td.op-c-nome'), fil = $$('td.cad-c-nome', dom35(VIEWS.filamentos())), ins = $$('td.cad-c-nome', dom35(VIEWS.insumos()));
+    const comBotao = [...fila, ...fil, ...ins].filter(td => td.querySelector('button, a')).map(td => txt35(td).slice(0, 30));
+    const regra = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules]; } catch (e) { return []; } })
+      .some(r => r.media && /min-width: 861px/.test(r.media.mediaText) && /max-width: 1180px/.test(r.media.mediaText) && /#op-sug\s*\{\s*order:\s*-1/.test(r.cssText));
+    ok('no computador, a coluna do nome da fila, de Filamentos e de Insumos não tem botão (o aviso nasce em cima dela; Editar fica no ícone ou no ⋯) e, com as faixas empilhadas (861 a 1180 px), Produzir vem antes da manutenção',
+      fila.length > 0 && fil.length > 0 && ins.length > 0 && !comBotao.length && regra, { fila: fila.length, fil: fil.length, ins: ins.length, comBotao, regra });
+    await tela35('painel');
+  });
+  chaves35.forEach(k => localStorage.removeItem(k));
+  guardadas35.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v); });
+  window.confirm = confirmarDeVerdade;
+  await carregarTudo();
+
+  // 35b. versão 20, correções da revisão da etapa 4 (cada verificação falha no código de antes delas). Banco limpo; o "outro PC"
+  // grava no banco local da demonstração e a mudança chega aqui como pelo canal ao vivo (aplicarRemoto: o registro muda no lugar, como
+  // no aparelho de verdade). As escolhas deste aparelho voltam ao que eram no fim.
+  for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
+  const guardadas35b = chaves35.map(k => [k, localStorage.getItem(k)]);
+  localStorage.removeItem(DEMO_KEY); chaves35.forEach(k => localStorage.removeItem(k));
+  await carregarTudo(); await tela35('painel'); limparAvisos();
+  window.confirm = () => true;
+  let n35b = 900;
+  const chegar35b = (c, i) => {
+    const e = DBDemo._ler(), l = e.linhas[c + '/' + i];
+    if (l) aplicarRemoto({ tipo: 'UPSERT', colecao: c, id: i, dados: l.d, versao: l.v, atualizado_em: l.e });
+    else aplicarRemoto({ tipo: 'DELETE', colecao: c, id: i, versao: (e.apagados[c + '/' + i] || {}).v });
+  };
+  const doOutro35b = ops => { outroPC([{ n: ++n35b, ops }]); ops.forEach(op => chegar35b(op.c, op.i)); };
+  const janela35b = () => txt35($('#modal.open .modal-head h3'));
+  const resTxt35b = () => (($('#iniR .ini-res .ini-t') || {}).innerText || '').replace(/\s+/g, ' ').trim();
+  put('fornecedores', { id: 'e5-fo', nome: 'Voolt E5', contato: '', obs: '' });
+  const fil35b = (id, nome, estoqueG, extra = {}) => put('filamentos', { id, nome, tipo: 'PLA', cor: '#333333', precoKg: 100, estoqueG, ...extra });
+  fil35b('e5-preto', 'PLA Preto E5', 150, { pedidoEm: ha(30), pedidoPor: 'Bia', pedidoN: 4 }); fil35b('e5-abs', 'ABS Azul E5', 700, { precoKg: 90 });
+  fil35b('e5-verm', 'PLA Vermelho E5', 60); fil35b('e5-tpu', 'TPU Preto E5', 560); fil35b('e5-cinza', 'PLA Cinza E5', 900); fil35b('e5-sai', 'PLA Some E5', 800);
+  put('insumos', { id: 'e5-cx', nome: 'Caixa E5', unidade: 'un', custo: 2, estoque: 7, minimo: 15, pedidoEm: ha(30), pedidoPor: 'Bia', pedidoN: 5 });
+  put('compras', { id: 'e5-c1', data: addDias(hoje(), -9), filamentoId: 'e5-abs', fornecedorId: 'e5-fo', pesoG: 500, valor: 45, precoKg: 90, obs: '', criadoEm: ha(13000) });
+  put('compras', { id: 'e5-c2', data: addDias(hoje(), -9), filamentoId: 'e5-preto', fornecedorId: 'e5-fo', pesoG: 1000, valor: 100, precoKg: 100, obs: '', criadoEm: ha(13000) });
+  const prod35b = (id, nome, estoque, estoqueMinimo = 0) => put('produtos', { id, nome, estoque, estoqueMinimo, materiais: [{ filamentoId: 'e5-cinza', pesoG: 20 }], insumos: [], horas: 1, maoObra: [], precos: { direta: 30 } });
+  prod35b('e5-vaso', 'Vaso 15 cm E5', 20); prod35b('e5-gnomo', 'Gnomo E5', 12); prod35b('e5-bola', 'Bola de Natal personalizada E5', 0, 12);
+  ['e5-o1', 'e5-o2', 'e5-o3', 'e5-o4'].forEach((id, i) => put('ordens', { id, produtoId: 'e5-gnomo', qtd: i + 1, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(300), ordem: 201 + i }));
+  await pausa(300); await assenta35();
+  await tenta(['Buscar ou fazer: o Chegou leva a marca que o resultado mostrava (filamento): o outro aparelho registrou a chegada com a janela aberta, e a compra pergunta antes (nada entra em dobro)',
+    'Buscar ou fazer: o Chegou leva a marca que o resultado mostrava (insumo): o outro aparelho repôs com a janela aberta, e a reposição pergunta antes (nada entra em dobro)'], async () => {
+    await tela35('painel');
+    const usar = async (termo, nome, chegada) => {
+      iniBuscar(termo);
+      const i = iniLista.findIndex(x => x.t === nome), k = i >= 0 ? iniLista[i].a.findIndex(a => a[0] === 'Chegou') : -1;
+      chegada();                                      // a chegada do outro aparelho entra aqui; a janela continua com o resultado de antes
+      const antes = bancoTexto();
+      if (k >= 0) iniUsar(i, k);
+      await pausa(80);
+      const r = { k, janela: janela35b(), pergunta: (pergunta33() || {}).texto || '', igual: bancoTexto() === antes };
+      fechar35(); await pausa(250); fechar35();
+      return r;
+    };
+    const fil = await usar('preto e5', 'PLA Preto E5', () => doOutro35b([
+      { c: 'compras', i: 'e5-cB', t: 'novo', d: { data: hoje(), filamentoId: 'e5-preto', fornecedorId: 'e5-fo', pesoG: 1000, valor: 100, precoKg: 100, obs: '', criadoEm: agoraISO() } },
+      { c: 'filamentos', i: 'e5-preto', t: 'mudar', p: [{ a: { estoqueG: 1000 }, x: ['pedidoEm', 'pedidoPor', 'pedidoN'] }] }]));
+    ok('Buscar ou fazer: o Chegou leva a marca que o resultado mostrava (filamento): o outro aparelho registrou a chegada com a janela aberta, e a compra pergunta antes (nada entra em dobro)',
+      fil.k >= 0 && fil.janela === 'Confira a chegada' && /^Outro aparelho já registrou a chegada de PLA Preto E5/.test(fil.pergunta) && fil.igual, fil);
+    const ins = await usar('caixa e5', 'Caixa E5', () => doOutro35b([
+      { c: 'lancamentos', i: 'e5-lB', t: 'novo', d: { data: hoje(), tipo: 'gasto', categoria: 'Insumos', descricao: 'Reposição: Caixa E5 (50 un)', valor: 100, fixo: false, criadoEm: agoraISO(), insumoId: 'e5-cx', qtd: 50, custoAntes: 2 } },
+      { c: 'insumos', i: 'e5-cx', t: 'mudar', p: [{ a: { estoque: 50 }, x: ['pedidoEm', 'pedidoPor', 'pedidoN'] }] }]));
+    ok('Buscar ou fazer: o Chegou leva a marca que o resultado mostrava (insumo): o outro aparelho repôs com a janela aberta, e a reposição pergunta antes (nada entra em dobro)',
+      ins.k >= 0 && ins.janela === 'Confira a chegada' && /^Outro aparelho já registrou a chegada de Caixa E5/.test(ins.pergunta) && ins.igual, ins);
+  });
+  await tenta(['Buscar ou fazer: Comprei de um rolo que o outro aparelho excluiu com a janela aberta avisa e não abre a compra de outro rolo'], async () => {
+    await tela35('painel'); limparAvisos();
+    iniBuscar('some e5');
+    const i = iniLista.findIndex(x => x.t === 'PLA Some E5'), k = i >= 0 ? iniLista[i].a.findIndex(a => a[0] === 'Comprei') : -1;
+    doOutro35b([{ c: 'filamentos', i: 'e5-sai', t: 'apagar' }]);          // o outro aparelho exclui o rolo; a janela continua aberta
+    const antes = bancoTexto();
+    if (k >= 0) iniUsar(i, k);
+    await pausa(80);
+    const r = { i, k, janela: janela35b(), compra: !!$('#modal form [name=filamentoId]'), aviso: $$('#toasts .toast').map(txt35).find(t => /PLA Some E5 não existe mais/.test(t)) || '', igual: bancoTexto() === antes };
+    fechar35(); limparAvisos();
+    ok('Buscar ou fazer: Comprei de um rolo que o outro aparelho excluiu com a janela aberta avisa e não abre a compra de outro rolo', i >= 0 && k >= 0 && !r.compra && r.janela === 'Buscar ou fazer' && !!r.aviso && r.igual, r);
+  });
+  await tenta(['Buscar ou fazer: com a janela aberta, o que chega do outro aparelho refaz os resultados (quanto tem agora; Chegou com a marca nova) e os botões deles esperam 1 s'], async () => {
+    await tela35('painel');
+    iniBuscar('tpu e5');
+    const antes = resTxt35b();
+    doOutro35b([{ c: 'filamentos', i: 'e5-tpu', t: 'mudar', p: [{ a: { estoqueG: 1000 }, s: { pedidoEm: agoraISO(), pedidoPor: 'Bia', pedidoN: 9 } }] }]);
+    await pausa(450);
+    const depois = resTxt35b(), bts = $$('#iniR .ini-res .ini-acoes .btn').slice(0, 3).map(txt35).join(','), espera = $('#iniR').classList.contains('ini-espera');
+    const pe = $('#iniR .ini-acoes .btn') ? getComputedStyle($('#iniR .ini-acoes .btn')).pointerEvents : '';
+    await pausa(1100);
+    const solta = !$('#iniR').classList.contains('ini-espera');
+    fechar35();
+    ok('Buscar ou fazer: com a janela aberta, o que chega do outro aparelho refaz os resultados (quanto tem agora; Chegou com a marca nova) e os botões deles esperam 1 s',
+      /^TPU Preto E5 560 g/.test(antes) && /^TPU Preto E5 1,56 kg/.test(depois) && bts === 'Chegou,Acertar,Editar' && espera && pe === 'none' && solta, { antes, depois, bts, espera, pe, solta });
+  });
+  await tenta(['Buscar ou fazer: o número que faz parte do nome do produto não vira a quantidade ("vaso 15 cm": Vender, que abre com 1 peça; "vender vaso 15 cm 2": Vender 2)'], async () => {
+    const acoes = termo => { const x = iniProcurar(termo).find(y => y.t === 'Vaso 15 cm E5'); return x ? x.a.map(a => a[0]).join(',') : ''; };
+    const r = { a: acoes('vaso 15 cm'), b: acoes('vaso 15'), c: acoes('vender vaso 15 cm 2'), d: acoes('produzir vaso 15 4'), e: acoes('vaso 3') };
+    const v = iniProcurar('vaso 15 cm').find(y => y.t === 'Vaso 15 cm E5'), vender = v && v.a.find(a => a[0] === 'Vender');
+    if (vender) vender[1]();
+    const qtd = $('#modal [data-col=qtd]') ? $('#modal [data-col=qtd]').value : '';
+    fechar35();
+    ok('Buscar ou fazer: o número que faz parte do nome do produto não vira a quantidade ("vaso 15 cm": Vender, que abre com 1 peça; "vender vaso 15 cm 2": Vender 2)',
+      r.a === 'Vender,Produzir,Acertar,Editar' && r.b === r.a && r.c === 'Vender 2,Produzir 2,Acertar,Editar' && r.d === 'Produzir 4,Vender 4,Acertar,Editar' && r.e === 'Vender 3,Produzir 3,Acertar,Editar' && qtd === '1', { r, qtd });
+  });
+  await tenta(['Buscar ou fazer: o plural acha como o singular ("vendi 2 gnomos" traz a venda do Gnomo com 2; "caixas" e "bolas de natal" também acham)'], async () => {
+    const g = iniProcurar('vendi 2 gnomos').find(y => y.t === 'Gnomo E5'), c = iniProcurar('caixas e5').find(y => y.t === 'Caixa E5'), b = iniProcurar('bolas de natal').find(y => /^Bola de Natal/.test(y.t));
+    ok('Buscar ou fazer: o plural acha como o singular ("vendi 2 gnomos" traz a venda do Gnomo com 2; "caixas" e "bolas de natal" também acham)', !!g && g.a[0][0] === 'Vender 2' && !!c && !!b, { g: g && g.a.map(a => a[0]), c: !!c, b: !!b });
+  });
+  await tenta(['Produção: o "+N" da faixa Produzir diz o nome inteiro do produto ao parar o mouse (na faixa estreita o nome aparece cortado)'], async () => {
+    const b = dom35(opFaixaSugestoes(sugestoesProducao())).querySelector('button[data-id="e5-bola"]');
+    ok('Produção: o "+N" da faixa Produzir diz o nome inteiro do produto ao parar o mouse (na faixa estreita o nome aparece cortado)', !!b && /^Criar ordem: 12× Bola de Natal personalizada E5\./.test(b.title), b && b.title);
+  });
+  await tenta(['Registrar compra sem filamento escolhido: a lista começa em "escolha o filamento" (obrigatória, sem marcar o primeiro do alfabeto), e escolher qualquer um, até o primeiro, preenche a janela com a última compra dele'], async () => {
+    cadNovaCompra();
+    const f = $('#modal form'), sel = campoDoForm(f, 'filamentoId'), antes = { v: sel.value, vazia: !!sel.querySelector('option[value=""]'), obrig: sel.required };
+    const primeiro = cadPorNome(S.filamentos)[0].id;
+    sel.value = primeiro; sel.dispatchEvent(new Event('input', { bubbles: true }));
+    const depois = { id: primeiro, peso: campoDoForm(f, 'pesoG').value, valor: campoDoForm(f, 'valor').value, forn: campoDoForm(f, 'fornecedorId').value };
+    fechar35();
+    ok('Registrar compra sem filamento escolhido: a lista começa em "escolha o filamento" (obrigatória, sem marcar o primeiro do alfabeto), e escolher qualquer um, até o primeiro, preenche a janela com a última compra dele',
+      antes.v === '' && antes.vazia && antes.obrig && depois.id === 'e5-abs' && depois.peso === '500' && depois.valor === '45,00' && depois.forn === 'e5-fo', { antes, depois });
+  });
+  await tenta(['Peças prontas: com a busca valendo, a linha Total sai (ela somava também as peças escondidas pela busca)'], async () => {
+    await tela35('vendas');
+    const total = () => { const tr = $('#cad-tab-prod tbody tr.total'); return tr ? !tr.hidden : null; };
+    const antes = total();
+    cadBuscarEstoque('prod', 'gnomo');
+    const busca = [total(), $$('#cad-tab-prod tbody tr[data-busca]').filter(tr => !tr.hidden).map(tr => tr.dataset.id).join()];
+    render(); await pausa(60);
+    const redesenho = total();
+    cadBuscarEstoque('prod', ''); const volta = total();
+    await tela35('painel');
+    ok('Peças prontas: com a busca valendo, a linha Total sai (ela somava também as peças escondidas pela busca)', antes === true && busca[0] === false && busca[1] === 'e5-gnomo' && redesenho === false && volta === true, { antes, busca, redesenho, volta });
+  });
+  await tenta(['Produção: o Iniciar da fila espera 1 s quando o outro aparelho mudou a fila, como os outros botões da linha (e depois volta a valer)'], async () => {
+    await tela35('producao');
+    await pausa(1000);                                                // longe da última gravação daqui
+    const ini = () => $$('#op-fila tbody tr').map(tr => [tr.dataset.ordem, [...tr.querySelectorAll('.rowbtns button')].find(b => txt35(b) === 'Iniciar')]);
+    const classe = ini().every(([, b]) => !!b && b.classList.contains('op-acao'));
+    doOutro35b([{ c: 'ordens', i: 'e5-o4', t: 'mudar', p: [{ s: { ordem: 100 } }] }]);   // o outro aparelho passa a 4ª para a frente
+    await pausa(450);
+    const agora = ini(), espera = agora.map(([id, b]) => id + ':' + !!(b && b.classList.contains('op-espera'))), pe = agora[2] && agora[2][1] ? getComputedStyle(agora[2][1]).pointerEvents : '';
+    await pausa(900);
+    const depois = ini().every(([, b]) => !!b && !b.classList.contains('op-espera'));
+    ok('Produção: o Iniciar da fila espera 1 s quando o outro aparelho mudou a fila, como os outros botões da linha (e depois volta a valer)',
+      classe && agora.map(x => x[0]).join() === 'e5-o4,e5-o1,e5-o2,e5-o3' && espera.every(t => t.endsWith(':true')) && pe === 'none' && depois, { classe, espera, pe, depois });
+    await tela35('painel');
+  });
+  await tenta(['Filamentos, Insumos e Peças prontas: o número do estoque (que abre o Acertar no celular) espera 1 s quando o outro aparelho mudou a lista, como o botão Acertar (op-acao)'], async () => {
+    const r = Object.fromEntries([['fil', VIEWS.filamentos()], ['ins', VIEWS.insumos()], ['prod', VIEWS.vendas()]].map(([t, h]) => { const bs = $$('button.cad-num', dom35(h)); return [t, bs.length > 0 && bs.every(b => b.classList.contains('op-acao'))]; }));
+    ok('Filamentos, Insumos e Peças prontas: o número do estoque (que abre o Acertar no celular) espera 1 s quando o outro aparelho mudou a lista, como o botão Acertar (op-acao)', Object.values(r).every(Boolean), r);
+  });
+  await tenta(['Trocar (Qual vem agora?): a ordem que o outro aparelho excluiu ou iniciou com a janela aberta avisa que a fila não mudou'], async () => {
+    await tela35('painel'); limparAvisos();
+    const escolher = async (id, op) => {
+      opEscolherOutra();
+      const tinha = !!$(`#modal .op-esc[data-id="${id}"]`);
+      doOutro35b([op]);
+      await pausa(30);
+      opEscolher(id);
+      await pausa(200);
+      const r = { tinha, aviso: $$('#toasts .toast').map(txt35).find(t => /A fila não mudou/.test(t)) || '', janela: !!$('#modal.open') };
+      fechar35(); limparAvisos();
+      return r;
+    };
+    const exc = await escolher('e5-o4', { c: 'ordens', i: 'e5-o4', t: 'apagar' });
+    const ini = await escolher('e5-o3', { c: 'ordens', i: 'e5-o3', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: agoraISO() } }] });
+    ok('Trocar (Qual vem agora?): a ordem que o outro aparelho excluiu ou iniciou com a janela aberta avisa que a fila não mudou', exc.tinha && /^A ordem escolhida foi excluída no outro aparelho\. A fila não mudou\./.test(exc.aviso) &&
+      ini.tinha && /^3× Gnomo E5 começou a imprimir no outro aparelho\. A fila não mudou\./.test(ini.aviso) && !exc.janela && !ini.janela, { exc, ini });
+  });
+  await tenta(['Filamentos (pelo que acaba primeiro): a linha do Comprei registrado aqui fica no mesmo lugar até trocar de tela (o clique seguinte no mesmo lugar não abre outro rolo); ao voltar, vale a ordem nova'], async () => {
+    await tela35('filamentos');
+    const ids = () => $$('#cad-tab-fil tbody tr[data-id]').map(tr => tr.dataset.id);
+    const antes = ids(), i = antes.indexOf('e5-verm');
+    $$('#cad-tab-fil tbody tr[data-id="e5-verm"] .rowbtns button').find(b => txt35(b) === 'Comprei').click(); await pausa(80);
+    const f = $('#modal form');
+    campoDoForm(f, 'valor').value = '100'; campoDoForm(f, 'valor').dispatchEvent(new Event('input', { bubbles: true }));
+    f.requestSubmit(); await pausa(300); await assenta35();
+    const depois = ids(), est = byId('filamentos', 'e5-verm').estoqueG, tr = $$('#cad-tab-fil tbody tr[data-id]')[i];
+    const noLugar = !!tr && tr.dataset.id === 'e5-verm' && /1,06 kg/.test(txt35(tr.querySelector('.cad-c-est')));
+    await tela35('painel'); await tela35('filamentos');
+    const volta = ids();
+    ok('Filamentos (pelo que acaba primeiro): a linha do Comprei registrado aqui fica no mesmo lugar até trocar de tela (o clique seguinte no mesmo lugar não abre outro rolo); ao voltar, vale a ordem nova',
+      i === 0 && depois.join() === antes.join() && est === 1060 && noLugar && volta.indexOf('e5-verm') > 0 && volta.join() === materiaisParaComprar().todos.filter(m => m.t === 'fil').map(m => m.id).join(), { antes, depois, est, noLugar, volta });
+    await tela35('painel');
+  });
+  await tenta(['a folga da parte tocada soma ao espaço de sempre (a fila fica no mesmo lugar, mesmo com a margem do CSS) e, no instante do toque, o que volta a crescer em cima sem toque novo (o Desfazer, o outro aparelho) come a folga em vez de empurrar a parte',
+    'a folga da parte tocada sai sozinha logo depois (num redesenho): nada fica desalinhado nem vai descendo a cada mudança do outro aparelho'], async () => {
+    await tela35('producao'); window.scrollTo(0, 0); await pausa(1000);
+    const topo = () => Math.round($('#op-fila').getBoundingClientRect().top), t0 = topo(), cod = codigoSugestao('e5-bola');
+    const criar = () => doOutro35b([{ c: 'ordens', i: cod, t: 'novo', d: { produtoId: 'e5-bola', qtd: 12, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: agoraISO(), ordem: 300 } }]);
+    const tirar = () => doOutro35b([{ c: 'ordens', i: cod, t: 'apagar' }]);
+    toqueNaTela = { id: 'op-fila', t: Date.now() };                    // o toque no título da fila
+    criar(); await pausa(450);                                          // a faixa Produzir some lá em cima (o outro aparelho criou a ordem)
+    const t1 = topo(), folga1 = (folgaTela || {}).px || 0;
+    toqueNaTela = { id: '', t: 0 };
+    tirar(); await pausa(450);                                          // a faixa volta sem toque novo, ainda no instante do toque
+    const t2 = topo(), folga2 = folgaTela ? folgaTela.px : 0;
+    ok('a folga da parte tocada soma ao espaço de sempre (a fila fica no mesmo lugar, mesmo com a margem do CSS) e, no instante do toque, o que volta a crescer em cima sem toque novo (o Desfazer, o outro aparelho) come a folga em vez de empurrar a parte',
+      t1 === t0 && folga1 > 0 && t2 === t0 && !folga2, { t0, t1, folga1, t2, folga2 });
+    toqueNaTela = { id: 'op-fila', t: Date.now() };
+    criar(); await pausa(450);
+    const t3 = topo();
+    toqueNaTela = { id: '', t: 0 };
+    await pausa(2600);                                                  // passou o instante do toque
+    const t4 = topo(), margem = $('#op-fila').style.marginTop, solta = !folgaTela;
+    tirar(); await pausa(450);
+    const t5 = topo();
+    ok('a folga da parte tocada sai sozinha logo depois (num redesenho): nada fica desalinhado nem vai descendo a cada mudança do outro aparelho', t3 === t0 && solta && !margem && t4 < t0 && t5 === t0, { t0, t3, t4, margem, solta, t5 });
+    await tela35('painel');
+  });
+  chaves35.forEach(k => localStorage.removeItem(k));
+  guardadas35b.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v); });
   window.confirm = confirmarDeVerdade;
   await carregarTudo();
 

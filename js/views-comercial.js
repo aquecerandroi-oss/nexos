@@ -1,7 +1,7 @@
 /* Nexos — telas comerciais: Vendas e estoque (pedidos e devoluções), Orçamentos e Clientes.
    Aqui só se monta a tela: as contas de pedido, devolução, estoque e contas a receber ficam em calc.js.
    Tudo que é global neste arquivo começa com "com".
-   Outros arquivos podem chamar comNovaVenda(produtoId) e comEditarCliente(id). */
+   Outros arquivos podem chamar comNovaVenda(produtoId, qtd), comVender() (escolher o produto num toque) e comEditarCliente(id). */
 'use strict';
 
 let comMes = mesAtual();       // mês mostrado em "Vendas e estoque"
@@ -110,35 +110,46 @@ function comCartoesMes() {
     kpi('Peças vendidas', nf(r.qtd), comPlural(r.n, 'pedido', 'pedidos')) +
     (r.devolvidas > 0 ? kpi('Devoluções', comPlural(r.devolvidas, 'peça', 'peças'), 'perda de ' + brl(r.perda), 'aviso') : '');
 }
+/* Peças prontas pelo que acaba primeiro: o estoque contra o mínimo de cada produto (estoqueMinimo). Primeiro o que acabou (ou ficou
+   negativo), depois o que está abaixo do mínimo (o que tem menos em relação ao mínimo primeiro) e o resto; "Nome" volta à ordem por
+   nome (a escolha é a mesma de Filamentos e Insumos, lembrada neste aparelho). A barra mostra o estoque contra o mínimo; o filtro
+   mostra Todos e Acabando (abaixo do mínimo); Produzir (abaixo do mínimo), Vender e Acertar ficam à vista na linha. No celular as
+   linhas viram cartões, e o número do estoque continua abrindo o Acertar. */
+const comFolgaPeca = x => (x.tem < 0 ? -1 : x.minimo > 0 ? x.tem / x.minimo : Infinity);     // estoque negativo (vendeu mais do que tinha) vem antes de tudo
+const comOrdemPeca = (a, b) => NIVEL_MATERIAL[a.nivel] - NIVEL_MATERIAL[b.nivel] || (comFolgaPeca(a) - comFolgaPeca(b) || 0) || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
+/* A situação de uma peça pronta: nivel 'acabou' (zerou, com mínimo, ou ficou negativa), 'acabando' (abaixo do mínimo) ou 'ok'. */
+function comSituacaoPeca(p) {
+  const tem = num(p.estoque), minimo = num(p.estoqueMinimo);
+  return { t: 'prod', p, id: p.id, nome: String(p.nome || ''), tem, minimo, nivel: tem < 0 || (minimo > 0 && tem <= 0) ? 'acabou' : minimo > 0 && tem < minimo ? 'acabando' : 'ok' };
+}
 function comPecasProntas() {
   // entram as peças em estoque e os produtos com estoque mínimo (mesmo zerados: estão abaixo do mínimo)
-  const prontos = comPorNome(S.produtos.filter(p => num(p.estoque) !== 0 || num(p.estoqueMinimo) > 0));
+  const prontos = S.produtos.filter(p => num(p.estoque) !== 0 || num(p.estoqueMinimo) > 0);
   if (!prontos.length) {
     return `<div class="panel"><h2>Peças prontas</h2>${vazio('Nenhuma peça pronta. Conclua uma ordem na Produção.',
       '<a class="btn ghost" href="#producao">Ir para a Produção</a>')}</div>`;
   }
   const temFoto = prontos.some(p => p.foto && p.foto.path), podeProduzir = typeof opNovaOrdem === 'function';
-  /* Acertar estoque: a janela de um campo (views-cadastros.js); o próprio número do estoque também abre o acerto (no celular fica
-     à vista, sem arrastar a tabela). O botão Acertar vem depois do Vender: o Vender continua onde estava e cabe nas mesmas larguras */
-  const podeAcertar = typeof cadAcertar === 'function';
+  const todos = prontos.map(comSituacaoPeca), lista = cadVerEstoque('prod', todos, comOrdemPeca);
   let pecas = 0, valor = 0, positivos = 0;                     // o total conta só o que existe de verdade (estoque negativo fica de fora)
-  const linhas = prontos.map(p => {
-    const est = num(p.estoque), min = num(p.estoqueMinimo), abaixo = min > 0 && est < min;
-    const custo = est > 0 ? custoProduto(p).custo * est : 0;
-    if (est > 0) { pecas += est; valor += custo; positivos++; }
+  prontos.forEach(p => { const est = num(p.estoque); if (est > 0) { pecas += est; valor += custoProduto(p).custo * est; positivos++; } });
+  const linhas = lista.map(x => {
+    const p = x.p, est = x.tem, min = x.minimo, abaixo = min > 0 && est < min, custo = est > 0 ? custoProduto(p).custo * est : 0;
     const foto = p.foto && p.foto.path ? `<img class="mini" data-path="${esc(p.foto.path)}" alt="">`
       : temFoto ? '<span style="width:40px;flex:none" aria-hidden="true"></span>' : '';
-    return `<tr>
-      <td><div class="comfoto">${foto}<div><b>${esc(p.nome)}</b>${p.categoria ? `<small>${esc(p.categoria)}</small>` : ''}</div></div></td>
-      <td class="right num${est < 0 ? ' neg' : ''}">${podeAcertar ? cadNumEstoque('prod', p, nf(est)) : nf(est)}${est < 0 ? '<small>vendeu mais do que tinha</small>' : ''}</td>
-      <td class="right num">${min > 0 ? nf(min) : '—'}${abaixo ? `<small>${selo('Abaixo do mínimo', 'warn')}</small>` : ''}</td>
-      <td class="right num">${est > 0 ? brl(custo) : '—'}</td>
-      <td><div class="rowbtns">${abaixo && podeProduzir ? comBotao('Produzir', 'comProduzir', p.id) : ''}${comBotao('Vender', 'comNovaVenda', p.id, '')}${podeAcertar ? cadBtnAcertar('prod', p.id) : ''}</div></td></tr>`;
+    const nivel = cadNivel(x.nivel, est, min, Math.max(min * 2, est, 1), `${opPl(est, 'peça pronta', 'peças prontas')}${min > 0 ? ', mínimo ' + nf(min) : ''}`);
+    return `<tr ${cadTrCartao(x)} ${cadLinhaBusca('prod', p.nome + ' ' + (p.categoria || '') + ' ' + (p.sku || ''))}>
+      <td class="cad-c-nome"><div class="comfoto">${foto}<div><b>${esc(p.nome)}</b>${p.categoria ? `<small>${esc(p.categoria)}</small>` : ''}</div></div></td>
+      <td class="cad-c-est right num${est < 0 ? ' neg' : ''}">${cadNumEstoque('prod', p, nf(est))}${min > 0 ? nivel : ''}${est < 0 ? '<small>vendeu mais do que tinha</small>' : ''}</td>
+      <td class="cad-c-sobra right num"><span class="cad-so-cel">${min > 0 ? nivel : ''}</span>${min > 0 ? `<span class="cad-min muted">mínimo </span>${nf(min)}` : '<span class="cad-so-pc">—</span>'}${abaixo ? ` <small class="cad-selo">${selo('Abaixo do mínimo', 'warn')}</small>` : ''}</td>
+      <td class="cad-c-x right num" data-l="Valor a preço de custo">${est > 0 ? brl(custo) : '—'}</td>
+      <td class="cad-c-ac"><div class="rowbtns">${abaixo && podeProduzir ? comBotao('Produzir', 'comProduzir', p.id, 'ghost op-acao') : ''}${comBotao('Vender', 'comNovaVenda', p.id, 'op-acao')}${cadBtnAcertar('prod', p.id)}</div></td></tr>`;
   }).join('');
-  const total = positivos > 1
-    ? `<tr class="total"><td>Total</td><td class="right num">${nf(pecas)}</td><td></td><td class="right num">${brl(valor)}</td><td></td></tr>` : '';
-  return `<div class="panel"><h2>Peças prontas</h2>${tabela(['Produto', { t: 'Em estoque', r: 1 }, { t: 'Mínimo', r: 1 },
-    { t: 'Valor a preço de custo', r: 1 }, ''], linhas + total)}</div>`;
+  // a linha Total soma todas as peças: com a busca valendo (ela esconde linhas), ela sai, como com o filtro Acabando
+  const total = positivos > 1 && cadFiltroEstoque.prod.so === 'tudo'
+    ? `<tr class="total"${cadPalavras(cadFiltroEstoque.prod.busca).length ? ' hidden' : ''}><td>Total</td><td class="right num">${nf(pecas)}</td><td></td><td class="right num">${brl(valor)}</td><td></td></tr>` : '';
+  return `<div class="panel cad-tab" id="cad-tab-prod" data-lista="prod"><div class="panel-head"><h2>Peças prontas</h2></div>${cadFiltroHTML('prod', todos, 'Buscar peça', false)}${linhas
+    ? tabela(['Produto', { t: 'Em estoque', r: 1 }, { t: 'Mínimo', r: 1 }, { t: 'Valor a preço de custo', r: 1 }, ''], linhas + total) : vazio(cadNadaNoFiltro('prod').replace(', contando a fila', ''))}<div data-sem="prod" hidden>${vazio('Nenhuma peça com esse nome.')}</div></div>`;
 }
 /* Produto abaixo do mínimo: abre a ordem de produção (o formulário mora em views-operacao.js). */
 function comProduzir(id) { if (typeof opNovaOrdem === 'function') opNovaOrdem(id); }
@@ -213,8 +224,51 @@ function comDicasPreco(itens, canal) {
   });
   return dicas;
 }
-/* Formulário de pedido (um ou mais produtos). produtoId (opcional) já deixa o produto escolhido na primeira linha. */
-function comNovaVenda(produtoId) {
+/* ---------- Vender: escolher o produto num toque (o botão do Painel, a barra de baixo do celular e o Buscar ou fazer) ----------
+   Os produtos com peça pronta primeiro e, entre eles, os mais usados nos últimos 60 dias (ordens e pedidos). Um toque abre a venda de
+   sempre (comNovaVenda) com aquele produto, já no último canal usado neste aparelho; "Pedido com vários itens" abre a venda vazia.
+   O Enter logo depois de a janela abrir (menos de 0,5 s, como na pergunta) não escolhe nada: quem leu aperta de novo. */
+function comUsoRecente() {
+  const m = new Map(), lim = addDias(hoje(), -60), mais = id => m.set(id, (m.get(id) || 0) + 1);
+  S.ordens.forEach(o => { if (String(o.data || '') >= lim) mais(o.produtoId); });
+  S.vendas.forEach(v => { if (String(v.data || '') >= lim) itensVenda(v).forEach(i => mais(i.produtoId)); });
+  return m;
+}
+function comVender() {
+  if (!S.produtos.length) return comNovaVenda();
+  const uso = comUsoRecente(), aberta = Date.now();
+  const lista = comPorNome(S.produtos).sort((a, b) => ((num(b.estoque) > 0) - (num(a.estoque) > 0)) || (uso.get(b.id) || 0) - (uso.get(a.id) || 0));
+  abrirModal(`<div class="ini-q">${icone('lupa')}<input id="comVq" type="search" autocomplete="off" enterkeyhint="go" placeholder="Procurar" aria-label="Procurar o produto"></div>
+    <div class="com-escolha">${lista.map(p => `<button type="button" class="com-item" data-id="${esc(p.id)}" data-b="${esc(iniNorm(p.nome + ' ' + (p.categoria || '') + ' ' + (p.sku || '')))}" onclick="comEscolhido(this.dataset.id)">${iniMiniatura(p)}<span class="com-item-t"><b>${esc(p.nome)}</b><small>${num(p.estoque) > 0 ? `<b>${nf(p.estoque)}</b> em estoque` : '<span class="muted">sem estoque</span>'}</small></span></button>`).join('')}</div>
+    <p class="empty" id="comVvazio" hidden>Nada com esse nome.</p>
+    <div class="actions"><button type="button" class="btn ghost" onclick="comVenderVarios()">Pedido com vários itens</button></div>`, { title: 'Vender: o que saiu?', wide: true });
+  $('#modal .caixa').classList.add('com-vender');
+  const q = $('#comVq');
+  q.oninput = () => {
+    const ts = iniPalavras(q.value);
+    let n = 0;
+    $$('#modal .com-item').forEach(b => { const ok = ts.every(t => iniFormas(t).some(f => b.dataset.b.includes(f))); b.hidden = !ok; if (ok) n++; });   // "gnomos" acha o Gnomo
+    $('#comVvazio').hidden = n > 0;
+  };
+  q.onkeydown = e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (e.repeat || Date.now() - aberta < 500) return;
+    const b = $$('#modal .com-item').find(x => !x.hidden);
+    if (b) comEscolhido(b.dataset.id);
+  };
+  hidratarImagens($('#modal'));
+  focarBusca(q);                    // aberta pelo teclado ou pelo mouse: o cursor no campo (com o dedo, não: base.js)
+}
+function comEscolhido(id) { if (!byId('produtos', id)) return; fecharModal(); comNovaVenda(id); }
+function comVenderVarios() { fecharModal(); comNovaVenda(); }
+/* O último canal de venda usado neste aparelho: a segunda venda do dia na Shopee já abre na Shopee. Sem armazenamento (ou se o canal
+   foi excluído), vale o primeiro canal, como sempre foi. */
+const comCanalLembrado = () => { try { return localStorage.getItem('nexos-canal') || ''; } catch (e) { return ''; } };
+const comLembrarCanal = id => { try { if (id) localStorage.setItem('nexos-canal', id); } catch (e) { /* sem armazenamento: vale o primeiro canal */ } };
+/* Formulário de pedido (um ou mais produtos). produtoId (opcional) já deixa o produto escolhido na primeira linha; qtd (opcional), a
+   quantidade dele ("vender gnomo 2", no Buscar ou fazer). O canal começa no último usado neste aparelho. */
+function comNovaVenda(produtoId, qtd) {
   if (!S.produtos.length) {
     toast('Cadastre um produto antes de registrar um pedido.');
     ir('produtos');
@@ -222,7 +276,9 @@ function comNovaVenda(produtoId) {
   }
   const produtos = comPorNome(S.produtos);
   const prodIni = byId('produtos', produtoId) ? produtoId : produtos.length === 1 ? produtos[0].id : '';
-  const canalIni = S.canais.length ? S.canais[0].id : '', canalObj = byId('canais', canalIni);
+  if (prodIni && typeof cadFicaNoLugar === 'function') cadFicaNoLugar('prod', prodIni);   // nas peças prontas, a linha fica no lugar depois de vender
+  const lembrado = comCanalLembrado(), canalIni = byId('canais', lembrado) ? lembrado : S.canais.length ? S.canais[0].id : '', canalObj = byId('canais', canalIni);
+  const qtdIni = Math.max(1, Math.round(num(qtd)) || 1);
   let freteDigitado = false;                                   // frete que a pessoa preencheu à mão não muda sozinho
   let registrarMesmoIgual = false;                             // a pessoa já respondeu que é outro pedido, igual
   openForm({
@@ -248,7 +304,7 @@ function comNovaVenda(produtoId) {
       { k: 'obs', label: 'Observação', type: 'textarea', rows: 2 },
     ],
     vals: {
-      data: hoje(), canalId: canalIni, clienteId: '', itens: [{ produtoId: prodIni, qtd: 1, precoUnit: comPrecoDoCanal(prodIni, canalIni) }],
+      data: hoje(), canalId: canalIni, clienteId: '', itens: [{ produtoId: prodIni, qtd: qtdIni, precoUnit: comPrecoDoCanal(prodIni, canalIni) }],
       frete: canalObj ? num(canalObj.frete) : 0, pagamento: 'recebido', vencimento: addDias(hoje(), 7), obs: '',
     },
     change(el, form) {
@@ -322,6 +378,7 @@ function comNovaVenda(produtoId) {
       const faltas = comFaltasEstoque(linhas);
       if (faltas.length && !confirmar(`Estoque insuficiente:\n${faltas.map(f => `• ${f.p.nome}: há ${nf(f.estoque)} em estoque e o pedido tem ${nf(f.qtd)}`).join('\n')}\n\nRegistrar mesmo assim? O estoque vai ficar negativo.`)) return false;
       const v = registrarVenda({ data: d.data, canalId: d.canalId, frete: d.frete, clienteId: cli ? cli.id : '', obs: d.obs, itens: linhas.map(comItemPedido) });
+      comLembrarCanal(d.canalId);                              // a próxima venda deste aparelho já abre neste canal
       const receber = d.pagamento === 'receber' && num(v.bruto) > 0;
       if (receber) {
         criarConta({ tipo: 'receber', descricao: `Pedido nº ${v.numero}${cli ? ' — ' + cli.nome : ''}`, valor: v.bruto, vencimento: d.vencimento,

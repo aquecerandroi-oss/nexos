@@ -95,6 +95,20 @@ nav:not(.com-ind) a.on{background:linear-gradient(90deg,var(--red-suave),transpa
 nav a:hover .ic{transform:translateX(2px) scale(1.1);color:var(--red3)}
 nav a.on .ic{color:var(--red2);filter:drop-shadow(0 0 6px rgba(255,59,78,.65))}
 nav a span{flex:1;white-space:nowrap;letter-spacing:-.006em}
+/* Buscar ou fazer, no alto do menu (no computador; no celular abre pelo + da barra de baixo) */
+.ini-lupa{position:relative;z-index:1;display:flex;align-items:center;gap:10px;width:100%;margin:0 0 4px;padding:8px 8px 8px 12px;border-radius:10px;border:1px solid var(--line2);background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.02));color:var(--text2);font:600 13.5px/1.25 "Segoe UI",system-ui,sans-serif;text-align:left;cursor:pointer;transition:border-color .2s,background .2s,color .2s,box-shadow .25s}
+.ini-lupa .ic{width:17px;height:17px;color:var(--red3)}
+.ini-lupa span{flex:1}
+.ini-lupa:hover{border-color:rgba(255,59,78,.55);color:#fff;background:rgba(227,24,45,.1);box-shadow:0 0 0 3px rgba(227,24,45,.08)}
+.ini-lupa kbd,.ini-q kbd{font:650 10.5px/1 var(--titulo);letter-spacing:.04em;color:var(--muted);border:1px solid var(--line2);border-radius:6px;padding:4px 6px;background:rgba(0,0,0,.35)}
+/* em tela mais baixa que 820 px (notebook), o menu fica um pouco mais justo: o "Buscar ou fazer" do alto não tira nenhuma tela da vista
+   (as telas que cabiam sem rolar o menu na versão 19 continuam cabendo) */
+@media (min-width:861px) and (max-height:819px){
+  .side{padding-top:10px}
+  .ini-lupa{padding-top:5px;padding-bottom:5px;margin-bottom:2px}
+  .nav-g{padding-top:7px}
+  nav{gap:1px}
+}
 /* Indicador que desliza até a tela aberta (posição calculada pelo visual.js) */
 .nav-ind{position:absolute;left:12px;top:0;width:calc(100% - 24px);height:34px;border-radius:9px;pointer-events:none;z-index:0;opacity:0;overflow:hidden;
   background:linear-gradient(90deg,rgba(227,24,45,.3),rgba(227,24,45,.07) 70%,transparent);box-shadow:inset 3px 0 0 var(--red2),0 0 22px rgba(227,24,45,.16);
@@ -549,8 +563,39 @@ button.op-nome:hover{text-decoration:underline;text-decoration-color:var(--red2)
 #op-fila th,#op-fila td{padding-left:8px;padding-right:8px}
 #op-fila td.op-mat{padding-left:6px;padding-right:6px}
 
+/* ---------- Produção mais curta: as faixas (manutenção e Produzir), a fila com ícones e as concluídas com Repetir ---------- */
+.op-faixas{display:grid;grid-template-columns:minmax(0,1fr);gap:0 18px;margin-bottom:18px}
+.op-faixas.duas{grid-template-columns:auto minmax(0,1fr)}
+.op-faixas .op-faixa{margin:0;min-width:0} .op-faixas .espaco{min-width:0;overflow-wrap:anywhere}
+.op-faixa{display:flex;align-items:center;gap:10px 12px;flex-wrap:nowrap;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:9px 14px}
+.op-faixa > .op-rot{flex:none}
+.op-faixa > .ic{color:var(--red2)}
+.op-faixa-manut{border-color:rgba(255,90,103,.35);background:linear-gradient(90deg,rgba(255,90,103,.08),transparent 60%),var(--panel)}
+.op-faixa-manut.perto{border-color:rgba(240,180,41,.35);background:linear-gradient(90deg,rgba(240,180,41,.07),transparent 60%),var(--panel)}
+.op-sug{display:flex;gap:8px;flex:1;min-width:0}
+.op-sug .btn{min-width:0;flex:0 1 auto;min-height:36px;padding:5px 11px;font-size:13px;font-weight:600;gap:7px} .op-sug .btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.op-sug .btn b{color:var(--red3);font:700 14px/1 var(--titulo);white-space:nowrap}
+.op-sug .op-sug-mais{flex:none}
+#op-fila .op-pos{width:30px;color:var(--muted);font:700 15px/1 var(--titulo);text-align:center}
+#op-fila tr.op-prim .op-pos{color:var(--red2)}
+#op-fila .op-c-nome{min-width:150px}
+#op-fila .op-c-ac .rowbtns,#op-feitas .op-c-ac .rowbtns{gap:2px;align-items:center}
+#op-fila .op-c-ac .btn{min-height:38px;padding:6px 16px;margin-right:4px}
+#op-feitas .op-c-ac .btn{margin-right:4px}
+.op-nl{font-weight:600;overflow-wrap:anywhere}
+.op-ics{display:contents}
+.op-ic.leve{border-color:transparent;width:29px}
+.op-ic:disabled{opacity:.28;cursor:default;border-color:transparent;background:none}
+.op-ic.perigo:hover:not(:disabled){color:var(--bad);background:rgba(255,90,103,.12);border-color:var(--bad)}
+tr:hover .op-ic.leve:not(:disabled){border-color:var(--line2);color:var(--text2)} tr:hover .op-ic.perigo:not(:disabled){color:var(--bad)}
+.op-mais-linha{display:none}
+.op-so-cel{display:none}
+.op-mostrar{text-align:center;margin-top:14px}
+
 /* ---------- Painel: listas com o botão que resolve ---------- */
 .op-saltos{display:none}
+/* O que comprar na coluna larga (os botões das linhas ficam à direita, longe do aviso do canto de baixo à esquerda); Precisa de atenção e
+   Contas na outra, uma embaixo da outra */
 .op-blocos{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px;margin-bottom:18px;align-items:start}
 .op-col{display:grid;gap:14px;min-width:0}
 .op-bloco.panel{display:flex;flex-direction:column;min-width:0;margin:0;padding:14px 17px 15px}
@@ -577,6 +622,24 @@ button.op-nome:hover{text-decoration:underline;text-decoration-color:var(--red2)
 .op-mais{display:none;align-self:flex-start;background:none;border:0;color:var(--text2);font:600 12.5px/1 "Segoe UI",system-ui,sans-serif;padding:11px 0 0;cursor:pointer}
 .op-mais:hover{color:#fff;text-decoration:underline}
 .op-certo{display:flex;align-items:center;gap:10px;color:var(--text2);padding:14px 0} .op-certo .op-i{color:var(--ok);width:22px;height:22px}
+
+/* ---------- Painel: os números do mês pequenos no alto e os 6 botões grandes (no celular, a barra de baixo faz o papel deles) ---------- */
+.op-head{align-items:center;margin-bottom:16px}
+.op-mes{display:flex;gap:26px;margin-left:auto}
+.op-mes-txt{display:none}
+.op-num{text-decoration:none;text-align:right}
+.op-num span{display:block;color:var(--muted);font:650 10px/1.2 var(--titulo);letter-spacing:.13em;text-transform:uppercase;margin-bottom:5px}
+.op-num b{font:700 19px/1 var(--titulo)}
+.op-num b.pos{color:var(--ok)} .op-num b.neg{color:var(--bad)}
+.op-num:hover b{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.op-atalhos{display:flex;gap:10px;margin-bottom:14px}
+.op-atalho{position:relative;overflow:hidden;flex:1 1 auto;white-space:nowrap;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 13px;border-radius:13px;border:1px solid var(--line2);color:#fff;font:700 14px/1.15 var(--titulo);text-align:left;cursor:pointer;
+  background:radial-gradient(130% 150% at 0% 0%,rgba(227,24,45,.2),transparent 56%),linear-gradient(180deg,#1b1b21,#0f0f13);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 8px 22px rgba(0,0,0,.32);transition:transform .18s var(--suave),border-color .2s,box-shadow .25s}
+.op-atalho::before{content:"";position:absolute;left:0;top:0;right:0;height:2px;background:linear-gradient(90deg,var(--red2),transparent 62%);opacity:.75}
+.op-atalho .ic{width:24px;height:24px;color:var(--red2);opacity:1;filter:drop-shadow(0 0 7px rgba(255,59,78,.4))}
+.op-atalho span{min-width:0}
+.op-atalho:hover{border-color:rgba(255,59,78,.5);transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 14px 30px rgba(0,0,0,.45),0 0 26px rgba(227,24,45,.18)}
+.op-atalho:active{transform:scale(.98)}
 
 /* ---------- O que comprar (Painel e Compras), Comprei já preenchido e Acertar estoque ---------- */
 #cad-comprar.op-bloco.panel{margin-bottom:18px}
@@ -624,6 +687,48 @@ td small.cad-pedido{white-space:normal;overflow-wrap:anywhere}
 .cad-balanca > span{padding-bottom:10px;color:var(--muted)} .cad-balanca output{display:block;padding:9px 0;font:700 18px/1.2 var(--titulo)}
 .cad-dif{margin-top:12px;text-align:center} .cad-dif b{color:var(--text)}
 
+/* ---------- Filamentos, Insumos e Peças prontas pelo que acaba primeiro ---------- */
+.cad-filtro{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin-bottom:12px}
+.cad-filtro input[type=search]{max-width:270px} .cad-filtro .espaco{flex:1}
+.cad-seg{display:inline-flex;gap:3px;background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:10px;padding:3px;max-width:100%}
+.cad-seg button{background:none;border:0;color:var(--muted);font:inherit;font-weight:600;padding:6px 11px;border-radius:7px;cursor:pointer;white-space:nowrap;transition:color .2s,background .25s,box-shadow .25s}
+.cad-seg button:hover{color:#fff}
+.cad-seg button.on{background:linear-gradient(180deg,#2a2a32,#1d1d23);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 0 0 1px rgba(255,59,78,.4),0 4px 14px rgba(0,0,0,.4)}
+.cad-seg-largo{display:flex;margin-top:10px} .cad-seg-largo button{flex:1}
+/* a barra: o que tem (cheia), até onde a fila vai (risco branco) e o que falta para ela (tracejado vermelho); na peça, o risco é o mínimo */
+.cad-nivel{position:relative;height:6px;border-radius:999px;background:rgba(255,255,255,.075);min-width:82px;margin-top:7px}
+.cad-nivel i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--serie-1);min-width:2px}
+.cad-nivel.n-falta i,.cad-nivel.n-acabou i{background:var(--bad)} .cad-nivel.n-acabando i{background:var(--warn)}
+.cad-nivel u{position:absolute;top:0;bottom:0;border-radius:0 999px 999px 0;background:repeating-linear-gradient(115deg,rgba(255,90,103,.7) 0 3px,rgba(255,90,103,.16) 3px 6px)}
+.cad-nivel s{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:2px;background:#fff;box-shadow:0 0 6px rgba(255,255,255,.55)}
+.cad-tab td{padding-top:9px;padding-bottom:9px}
+.cad-tab tr.n-falta td:first-child,.cad-tab tr.n-acabou td:first-child{box-shadow:inset 2px 0 0 var(--bad)} .cad-tab tr.n-acabando td:first-child{box-shadow:inset 2px 0 0 var(--warn)}
+.cad-tab td.cad-c-ac{white-space:nowrap}
+.cad-tab td small.cad-selo{display:inline-block}
+.cad-so-cel,.cad-min{display:none}
+.cad-mais{flex:none}
+@media (min-width:861px){ .cad-corta{display:block;max-width:132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} }
+/* escolher o que acertar (botão do Painel e Buscar ou fazer) */
+.cad-escolha{display:flex;flex-direction:column;gap:7px;margin-top:12px;max-height:min(52vh,460px);overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.cad-escolha-item{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 13px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.025);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,background .2s}
+.cad-escolha-item:hover,.cad-escolha-item:focus-visible{border-color:rgba(255,59,78,.55);background:rgba(227,24,45,.08)} .cad-escolha-item .espaco{min-width:0;overflow-wrap:anywhere} .cad-escolha-item b.num{font-family:var(--titulo)}
+.cad-escolha-item .dot{margin-right:0}
+/* Vender: escolher o produto num toque */
+.com-escolha{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:14px}
+.com-item{display:flex;align-items:center;gap:11px;min-height:60px;padding:8px 11px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.028);color:#fff;text-align:left;cursor:pointer;font:inherit;transition:border-color .18s,background .18s}
+.com-item:hover,.com-item:focus-visible{border-color:rgba(255,59,78,.55);background:rgba(227,24,45,.1)}
+.com-item-t{flex:1;min-width:0}
+.com-item-t > b{display:block;line-height:1.25;overflow-wrap:anywhere}
+.com-item-t small{display:block;color:var(--muted);font-size:12px;line-height:1.3} .com-item-t small b{display:inline;font-weight:600;color:var(--text)}
+.com-item .mini,.com-item .ini-mini{flex:none}
+/* Configuração, Este aparelho: a barra de baixo do celular */
+.ges-barras{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:8px}
+.ges-barra{display:flex;align-items:center;gap:12px;min-height:48px;padding:9px 14px;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.025);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,background .2s}
+.ges-barra:hover{border-color:rgba(255,59,78,.55)}
+.ges-barra b{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:50%;border:1px solid var(--line2);font:700 13px/1 var(--titulo);color:var(--text2)}
+.ges-barra small{color:var(--muted);font-size:12px}
+.ges-barra.on{border-color:var(--red2);background:var(--red-suave)} .ges-barra.on b{background:var(--metal-red);border-color:rgba(255,96,110,.65);color:#fff}
+
 /* ---------- Falhou em 3 toques ---------- */
 .op-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .op-chips.tres{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -645,6 +750,39 @@ form.op-falha > .actions{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8p
 form.op-falha .actions .btn{min-height:50px}
 form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;margin-bottom:-2px}
 
+/* ---------- Buscar ou fazer (Ctrl K, / e o + do celular) ---------- */
+.ini-q{display:flex;align-items:center;gap:10px;border:1px solid rgba(255,59,78,.5);border-radius:12px;padding:0 12px;background:rgba(0,0,0,.5);box-shadow:0 0 0 3px rgba(227,24,45,.13),0 0 24px rgba(227,24,45,.12)}
+.ini-q .ic{color:var(--red2)}
+.ini-q input,.ini-q input:focus{border:0;background:none;box-shadow:none;outline:0;padding:13px 0;font-size:16px}
+.ini-grupo{font:650 10.5px/1.2 var(--titulo);text-transform:uppercase;letter-spacing:.16em;color:var(--red3);margin:16px 2px 7px}
+.ini-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ini-tile{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 14px;border-radius:13px;border:1px solid var(--line2);color:#fff;font:700 14.5px/1.15 var(--titulo);text-align:left;cursor:pointer;
+  background:radial-gradient(130% 150% at 0% 0%,rgba(227,24,45,.2),transparent 56%),linear-gradient(180deg,#1b1b21,#0f0f13);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 8px 22px rgba(0,0,0,.32);transition:border-color .2s,box-shadow .25s}
+.ini-tile .ic{width:24px;height:24px;color:var(--red2);opacity:1;filter:drop-shadow(0 0 7px rgba(255,59,78,.4))}
+.ini-tile:hover,.ini-tile:focus-visible{border-color:rgba(255,59,78,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 14px 30px rgba(0,0,0,.45),0 0 26px rgba(227,24,45,.18)}
+.ini-ir{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ini-ir small{display:block;color:#7c7c89;font:650 10px/1 var(--titulo);letter-spacing:.18em;text-transform:uppercase;padding:2px 10px 6px}
+.ini-tela{display:flex;align-items:center;gap:9px;width:100%;background:none;border:0;border-radius:9px;color:var(--text2);font:500 13.5px/1.2 "Segoe UI",system-ui,sans-serif;padding:7px 10px;text-align:left;cursor:pointer}
+.ini-tela span{flex:1}
+.ini-tela:hover,.ini-tela:focus-visible{background:rgba(255,255,255,.06);color:#fff}
+.ini-tela.on{color:#fff;background:var(--red-suave)} .ini-tela.on .ic{color:var(--red2)}
+.ini-res{display:flex;align-items:center;gap:12px;padding:7px 10px;border-radius:11px}
+.ini-res.on{background:linear-gradient(90deg,rgba(227,24,45,.22),rgba(227,24,45,.05));box-shadow:inset 3px 0 0 var(--red2)}
+.ini-res:not(.on):hover{background:rgba(255,255,255,.035)}
+.ini-t{flex:1;min-width:0}
+.ini-t > b{display:block;line-height:1.28;overflow-wrap:anywhere}
+.ini-t small{display:block;color:var(--muted);font-size:12px;line-height:1.35}
+.ini-t small b{display:inline;font-weight:600;color:var(--text)} .ini-t small b.neg,.ini-t small .neg{color:var(--bad)}
+.ini-acoes{display:flex;gap:6px;flex:none} .ini-acoes .btn{min-height:34px;padding:6px 12px;font-size:12.5px}
+/* os resultados mudaram com a janela aberta (o outro aparelho): por 1 s os botões não valem, como os da tela (op-espera) */
+#iniR.ini-espera .ini-acoes .btn{pointer-events:none;filter:saturate(.35) brightness(.75)}
+.ini-dica{color:var(--muted);font-size:11.5px;margin-top:12px;text-align:right}
+.ini-mini{width:40px;height:40px;flex:none;border-radius:9px;display:grid;grid-auto-flow:column;place-items:center;place-content:center;gap:2px;background:var(--panel2);border:1px solid var(--line);color:var(--text2)}
+.ini-mini .dot{margin:0}
+.ini-res .mini,.com-item .mini{width:40px;height:40px;flex:none}
+/* ---------- Barra de baixo do celular (só aparece até 860 px: ver Telas menores) ---------- */
+.ini-barra{display:none}
+
 /* ---------- Telas menores ---------- */
 @media (min-width:861px) and (max-width:1240px){ .op-blocos{grid-template-columns:minmax(0,1fr)} }
 /* Próxima e Na impressora lado a lado (no caminho da peça) e Em acabamento embaixo, inteiro, com os botões à direita: logo depois
@@ -655,6 +793,24 @@ form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;marg
   .op-agora #op-emacab{grid-column:1/-1} #op-emacab::after{display:none}
   #op-emacab .op-ac li{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 14px}
   #op-emacab > .op-ver{align-self:flex-end} #op-emacab > .op-acoes{justify-items:end}
+}
+/* Painel: os 6 botões em duas linhas de 3 */
+@media (min-width:861px) and (max-width:1300px){ .op-atalhos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))} .op-atalho{white-space:normal} }
+/* Produção: até 1250 px, sem a coluna Tempo; até 1200 px, sem Termina (o tempo e o fim vão para baixo do nome) e com o ⋯ no lugar
+   dos ícones (Passar na frente, Subir, Descer, Editar, Excluir e Reabrir continuam nele) */
+@media (min-width:861px) and (max-width:1250px){ #op-fila :is(th,td):nth-child(4){display:none} }
+@media (min-width:861px) and (max-width:1200px){
+  #op-fila :is(th,td):nth-child(6){display:none} #op-fila .op-c-nome{min-width:105px} #op-fila small.op-fim-cel{display:block}
+  #op-fila .op-ics,#op-feitas .op-ics{display:none} #op-fila .op-mais-linha,#op-feitas .op-mais-linha{display:inline-grid}
+}
+@media (max-width:1180px){ .op-faixas.duas{grid-template-columns:minmax(0,1fr);gap:12px} }
+/* empilhadas no computador estreito, Produzir vem primeiro: os botões dela ficam acima da faixa do canto de baixo à esquerda, onde nasce
+   o aviso (nenhum botão embaixo dele logo depois de criar a ordem); o Feito da manutenção fica à direita, longe dele */
+@media (min-width:861px) and (max-width:1180px){ .op-faixas #op-sug{order:-1} }
+/* Filamentos, Insumos e Peças prontas: Comprei (ou Repor) e Acertar à vista sem arrastar de lado; as colunas de detalhe saem primeiro */
+@media (min-width:861px) and (max-width:1300px){ .cad-tab[data-lista=ins] :is(th,td):nth-child(7):not(:last-child),.cad-tab[data-lista=fil] :is(th,td):nth-child(6):not(:last-child){display:none} }
+@media (min-width:861px) and (max-width:1180px){
+  .cad-tab[data-lista=fil] :is(th,td):nth-child(n+5):not(:last-child),.cad-tab[data-lista=ins] :is(th,td):nth-child(n+5):not(:last-child),.cad-tab[data-lista=prod] :is(th,td):nth-child(4){display:none}
 }
 @media (max-width:1100px){ main{padding:24px 22px 64px} }
 @media (max-width:860px){
@@ -787,8 +943,6 @@ form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;marg
   .op-lista .btn.cad-fraco{padding-left:9px;padding-right:9px}
   .cad-grupo{padding-top:8px}
   .cad-num{display:inline-flex;align-items:center;justify-content:flex-end;min-height:44px;min-width:44px;padding:0} .cad-num-txt{display:none}
-  /* no celular o número do estoque abre o Acertar: o botão Acertar da linha sai (a linha fica como na versão 18) */
-  #main .rowbtns .cad-acertar{display:none}
   /* Acertar estoque */
   .cad-conta{max-width:none}
   .cad-ficha{min-height:44px;font-size:14px}
@@ -799,9 +953,97 @@ form.op-falha .op-rodape{grid-column:1/-1;color:var(--muted);font-size:12px;marg
   .op-perda{grid-template-columns:minmax(0,1fr) 112px}
   .op-det summary{padding:12px 0;font-size:14px;line-height:20px}
   form.op-falha > .actions{grid-template-columns:1fr 1fr} form.op-falha .actions > .btn[type=submit]{grid-column:1/-1;order:-1;min-height:58px} form.op-falha .op-rodape{order:-2}
+  /* Buscar ou fazer no celular: pelo + da barra de baixo (o menu do lado continua com as 16 telas) */
+  .ini-lupa,.ini-q kbd{display:none}
+  .ini-tiles{grid-template-columns:repeat(2,minmax(0,1fr))} .ini-tile{min-height:60px;padding:8px 12px;font-size:14.5px}
+  .ini-ir{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px} .ini-tela{min-height:44px;padding:8px;font-size:13.5px}
+  .ini-res{flex-wrap:wrap;padding:10px 8px;border-radius:12px} .ini-res + .ini-res{border-top:1px solid rgba(255,255,255,.05);border-radius:0}
+  .ini-res .ini-t{flex-basis:calc(100% - 60px)} .ini-acoes{flex-basis:100%} .ini-acoes .btn{flex:1;min-height:44px;font-size:14px}
+  /* a barra de baixo (a escolhida em Configuração; a padrão: Painel, Produção, o +, Compra e Venda). Some com uma janela aberta, com o
+     menu aberto e enquanto se digita num campo; a página ganha espaço embaixo para ela nunca cobrir conteúdo nem botão. A faixa
+     transparente de cima (onde o + sobe) deixa o toque passar e conta como parte da barra para quem mede. O que é rolado até a vista
+     (o campo com o cursor, um item trazido para baixo) para acima da barra, nunca embaixo dela. */
+  main{padding-bottom:calc(112px + env(safe-area-inset-bottom))} html{scroll-padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+  .ini-barra{position:fixed;left:0;right:0;bottom:0;z-index:22;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;padding:25px 4px calc(5px + env(safe-area-inset-bottom));pointer-events:none}
+  /* o fundo visível da barra (da linha vermelha até o pé, com a área segura do iPhone e as laterais) recebe o toque: nada do que fica
+     atrás dele é tocado por engano (um Iniciar da fila, por exemplo); só a faixa transparente de cima deixa o toque passar */
+  .ini-barra::before{content:"";position:absolute;left:0;right:0;top:20px;bottom:0;z-index:-1;pointer-events:auto;background:linear-gradient(180deg,rgba(10,10,13,.94),#000 70%);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid var(--line2)}
+  .ini-barra::after{content:"";position:absolute;left:0;right:0;top:20px;height:1px;background:linear-gradient(90deg,transparent,rgba(255,59,78,.8),transparent);pointer-events:none}
+  .ini-barra a,.ini-barra button{pointer-events:auto;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:58px;background:none;border:0;color:var(--text2);font:650 12px/1 var(--titulo);text-decoration:none;cursor:pointer;border-radius:12px;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  .ini-barra .ic{width:24px;height:24px}
+  .ini-barra a:active,.ini-barra button:active{background:rgba(227,24,45,.16);color:#fff}
+  .ini-barra a.on{color:#fff} .ini-barra a.on .ic{color:var(--red2);filter:drop-shadow(0 0 7px rgba(255,59,78,.7))}
+  .ini-barra .pill{position:absolute;top:2px;left:calc(50% + 6px)}
+  .ini-barra .ini-meio i{display:grid;place-items:center;width:60px;height:60px;margin-top:-20px;border-radius:20px;background:var(--metal-red);border:1px solid rgba(255,96,110,.65);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 8px 26px rgba(227,24,45,.5)}
+  .ini-barra .ini-meio .ic{width:30px;height:30px;color:#fff;opacity:1;stroke-width:2.2}
+  .ini-barra span{white-space:nowrap}
+  /* some só enquanto se digita (o teclado do celular sobe): a lista já escolhida, a caixa de marcar e o botão de opção não a escondem */
+  body.modal-aberto .ini-barra,body.nav-open .ini-barra,body:has(#main input:focus:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=button],[type=submit],[type=reset]),#main textarea:focus) .ini-barra{display:none}
+  /* Painel: o mês numa linha só e, no lugar dos 6 botões, a barra de baixo */
+  .op-mes,.op-data,.op-atalhos{display:none}
+  .op-mes-txt{display:block} .op-mes-txt b{font-weight:600;color:var(--text)} .op-mes-txt b.pos{color:var(--ok)} .op-mes-txt b.neg{color:var(--bad)}
+  /* Produção: o bloco, a fila, as faixas e as concluídas, nesta ordem; a fila e as concluídas em cartões (nenhum botão fora da tela) */
+  .op-producao{display:flex;flex-direction:column}
+  .op-producao > .op-agora{order:1} .op-producao > #op-fila{order:2} .op-producao > .op-faixas{order:3;margin-bottom:14px} .op-producao > #op-feitas{order:4}
+  .op-producao > .head{flex-wrap:nowrap;align-items:center;margin-bottom:16px} .op-producao > .head p{font-size:12.5px} .op-producao > .head .btn{white-space:nowrap}
+  .op-faixa{padding:11px 13px;flex-wrap:wrap} .op-faixa .btn{min-height:46px}
+  .op-faixas.duas{grid-template-columns:minmax(0,1fr);gap:12px}
+  .op-sug{flex-wrap:wrap;flex-basis:100%} .op-sug .btn{min-height:46px;flex:1 1 46%;white-space:normal;text-align:left;justify-content:flex-start} .op-sug .btn span{white-space:normal}
+  .op-faixa-manut .espaco{flex:1 1 55%}
+  #op-fila .scroll,#op-feitas .scroll{overflow:visible;margin:0;padding:0}
+  #op-fila thead,#op-feitas thead{display:none}
+  #op-fila table,#op-fila tbody,#op-feitas table,#op-feitas tbody{display:block}
+  #op-fila tbody tr{display:grid;grid-template-columns:26px minmax(0,1fr) 108px;column-gap:9px;row-gap:7px;padding:13px 0;border-bottom:1px solid rgba(255,255,255,.06);align-items:start}
+  #op-fila tbody tr:last-child,#op-feitas tbody tr:last-child{border-bottom:0;padding-bottom:0}
+  #main #op-fila td,#main #op-feitas td{display:block;position:static;border:0;padding:0;background:none;box-shadow:none;text-align:left;min-width:0!important;max-width:none}
+  #op-fila .op-pos{grid-area:1/1;width:auto;font-size:19px;padding-top:2px;text-align:left}
+  #op-fila .op-c-nome{grid-area:1/2;min-width:0} #op-fila .op-c-nome .op-nl{font-size:15px;line-height:1.3;min-height:44px;display:block;text-align:left}
+  #op-fila .op-so-cel,#op-feitas .op-so-cel{display:inline} #op-fila small.op-so-cel{display:block}
+  #op-fila .op-mat{grid-area:2/2} #op-fila .op-mat .op-fio{white-space:normal}
+  #op-fila .op-c-prazo{grid-area:3/2;font-size:12.5px} #op-fila .op-c-prazo:not(.nada)::before{content:"Prazo ";color:var(--muted)}
+  #main #op-fila td.op-c-prazo.nada,#main #op-fila td.op-c-qtd,#main #op-fila td.op-c-tempo,#main #op-fila td.op-c-fim{display:none}
+  #op-fila .op-c-ac{grid-area:1/3/span 3/auto}
+  #main #op-fila .op-c-ac .rowbtns{flex-direction:column;gap:7px;align-items:stretch}
+  #op-fila .op-c-ac .btn{min-height:50px;margin:0;font-size:14.5px;width:100%}
+  #op-fila .op-ics,#op-feitas .op-ics{display:none}
+  #op-fila .op-mais-linha,#op-feitas .op-mais-linha{display:inline-grid}
+  #op-fila .op-mais-linha{width:100%;height:44px}
+  #op-feitas tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.06);align-items:center}
+  #op-feitas .op-c-data{grid-area:2/1;font-size:12.5px;color:var(--muted)} #op-feitas .op-c-nome{grid-area:1/1} #op-feitas .op-c-ac{grid-area:1/2/span 2/auto} #main #op-feitas td.op-c-x{display:none}
+  #main #op-feitas .op-c-ac .rowbtns{gap:8px} #op-feitas .op-c-ac .btn{min-height:46px;margin:0}
+  #op-feitas .op-mais-linha{width:46px;height:46px}
+  .op-mostrar .btn{min-height:46px}
+  /* Filamentos, Insumos e Peças prontas: cartões (a lista vem antes dos números do alto); o número do estoque abre o Acertar */
+  .cad-ordem{display:flex;flex-direction:column} .cad-ordem > .cad-1{order:1} .cad-ordem > .cards{order:2}
+  .cad-so-pc{display:none!important} .cad-so-cel,.cad-min{display:inline} td small.cad-so-cel{display:block} .cad-tab td .cad-sobra-cel{display:block}
+  .cad-tab.panel{padding:16px}
+  .cad-seg{display:flex} .cad-seg button{flex:1;padding:10px 8px;font-size:14px;min-height:44px}
+  .cad-filtro input[type=search]{max-width:none;flex:1 1 100%;min-height:46px} .cad-filtro .cad-seg{flex:1 1 100%} .cad-filtro .espaco{display:none}
+  .cad-tab .scroll{overflow:visible;margin:0;padding:0} .cad-tab table,.cad-tab tbody{display:block} .cad-tab thead{display:none}
+  .cad-tab tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+  .cad-tab tbody tr:last-child{border-bottom:0;padding-bottom:0} .cad-tab tbody tr.total{display:none}
+  #main #cad-tab-fil td,#main #cad-tab-ins td,#main #cad-tab-prod td{display:block;position:static;border:0;padding:0;background:none;box-shadow:none;min-width:0!important;max-width:none;text-align:left;white-space:normal}
+  .cad-tab td.cad-c-nome{order:0} .cad-tab td.cad-c-est{order:1} .cad-tab td.cad-c-sobra{order:2} .cad-tab td.cad-c-x{order:3} .cad-tab td.cad-c-ac{order:4}
+  #main .cad-tab td.cad-c-est{text-align:right;font:700 18px/1.2 var(--titulo)} .cad-tab td.cad-c-est .cad-nivel{display:none}
+  /* o nome comprido quebra a linha dentro do cartão: não passa por cima do número do estoque nem alarga a página */
+  #main .cad-tab td.cad-c-nome .nowrap{white-space:normal} #main .cad-tab td.cad-c-nome b{overflow-wrap:anywhere}
+  .cad-tab td.cad-c-sobra{grid-column:1/-1;margin-top:5px} .cad-tab td.cad-c-sobra .cad-nivel{display:block;margin:0 0 7px}
+  .cad-tab td.cad-c-x{display:none!important}
+  .cad-tab td.cad-c-ac{grid-column:1/-1;margin-top:10px} #main .cad-tab td.cad-c-ac .rowbtns{justify-content:flex-start;gap:8px;flex-wrap:nowrap} .cad-tab td.cad-c-ac .rowbtns > .btn{flex:1} .cad-tab .cad-mais{flex:0 0 46px}
+  /* o cartão do que está bem fica fechado (como no exemplo): ok mostra o nome e o número; vai acabar, também a barra; um toque abre */
+  #main :is(#cad-tab-fil,#cad-tab-ins,#cad-tab-prod) tr.cad-fecha.n-ok:not(.aberta) td.cad-c-sobra,#main :is(#cad-tab-fil,#cad-tab-ins,#cad-tab-prod) tr.cad-fecha:not(.aberta) td.cad-c-ac{display:none}
+  .cad-tab tr.cad-fecha{cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .cad-tab tr.cad-fecha td.cad-c-est::after{content:"";display:inline-block;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-3px);margin:0 4px 0 12px;transition:transform .25s var(--suave)}
+  .cad-tab tr.cad-fecha.aberta td.cad-c-est::after{transform:rotate(225deg) translate(-2px,-1px)}
+  /* escolher (Vender, Acertar estoque) e a barra em Configuração */
+  .com-escolha{grid-template-columns:1fr 1fr;gap:8px} .com-item{min-height:66px;padding:8px 9px;gap:9px} .com-item .mini,.com-item .ini-mini{width:36px;height:36px}
+  .com-item-t > b{font-size:13.5px;line-height:1.26} .com-item-t small{font-size:11.5px;line-height:1.25}
+  .cad-escolha-item{min-height:54px}
+  .ges-barra{min-height:52px}
 }
 @keyframes sobe-rodape{from{opacity:0;transform:translateY(40px)}}
 @keyframes toast-desce{from{opacity:0;transform:translateY(-20px) scale(.96)}}
 @media (max-width:520px){ .btn{white-space:normal;text-align:center} .btn.sm{white-space:nowrap} }
 @media (max-width:420px){ .cards{grid-template-columns:1fr} }
+@media (max-width:350px){ .ini-barra a,.ini-barra button{font-size:10.5px} }
 @media (prefers-reduced-motion:reduce){ *,*::before,*::after{animation:none!important;transition:none!important} .luz-mouse{display:none} }

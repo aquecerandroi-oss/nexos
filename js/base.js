@@ -945,7 +945,8 @@ function pedirRender() {
     // não redesenha por baixo de quem está digitando: espera a janela fechar ou o campo perder o foco
     const ae = document.activeElement;
     const digitando = ae && ae.closest && ae.closest('#main') && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName);
-    if ($('#modal.open') || digitando) { renderPendente = true; renderPedidoEm = 0; return; }
+    // com o Buscar ou fazer aberto, os resultados dele acompanham o que mudou (a tela de trás espera a janela fechar)
+    if ($('#modal.open') || digitando) { renderPendente = true; renderPedidoEm = 0; if (typeof iniAtualizar === 'function') iniAtualizar(); return; }
     if (telaEmUso() && Date.now() - renderPedidoEm < 2000) { renderTimer = setTimeout(tentar, 120); return; }
     renderPedidoEm = 0;
     if (paginaAtual() === 'perfil' && typeof renderMantendoPerfil === 'function') renderMantendoPerfil();   // não perde o que foi digitado e não salvo
@@ -996,7 +997,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 19;
+const VERSAO = 20;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1115,6 +1116,11 @@ const IC = {
   relatorios: '<path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-9"/>',
   config: '<path d="M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>',
   perfil: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  // os atalhos do Painel, a barra de baixo do celular e o Buscar ou fazer
+  lupa: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  mais: '<path d="M12 5v14M5 12h14"/>',
+  ajustar: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>',
+  gasto: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M12 7v8M9.8 9.2c.4-1 1.2-1.3 2.2-1.3 1.2 0 2.1.6 2.1 1.6 0 2.2-4.3 1-4.3 3.2 0 1 .9 1.6 2.2 1.6 1.1 0 1.9-.4 2.3-1.4"/>',
 };
 const icone = k => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k] || ''}</svg>`;
 const NAV = [
@@ -1162,6 +1168,7 @@ function montarEstrutura() {
     </header>
     <aside class="side">
       <a class="brand brand-side" href="#painel"></a>
+      <button type="button" class="ini-lupa" onclick="iniBuscar()" aria-keyshortcuts="Control+K">${icone('lupa')}<span>Buscar ou fazer</span><kbd>Ctrl K</kbd></button>
       <nav id="nav"></nav>
       <div class="side-foot">
         <div class="sync" onclick="descarregar()"><i></i><span class="sync-txt"></span></div>
@@ -1169,13 +1176,66 @@ function montarEstrutura() {
       </div>
     </aside>
     <div class="backdrop" onclick="document.body.classList.remove('nav-open')"></div>
-    <main id="main"></main>`;
+    <main id="main"></main>
+    <div class="ini-barra" id="barra" role="navigation" aria-label="Atalhos"></div>`;
   mostrarSync(syncEstado);
 }
 let ultimaPagina = '';
 /* Ganchos chamados depois de cada desenho da tela: fn(trocouDeTela, pagina). O visual.js usa para as animações de
    entrada, que só acontecem quando a pessoa troca de tela (e não a cada atualização que chega de outro aparelho). */
 const DEPOIS_RENDER = [];
+/* A parte da tela onde foi o toque não sai do lugar. Logo depois de um toque numa lista do Painel, na fila ou numa tabela (até
+   1,5 s), o redesenho que ele causa (ou o que chega do outro aparelho nesse instante) não empurra essa parte para cima nem para
+   baixo quando o que fica acima dela muda de altura: ex.: "Na frente" numa ordem sem filamento faz aparecer o aviso de falta no
+   bloco, e a lista de baixo pularia embaixo do dedo (o segundo toque cairia em outro botão). A página rola o mesmo tanto; se não
+   dá (no alto da página), a parte ganha uma folga em cima (folgaTela): ela soma ao espaço de sempre (a margem do CSS continua) e
+   dura só o instante do toque (FOLGA_MS depois da última vez que cresceu). Nesse instante, o que muda em cima sem toque (o Desfazer
+   no aviso, o que chega do outro aparelho) também não mexe a parte: o que volta a crescer em cima come a folga primeiro. Depois a
+   folga sai num redesenho (os botões que mudaram de lugar esperam 1 s, como no que chega do outro aparelho) e a tela volta ao
+   desenho de sempre: nada fica desalinhado nem vai descendo. toqueNaTela: o id da parte (o elemento com id mais perto do toque,
+   dentro da área de trabalho) e quando foi. */
+const FOLGA_MS = 2000;
+let toqueNaTela = { id: '', t: 0 }, folgaTela = null, folgaTimer = 0;
+addEventListener('pointerdown', e => {
+  const m = $('#main'), el = m && e.target && e.target.closest ? e.target.closest('[id]') : null;
+  toqueNaTela = el && el !== m && m.contains(el) ? { id: el.id, t: Date.now() } : { id: '', t: 0 };
+}, true);
+/* Põe a folga em cima de el: a parte desce px em relação ao lugar de sempre, somando à margem do CSS (que pode se juntar à margem
+   de baixo do que vem antes: por isso confere e corrige). */
+function porFolga(el, px) {
+  el.style.marginTop = '';
+  if (!(px > 0.5)) return;
+  const y = () => el.getBoundingClientRect().top + window.scrollY, y0 = y();
+  let m = (parseFloat(getComputedStyle(el).marginTop) || 0) + px;
+  for (let i = 0; i < 4; i++) {
+    el.style.marginTop = m + 'px';
+    const r = y0 + px - y();
+    if (Math.abs(r) < 0.5) break;
+    m += r;
+  }
+}
+/* A folga acabou de valer: um redesenho tira (se a tela ainda for a mesma). */
+function soltarFolgaDepois() {
+  clearTimeout(folgaTimer);
+  if (!folgaTela) return;
+  folgaTimer = setTimeout(() => { if (!folgaTela) return; if (Date.now() >= folgaTela.ate) pedirRender(); else soltarFolgaDepois(); }, Math.max(0, folgaTela.ate - Date.now()) + 30);
+}
+function manterNoLugar(id, topoAntes, pg) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  let dif = el.getBoundingClientRect().top - topoAntes;
+  if (Math.abs(dif) < 1) return;
+  const folga = n => {
+    const antes = folgaTela && folgaTela.id === id ? folgaTela : null, px = Math.round(n);
+    folgaTela = px > 0 ? { id, px, pg, ate: !antes || px > antes.px ? Date.now() + FOLGA_MS : antes.ate } : null;
+    porFolga(el, folgaTela ? folgaTela.px : 0);
+    soltarFolgaDepois();
+  };
+  const tinha = folgaTela && folgaTela.id === id ? folgaTela.px : 0;
+  if (dif > 0 && tinha) { const tira = Math.min(tinha, dif); folga(tinha - tira); dif -= tira; }       // desceu: primeiro sai a folga
+  if (Math.abs(dif) >= 1) { const y0 = window.scrollY; window.scrollBy(0, dif); dif -= window.scrollY - y0; }
+  if (dif <= -1) folga((folgaTela && folgaTela.id === id ? folgaTela.px : 0) - dif);                 // subiu e não deu para rolar
+}
 function render() {
   if (!$('#main')) return;
   renderPendente = false;
@@ -1193,11 +1253,21 @@ function render() {
     `<a href="#${k}" class="${k === pg ? 'on' : ''}">${icone(k)}<span>${l}</span>${avisos[k] ? `<em class="pill">${avisos[k]}</em>` : ''}</a>`).join('')).join('');
   const nav = $('#nav');
   if (nav._html !== menu) { nav.innerHTML = menu; nav._html = menu; }
+  // a barra de baixo do celular (no computador ela não aparece): também só é trocada quando muda
+  try { const barra = $('#barra'), h = iniBarraHTML(pg, avisos); if (barra && barra._html !== h) { barra.innerHTML = h; barra._html = h; } } catch (e) { console.error(e); }
   $('#quem').textContent = DEMO ? 'Modo demonstração' : EU.email;
   let html;
   try { html = VIEWS[pg](); }
   catch (e) { console.error(e); html = `<div class="panel"><h2>Não foi possível abrir esta tela</h2><p class="muted">${esc(e.message || e)}</p></div>`; }
+  // a parte da tela onde foi o toque (a lista, a fila) fica no mesmo lugar depois do redesenho; a folga dela vale só o instante do
+  // toque, e nesse instante ela é a parte que fica no lugar mesmo sem toque novo (o Desfazer no aviso, o que chega do outro aparelho)
+  if (folgaTela && (trocou || folgaTela.pg !== pg || Date.now() >= folgaTela.ate)) folgaTela = null;
+  const idAncora = !trocou && toqueNaTela.id && Date.now() - toqueNaTela.t < 1500 ? toqueNaTela.id : folgaTela ? folgaTela.id : '';
+  const ancora = idAncora ? document.getElementById(idAncora) : null;
+  const topoAncora = ancora && $('#main').contains(ancora) ? ancora.getBoundingClientRect().top : null;
   $('#main').innerHTML = html;
+  if (folgaTela) { const f = document.getElementById(folgaTela.id); if (f) porFolga(f, folgaTela.px); else folgaTela = null; }
+  if (topoAncora !== null) manterNoLugar(idAncora, topoAncora, pg);
   if (rolagens.some(x => x > 0)) { const novas = $$('#main .scroll'); if (novas.length === rolagens.length) novas.forEach((s, i) => { s.scrollLeft = rolagens[i]; }); }
   hidratarImagens($('#main'));
   if (typeof ativarGraficos === 'function') ativarGraficos(trocou);
@@ -1243,6 +1313,9 @@ const medidor = (p, tipo = '') => `<div class="meter ${tipo}" role="img" aria-la
    acao: { rotulo, fn, grupos, mudou }: botão (o Desfazer) por 8 s, um por vez; depois de uma ação feita pelo teclado, o
    cursor vai para ele. O aviso de sucesso de uma gravação que o banco recusar some sozinho (avisarRecusados). */
 let ultimoTeclado = 0;           // último botão apertado pelo teclado (Enter ou espaço)
+/* Depois de redesenhar a tela por um botão apertado pelo teclado (um filtro, Mostrar mais): o cursor volta para o botão novo que faz
+   o papel dele (sem isso ele cai no começo da tela e o próximo Tab recomeça do alto). */
+function focarDeNovo(el) { if (el && el.getClientRects().length) { try { el.focus({ preventScroll: true }); } catch (e) { /* sem foco: segue */ } } }
 function toast(msg, tipo = '', acao) {
   let cx = $('#toasts');
   if (!cx) { cx = document.createElement('div'); cx.id = 'toasts'; cx.setAttribute('role', 'status'); cx.setAttribute('aria-live', 'polite'); document.body.appendChild(cx); }
@@ -1498,9 +1571,13 @@ function lerCampos(form, fields) {
    - change(el, form) é chamado quando um campo muda (el.name nos campos comuns, el.dataset.col nas linhas).
    - esperaEnter (ms): janela que já abre preenchida e grava com um Enter (ex.: a compra igual à última). O Enter que chega antes
      desse tempo (o segundo de dois Enter seguidos, que abriu a janela e grava sem ela ser vista) não salva, nem o Enter segurado
-     (a repetição da tecla). Quem leu aperta de novo. */
+     (a repetição da tecla). Quem leu aperta de novo. Toda janela aberta por um Enter (o do Buscar ou fazer, o do Vender, o de um
+     botão apertado pelo teclado) espera assim pelo menos 500 ms: a venda, a ordem, o pagamento e a manutenção que ela já traz
+     preenchidos não são gravados pelo Enter seguinte nem pela tecla segurada. */
+let ultimoEnterEm = 0;
+document.addEventListener('keydown', e => { if (e.key === 'Enter') ultimoEnterEm = Date.now(); }, true);
 function openForm(o) {
-  const m = $('#modal'), vals = o.vals || {}, abertaEm = Date.now();
+  const m = $('#modal'), vals = o.vals || {}, abertaEm = Date.now(), esperaEnter = Math.max(Number(o.esperaEnter) || 0, abertaEm - ultimoEnterEm < 150 ? 500 : 0);
   FORM = { o, files: {}, orig: [], novos: [], sujo: false, enviando: 0 };
   /* registro: [coleção, id] do registro que a janela edita. Ao salvar, só vai ao banco o que a pessoa mudou (o resto
      fica como estiver, mesmo que outro aparelho tenha mudado enquanto a janela estava aberta); pedido, ordem, conta e
@@ -1529,9 +1606,9 @@ function openForm(o) {
     try { $('#preview', form).innerHTML = o.preview(lerCampos(form, o.fields), form) || ''; } catch (e) { console.error(e); }
   };
   FORM.form = form; FORM.atualizar = atualizar;
-  if (o.esperaEnter) {
+  if (esperaEnter) {
     form.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && (e.repeat || Date.now() - abertaEm < o.esperaEnter)) e.preventDefault();
+      if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && (e.repeat || Date.now() - abertaEm < esperaEnter)) e.preventDefault();
     });
   }
   form.addEventListener('input', e => {
@@ -1699,3 +1776,282 @@ async function copiarTexto(txt, avisar = true) {
   if (avisar) toast(copiou ? 'Texto copiado.' : 'Copie o texto manualmente.', copiou ? '' : 'bad');
   return copiou;
 }
+
+/* ---------- Barra de baixo do celular e Buscar ou fazer ----------
+   No celular, uma barra fixa embaixo com 4 atalhos e o + no meio (Buscar ou fazer). A barra pode ser trocada em Configuração
+   ("Barra de baixo do celular (este aparelho)", 4 opções; a padrão é Painel, Produção, Compra e Venda): a escolha fica guardada só
+   neste aparelho, e sem armazenamento vale a padrão. A barra some com uma janela aberta, tem alvos de 44 px ou mais e respeita a
+   área segura do iPhone; a página ganha espaço embaixo para ela nunca cobrir conteúdo nem botão (styles.css). As classes ini-barra
+   e ini-meio são as que o medidor das tarefas conhece. No computador a barra não aparece.
+   Buscar ou fazer (no computador: "Buscar ou fazer" no menu do lado, Ctrl K e / fora de campo de texto e sem janela aberta; no
+   celular, o + da barra): escrever "preto" mostra o rolo com Comprei, Acertar e Editar; "vender gnomo 2" abre a venda já
+   preenchida; acha também produto, cliente, ordem, conta, pedido, orçamento e tela. É um caminho a mais (nada sai do menu): abre as
+   mesmas janelas e telas de sempre e nunca grava nada sozinho. */
+const INI_BARRAS = { a: ['painel', 'producao', '+', 'comprei', 'vender'], b: ['painel', 'producao', '+', 'filamentos', 'vendas'],
+  c: ['painel', 'ordem', '+', 'comprei', 'vender'], d: ['painel', 'producao', '+', 'falhou', 'comprei'] };
+const INI_BARRAS_TXT = { a: 'Painel, Produção, Compra e Venda', b: 'Painel, Produção, Filamentos e Vendas', c: 'Painel, Nova ordem, Compra e Venda', d: 'Painel, Produção, Falhou e Compra' };
+const INI_BOTOES = { comprei: ['Compra', 'filamentos', 'cadNovaCompra()'], vender: ['Venda', 'vendas', 'comVender()'], ordem: ['Ordem', 'producao', 'opNovaOrdem()'], falhou: ['Falhou', 'falhas', 'opRegistrarFalha()'] };
+const INI_TELAS_BARRA = { painel: 'Painel', producao: 'Produção', filamentos: 'Filamentos', vendas: 'Vendas' };
+/* A barra escolhida neste aparelho ('a' a 'd'); sem armazenamento (ou nada guardado), a padrão. */
+function iniBarraEscolhida() { try { const v = localStorage.getItem('nexos-barra'); return INI_BARRAS[v] ? v : 'a'; } catch (e) { return 'a'; } }
+/* Guarda a escolha neste aparelho. Devolve false quando o aparelho não deixa guardar (então continua valendo a padrão). */
+function iniGuardarBarra(k) {
+  if (!INI_BARRAS[k]) return false;
+  try { localStorage.setItem('nexos-barra', k); return localStorage.getItem('nexos-barra') === k; } catch (e) { return false; }
+}
+/* pg: a tela aberta (o atalho dela fica aceso). av: os avisos graves por tela (as bolinhas, como no menu). */
+function iniBarraHTML(pg, av) {
+  av = av || {};
+  const total = Object.values(av).reduce((s, x) => s + num(x), 0);
+  return INI_BARRAS[iniBarraEscolhida()].map(k => {
+    if (k === '+') return `<button type="button" class="ini-meio" data-atalho="buscar" aria-label="Buscar ou fazer" onclick="iniBuscar()"><i>${icone('mais')}</i></button>`;
+    if (INI_BOTOES[k]) { const [t, ic, fn] = INI_BOTOES[k]; return `<button type="button" data-atalho="${k}" onclick="${fn}">${icone(ic)}<span>${t}</span></button>`; }
+    const n = k === 'painel' ? (pg === 'painel' ? 0 : total) : num(av[k]);
+    return `<a href="#${k}" data-pg="${k}"${pg === k ? ' class="on" aria-current="page"' : ''} onclick="iniBarraIr(event, '${k}')">${icone(k)}<span>${INI_TELAS_BARRA[k]}</span>${n ? `<em class="pill">${n > 9 ? '9+' : n}</em>` : ''}</a>`;
+  }).join('');
+}
+/* Tocar no atalho da tela que já está aberta volta para o alto dela. */
+function iniBarraIr(e, k) {
+  if (paginaAtual() !== k) return;
+  e.preventDefault();
+  window.scrollTo({ top: 0, behavior: typeof visMovimento !== 'undefined' && visMovimento ? 'smooth' : 'auto' });
+}
+
+/* Buscar ou fazer. O texto vira palavras sem acento; um verbo (vender, produzir, comprar, repor, acertar, pagar, receber, feito)
+   escolhe a ação que vem primeiro em cada resultado, e um número com um nome vira a quantidade ("vender gnomo 2"). */
+const iniPalavras = t => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/).filter(Boolean);
+const iniNorm = t => iniPalavras(t).join(' ');
+/* outras palavras que acham cada tela */
+const INI_OUTROS = { painel: 'inicio agora resumo', producao: 'ordens fila impressora imprimir', falhas: 'perdas', manutencao: 'bico correia mesa horimetro', produtos: 'catalogo preco custo',
+  vendas: 'pedidos pecas prontas estoque', orcamentos: 'encomenda proposta pdf', clientes: 'contato', filamentos: 'rolos estoque', compras: 'fornecedores notas', insumos: 'caixa embalagem argola ima',
+  financeiro: 'caixa dinheiro gastos lancamentos', contas: 'boletos vencimento pagar receber', relatorios: 'graficos lucro', config: 'custos energia canais taxas pessoas metas barra', perfil: 'senha logo equipe backup' };
+const INI_VERBOS = { produzir: 'produzir', imprimir: 'produzir', ordem: 'produzir', vender: 'vender', venda: 'vender', vendi: 'vender', ajustar: 'ajustar', acertar: 'ajustar',
+  comprar: 'comprar', comprei: 'comprar', compra: 'comprar', repor: 'repor', pagar: 'pagar', receber: 'receber', feito: 'feito' };
+/* As ações: rótulo, ícone, outras palavras que acham a ação e o que ela abre (sempre uma janela de sempre ou uma pergunta). As 8
+   primeiras são os botões grandes da janela vazia. */
+function iniAcoes() {
+  return [
+    ['Nova ordem', 'producao', 'produzir imprimir fila', () => opNovaOrdem()], ['Vender', 'vendas', 'venda novo pedido', () => comVender()],
+    ['Registrar compra', 'filamentos', 'comprei comprar rolo filamento chegou', () => cadNovaCompra()], ['Acertar estoque', 'ajustar', 'ajustar corrigir contagem pesei', () => cadAcertarEscolher()],
+    ['Falhou', 'falhas', 'registrar falha perda estragou', () => opRegistrarFalha()], ['Manutenção feita', 'manutencao', 'feito limpar bico', () => iniManutencaoFeita()],
+    ['Novo orçamento', 'orcamentos', 'encomenda proposta', () => comEditarOrcamento()], ['Lançar gasto', 'gasto', 'despesa novo gasto', () => gesNovoLancamento('gasto')],
+    ['Conta a pagar', 'contas', 'boleto nova conta', () => ctaEditar('', 'pagar')], ['Copiar lista de compras', 'compras', 'o que comprar falta whatsapp', () => cadCopiarLista()],
+    ['Novo produto', 'produtos', 'cadastrar', () => cadEditarProduto()], ['Novo filamento', 'filamentos', 'cadastrar', () => cadEditarFilamento()],
+    ['Novo insumo', 'insumos', 'cadastrar', () => cadEditarInsumo()], ['Novo cliente', 'clientes', 'cadastrar', () => comEditarCliente()],
+    ['Novo fornecedor', 'compras', 'cadastrar', () => cadEditarFornecedor()], ['Conta a receber', 'contas', 'nova conta cliente', () => ctaEditar('', 'receber')],
+    ['Retirada de sócio', 'financeiro', 'retirar dinheiro', () => gesNovoLancamento('retirada')], ['Manutenção avulsa', 'manutencao', 'conserto', () => opManutAvulsa()],
+  ].map(([t, ic, outras, fn]) => ({ t, ic, outras, fn }));
+}
+/* Manutenção feita sem dizer qual: pergunta qual (a mais urgente primeiro) e abre a janela de sempre dela. */
+function iniManutencaoFeita() {
+  const itens = S.manutItens.map(i => ({ i, s: statusManutencao(i) })).sort((a, b) => b.s.pct - a.s.pct);
+  if (!itens.length) return opManutAvulsa();
+  perguntar('Manutenção feita', 'Qual foi feita?', [...itens.slice(0, 6).map(x => ({ rotulo: x.i.nome + (x.s.estado === 'vencida' ? ' (vencida)' : x.s.estado === 'proxima' ? ' (perto de vencer)' : ''), fn: () => opFeito(x.i.id) })),
+    { rotulo: 'Outra (avulsa)', fn: () => opManutAvulsa() }, { rotulo: 'Cancelar' }]);
+}
+/* As formas de uma palavra digitada: ela mesma e, no plural simples, o singular ("gnomos" acha Gnomo, "árvores" acha Árvore,
+   "ordens" acha ordem). */
+function iniFormas(t) {
+  const f = [t];
+  if (t.length >= 4 && t.endsWith('s')) {
+    f.push(t.slice(0, -1));
+    if (t.length >= 5 && t.endsWith('es')) f.push(t.slice(0, -2));
+    if (t.endsWith('ns')) f.push(t.slice(0, -2) + 'm');
+    if (t.endsWith('oes') || t.endsWith('aes')) f.push(t.slice(0, -3) + 'ao');
+  }
+  return f;
+}
+/* Nota de 0 a 3: começo do nome > começo de uma palavra do nome > começo de uma das outras palavras > dentro do nome; 0 = não achou.
+   A palavra no plural vale como no singular. */
+function iniNota(nome, outras, termos) {
+  const n = iniNorm(nome), o = iniNorm(outras), ps = n.split(/[^a-z0-9]+/), os = o.split(/[^a-z0-9]+/);
+  const nota1 = t => (n.startsWith(t) ? 3 : ps.some(p => p.startsWith(t)) ? 2.5 : os.some(p => p.startsWith(t)) ? 1.5 : n.includes(t) ? 1 : 0);
+  let nota = 3;
+  for (const t of termos) {
+    const x = Math.max(...iniFormas(t).map(nota1));
+    if (!x) return 0;
+    nota = Math.min(nota, x);
+  }
+  return nota;
+}
+const iniMiniatura = p => (p.foto && p.foto.path ? `<img class="mini" data-path="${esc(p.foto.path)}" alt="">`
+  : `<span class="ini-mini">${(p.materiais || []).slice(0, 3).map(m => cor((byId('filamentos', m.filamentoId) || {}).cor)).join('') || icone('produtos')}</span>`);
+/* Os resultados: [{ grupo, t (título), s (o que diz), html (s já é HTML), ic ou img, a: [[rótulo, função], ...], reg: [coleção, id] }],
+   no máximo 4 por grupo e 12 no total, o melhor grupo primeiro. Cada botão leva o que o resultado mostrava (a marca do "Já pedi" do
+   Chegou, a quantidade), como os botões das telas: o que mudar depois no outro aparelho é conferido na hora de abrir a janela. */
+function iniProcurar(txt) {
+  const palavras = iniPalavras(txt);
+  if (!palavras.length) return [];
+  const verbo = palavras.map(p => INI_VERBOS[p]).find(Boolean) || '';
+  const termos = palavras.filter(p => !INI_VERBOS[p]), numeros = termos.filter(t => /^\d{1,3}$/.test(t)), nomes = termos.filter(t => !/^\d{1,3}$/.test(t)), r = [];
+  const add = (grupo, peso, nota, x) => { if (nota) r.push({ grupo, peso, nota, ...x }); };
+  iniAcoes().forEach(a => add('Fazer', 0, iniNota(a.t, a.outras, palavras), { t: a.t, s: '', ic: a.ic, a: [['Abrir', a.fn]] }));
+  if (!verbo) NAV.forEach(([g, its]) => its.forEach(([k, t]) => add('Ir para', 5, iniNota(t, INI_OUTROS[k], palavras), { t, s: g, ic: k, a: [['Abrir', () => ir(k)]] })));
+  if (nomes.length || (verbo && !numeros.length && palavras.length === 1)) {
+    const todos = !nomes.length;                                          // só o verbo: os mais prováveis daquele verbo
+    if (!['comprar', 'repor', 'pagar', 'receber', 'feito'].includes(verbo)) S.produtos.forEach(p => {
+      const ep = soma(S.ordens.filter(o => o.produtoId === p.id && ORDEM_ABERTA(o)), 'qtd'), sug = sugestoesProducao().find(s => s.p.id === p.id);
+      // o número que faz parte do nome do produto ("vaso 15" no Vaso 15 cm) é do nome, não a quantidade: só o número que sobra depois
+      // de casar o nome vira a quantidade ("vender vaso 15 2"); sem ele, a venda e a ordem abrem com 1, como sempre
+      const sobra = [...numeros], doNome = [];
+      iniNorm(p.nome).split(/[^a-z0-9]+/).forEach(w => { const k = sobra.indexOf(w); if (k >= 0) doNome.push(...sobra.splice(k, 1)); });
+      const qtd = nomes.length && sobra.length ? Number(sobra[0]) : 0, nota = todos ? 0 : iniNota(p.nome, (p.categoria || '') + ' ' + (p.sku || ''), [...nomes, ...doNome]);
+      const acoes = { vender: ['Vender' + (qtd ? ' ' + qtd : ''), () => comNovaVenda(p.id, qtd || undefined)],
+        // sem quantidade e abaixo do mínimo: a janela da sugestão (com a quantidade e o código fixo dela)
+        produzir: ['Produzir' + (qtd ? ' ' + qtd : ''), () => (!qtd && sug ? opCriarSugerida(p.id, sug.falta, codigoSugestao(p.id)) : opNovaOrdem(p.id, '', qtd || undefined))],
+        ajustar: ['Acertar', () => cadAcertar('prod', p.id)] };
+      const ordem = verbo && acoes[verbo] ? [verbo, ...Object.keys(acoes).filter(k => k !== verbo)] : num(p.estoque) > 0 ? ['vender', 'produzir', 'ajustar'] : ['produzir', 'vender', 'ajustar'];
+      add('Produtos', 1, nota && nota + doNome.length / 100, { t: p.nome, img: iniMiniatura(p), reg: ['produtos', p.id],          // o nome com o número vem antes
+        s: `${nf(p.estoque)} ${Math.round(num(p.estoque)) === 1 ? 'pronta' : 'prontas'}${num(p.estoqueMinimo) ? ' · mín. ' + nf(p.estoqueMinimo) : ''}${ep ? ' · ' + nf(ep) + ' na produção' : ''}`,
+        a: [...ordem.map(k => acoes[k]), ['Editar', () => cadEditarProduto(p.id)]] });
+    });
+    // Comprei e Chegou passam pelo cadComprei, como os botões das telas: o Chegou leva a marca que o resultado mostrava (se o outro
+    // aparelho registrar a chegada com a janela aberta, a compra pergunta antes, e nada entra em dobro)
+    if (!['vender', 'produzir', 'pagar', 'receber', 'feito', 'repor'].includes(verbo)) S.filamentos.forEach(f => {
+      const m = situacaoMaterial('fil', f), em = String(f.pedidoEm || ''), acertar = ['Acertar', () => cadAcertar('fil', f.id)];
+      const comprar = [em ? 'Chegou' : 'Comprei', () => cadComprei('fil', f.id, em)];
+      add('Filamentos', 1, todos ? 0 : iniNota(f.nome, (f.tipo || '') + ' filamento rolo', nomes), { t: f.nome, html: 1, img: `<span class="ini-mini">${cor(f.cor)}</span>`, reg: ['filamentos', f.id],
+        s: `<b class="${num(f.estoqueG) <= num(S.config.alertaEstoque) ? 'neg' : ''}">${gramas(m.tem)}</b>${m.fila ? ' · a fila usa ' + gramas(m.fila) : ''}${m.falta ? ` · <span class="neg">faltam ${gramas(m.falta)}</span>` : ''}${em ? ' · pedido' : ''} · ${brl(f.precoKg)}/kg`,
+        a: verbo === 'ajustar' ? [acertar, comprar] : [comprar, acertar, ['Editar', () => cadEditarFilamento(f.id)]] });
+    });
+    if (!['vender', 'produzir', 'pagar', 'receber', 'feito'].includes(verbo)) S.insumos.forEach(i => {
+      const em = String(i.pedidoEm || ''), repor = [em ? 'Chegou' : 'Repor', () => cadComprei('ins', i.id, em)], acertar = ['Acertar', () => cadAcertar('ins', i.id)];
+      add('Insumos', 1, todos ? 0 : iniNota(i.nome, 'insumo', nomes), { t: i.nome, img: `<span class="ini-mini">${icone('insumos')}</span>`, reg: ['insumos', i.id],
+        s: `${nf(i.estoque, 2)} ${i.unidade || 'un'}${num(i.minimo) ? ' · mín. ' + nf(i.minimo, 2) : ''}${em ? ' · pedido' : ''}`,
+        a: verbo === 'ajustar' ? [acertar, repor] : [repor, acertar, ['Editar', () => cadEditarInsumo(i.id)]] });
+    });
+    if (!todos && (!verbo || verbo === 'produzir')) {
+      let pos = 0;
+      filaProducao().forEach(x => {
+        const cli = byId('clientes', x.o.clienteId), imp = x.o.status === 'imprimindo';
+        if (!imp) pos++;
+        add('Ordens na fila', 2, iniNota(opProdutoTxt(x.o.produtoId), (cli ? cli.nome : '') + ' ' + (x.o.obs || '') + ' ordem', nomes) * 0.9, { t: opOrdemTxt(x.o), ic: 'producao', reg: ['ordens', x.o.id],
+          s: `${imp ? 'imprimindo' : pos + 'ª da fila'} · termina ${opQuandoHora(x.fim)}${cli ? ' · ' + cli.nome : ''}`,
+          a: [...(imp ? [['Falhou', () => opFalhou(x.o.id)]] : []), ['Editar', () => opEditarOrdem(x.o.id)], ['Ver na Produção', () => ir('producao')]] });
+      });
+    }
+    if (!todos && (!verbo || verbo === 'vender')) S.clientes.forEach(c => {
+      const hc = historicoCliente(c.id), vender = ['Vender', () => { comNovaVenda(); setCampo('clienteId', c.id); }];
+      add('Clientes', 2, iniNota(c.nome, (c.telefone || '') + ' ' + (c.cidade || '') + ' cliente', nomes), { t: c.nome, ic: 'clientes', reg: ['clientes', c.id],
+        s: [opPl(hc.vendas.length, 'pedido', 'pedidos'), hc.aReceber > 0 ? 'deve ' + brl(hc.aReceber) : '', c.telefone].filter(Boolean).join(' · '),
+        a: verbo === 'vender' ? [vender, ['Histórico', () => comHistoricoCliente(c.id)], ['Editar', () => comEditarCliente(c.id)]] : [['Histórico', () => comHistoricoCliente(c.id)], vender, ['Editar', () => comEditarCliente(c.id)]] });
+    });
+    if (!todos && !verbo) S.fornecedores.forEach(f => add('Fornecedores', 4, iniNota(f.nome, 'fornecedor', nomes), { t: f.nome, s: f.contato || '', ic: 'compras', reg: ['fornecedores', f.id], a: [['Editar', () => cadEditarFornecedor(f.id)]] }));
+    if (!verbo || verbo === 'feito') S.manutItens.forEach(i => {
+      const s = statusManutencao(i);
+      add('Manutenção', 3, todos && verbo === 'feito' ? 1 + s.pct / 1000 : todos ? 0 : iniNota(i.nome, 'manutencao', nomes), { t: i.nome, s: `${nf(s.usadoH)} de ${nf(i.intervaloH)} h`, ic: 'manutencao', reg: ['manutItens', i.id],
+        a: [['Feito', () => opFeito(i.id)], ['Editar', () => opEditarItem(i.id)]] });
+    });
+    if (!verbo || verbo === 'pagar' || verbo === 'receber') S.contas.filter(c => !c.pagoEm && (!verbo || c.tipo === verbo)).forEach(c => {
+      const cli = byId('clientes', c.clienteId);
+      add('Contas', 3, todos ? 1 : iniNota(c.descricao, (cli ? cli.nome : '') + ' conta ' + (c.categoria || ''), nomes), { t: c.descricao || 'Conta', ic: 'contas', reg: ['contas', c.id],
+        s: `${brl(c.valor)} · ${situacaoConta(c) === 'vencida' ? 'venceu' : 'vence'} ${opDia(c.vencimento)}`, a: [[c.tipo === 'pagar' ? 'Pagar' : 'Receber', () => ctaPagar(c.id)], ['Editar', () => ctaEditar(c.id)]] });
+    });
+  }
+  if (!verbo) {                       // pedidos e orçamentos: pelo número ("12", "pedido 12") ou pelo nome do cliente ou do produto
+    const so = palavras.filter(p => !['pedido', 'pedidos', 'venda', 'orcamento', 'orcamentos', 'no', 'n'].includes(p)), n = so.length === 1 && /^\d{1,5}$/.test(so[0]) ? Number(so[0]) : 0;
+    const querPed = palavras.some(p => 'pedidos'.startsWith(p) && p.length > 2), querOrc = palavras.some(p => 'orcamentos'.startsWith(p) && p.length > 2);
+    opRecentes(S.vendas).forEach(v => {
+      const cli = byId('clientes', v.clienteId), nota = n ? (num(v.numero) === n ? 3 : 0) : so.length && (querPed || so.join('').length > 2) ? iniNota(resumoItensVenda(v), (cli ? cli.nome : '') + ' pedido venda', so) * 0.6 : 0;
+      add('Pedidos', 4, querOrc ? 0 : nota, { t: comTituloPedido(v) + ' · ' + resumoItensVenda(v), s: `${dataBR(v.data)} · ${brl(v.bruto)}${cli ? ' · ' + cli.nome : ''}`, ic: 'vendas', reg: ['vendas', v.id], a: [['Detalhes', () => comDetalhesVenda(v.id)]] });
+    });
+    S.orcamentos.forEach(o => {
+      const cli = comClienteOrc(o), nota = n ? (num(o.numero) === n ? 2.9 : 0) : so.length ? iniNota('Orçamento ' + cli, (o.itens || []).map(comDescItem).join(' '), so) * 0.8 : querOrc ? 1.5 : 0;
+      add('Orçamentos', 4, querPed ? 0 : nota, { t: `Orçamento nº ${o.numero}${cli ? ' · ' + cli : ''}`, s: `${comSituacaoOrc[comStatusOrc(o)][0]} · ${brl(totalOrcamento(o).total)}`, ic: 'orcamentos', reg: ['orcamentos', o.id],
+        a: [['Abrir', () => comEditarOrcamento(o.id)], ['PDF', () => comOrcamentoPDF(o.id)]] });
+    });
+  }
+  const grupos = new Map();
+  r.sort((a, b) => b.nota - a.nota || a.peso - b.peso).forEach(x => { const g = grupos.get(x.grupo) || []; if (g.length < 4) g.push(x); grupos.set(x.grupo, g); });
+  const limpos = [...grupos.values()].sort((a, b) => b[0].nota - a[0].nota || a[0].peso - b[0].peso).flat();
+  return (limpos.length && limpos[0].nota >= 2 ? limpos.filter(x => x.nota >= 1) : limpos).slice(0, 12);
+}
+let iniSel = 0, iniBt = 0, iniLista = [], iniEsperaTimer = 0;
+const iniCelular = () => matchMedia('(max-width:860px)').matches;
+/* O campo de procurar das janelas de escolher (Buscar ou fazer, Vender, Acertar estoque) fica com o cursor quando a janela foi aberta
+   pelo teclado (Ctrl K, /, Enter) ou pelo mouse; aberta com o dedo, não (o teclado do celular não sobe por cima dos botões grandes:
+   tocar no campo abre o teclado). Vale também no computador com tela de toque: pelo teclado, o cursor vai para o campo. */
+let entradaPorToque = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+addEventListener('pointerdown', e => { entradaPorToque = e.pointerType === 'touch'; }, true);
+addEventListener('keydown', () => { entradaPorToque = false; }, true);
+function focarBusca(q) { if (q && !entradaPorToque) { try { q.focus(); } catch (e) { /* sem foco: segue */ } } }
+/* Abre a janela Buscar ou fazer (texto: já com algo escrito). */
+function iniBuscar(texto = '') {
+  if (!$('#main') || $('#modal.open')) return;
+  document.body.classList.remove('nav-open');
+  abrirModal(`<div class="ini-q">${icone('lupa')}<input id="iniQ" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-label="Buscar ou fazer" placeholder="${iniCelular() ? 'Preto, vaso, vender gnomo 2…' : 'Digite: preto, vaso, vender gnomo 2, pedido 12, contas…'}"><kbd>Esc</kbd></div><div id="iniR"></div>`, { title: 'Buscar ou fazer', wide: true });
+  $('#modal .caixa').classList.add('ini-busca');
+  const q = $('#iniQ');
+  iniSel = 0; iniBt = 0; iniLista = [];
+  q.value = texto;
+  q.oninput = () => { iniSel = 0; iniBt = 0; iniPintar(); };
+  q.onkeydown = e => {
+    const x = iniLista[iniSel];
+    if (e.key === 'ArrowDown') { iniSel = Math.min(Math.max(0, iniLista.length - 1), iniSel + 1); iniBt = 0; }
+    else if (e.key === 'ArrowUp') { iniSel = Math.max(0, iniSel - 1); iniBt = 0; }
+    else if (e.key === 'ArrowRight' && x && q.selectionStart === q.value.length) iniBt = Math.min(x.a.length - 1, iniBt + 1);
+    else if (e.key === 'ArrowLeft' && x && iniBt > 0) iniBt--;
+    else if (e.key === 'Tab' && x) iniBt = (iniBt + (e.shiftKey ? x.a.length - 1 : 1)) % x.a.length;
+    else if (e.key === 'Enter') { e.preventDefault(); if (x && !e.repeat) iniUsar(iniSel, iniBt); return; }
+    else return;
+    e.preventDefault(); iniPintar(true);
+  };
+  iniPintar();
+  focarBusca(q);
+}
+/* soMarca: só troca o resultado e o botão marcados (setas e Tab), sem procurar de novo. */
+function iniPintar(soMarca) {
+  const cx = $('#iniR'), txt = ($('#iniQ') || {}).value || '';
+  if (!cx) return;
+  if (!soMarca) {
+    iniLista = iniProcurar(txt);
+    iniSel = Math.min(iniSel, Math.max(0, iniLista.length - 1));
+    iniBt = iniLista[iniSel] ? Math.min(iniBt, iniLista[iniSel].a.length - 1) : 0;
+  }
+  if (!txt.trim()) {
+    const av = typeof contagemAvisos === 'function' ? contagemAvisos() : {};
+    cx.innerHTML = cx._html = `<div class="ini-grupo">Fazer</div><div class="ini-tiles">${iniAcoes().slice(0, 8).map((a, i) => `<button type="button" class="ini-tile" data-i="${i}" onclick="iniAcaoDireta(this.dataset.i)">${icone(a.ic)}<span>${esc(a.t)}</span></button>`).join('')}</div>
+      <div class="ini-grupo">Ir para</div><div class="ini-ir">${NAV.map(([g, its]) => `<div><small>${esc(g)}</small>${its.map(([k, t]) => `<button type="button" class="ini-tela${k === paginaAtual() ? ' on' : ''}" data-k="${k}" onclick="iniIr(this.dataset.k)">${icone(k)}<span>${esc(t)}</span>${av[k] ? `<em class="pill">${av[k]}</em>` : ''}</button>`).join('')}</div>`).join('')}</div>`;
+    return;
+  }
+  let grupo = '';
+  cx.innerHTML = cx._html = iniLista.length ? iniLista.map((x, i) => {
+    const cab = x.grupo !== grupo ? `<div class="ini-grupo">${esc(grupo = x.grupo)}</div>` : '';
+    return cab + `<div class="ini-res${i === iniSel ? ' on' : ''}" data-i="${i}">${x.img || `<span class="ini-mini">${icone(x.ic)}</span>`}<div class="ini-t"><b>${esc(x.t)}</b>${x.s ? `<small>${x.html ? x.s : esc(x.s)}</small>` : ''}</div>
+      <div class="ini-acoes">${x.a.slice(0, iniCelular() ? 3 : 4).map(([rot], k) => `<button type="button" class="btn ${i === iniSel && k === iniBt ? '' : 'ghost'} sm" data-i="${i}" data-k="${k}" onclick="iniUsar(this.dataset.i, this.dataset.k)">${esc(rot)}</button>`).join('')}</div></div>`;
+  }).join('') + (iniCelular() ? '' : '<p class="ini-dica">↑ ↓ escolhe · Tab troca o botão · Enter abre</p>') : `<div class="empty">Nada com “${esc(txt)}”.</div>`;
+  const on = $('.ini-res.on', cx);
+  if (on && soMarca && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  hidratarImagens(cx);
+}
+/* O que chegou do outro aparelho (ou mudou aqui) com a janela aberta: os resultados são refeitos, com quanto tem agora, Comprei ou
+   Chegou, a manutenção. Se algo mudou, os botões dos resultados esperam 1 s, como os da tela (op-acao): o toque de quem ia apertar o
+   botão de antes cai no vazio, em vez de abrir outra coisa. Pelo teclado nada muda. */
+function iniAtualizar() {
+  const cx = $('#modal.open #iniR');
+  if (!cx) return;
+  const antes = cx._html;
+  iniPintar();
+  if (cx._html === antes || !(($('#iniQ') || {}).value || '').trim()) return;
+  cx.classList.add('ini-espera');
+  clearTimeout(iniEsperaTimer);
+  iniEsperaTimer = setTimeout(() => cx.classList.remove('ini-espera'), 1000);
+}
+/* O registro do resultado sumiu (outro aparelho excluiu) com a janela aberta: avisa e refaz os resultados, em vez de abrir outra
+   coisa (a compra de outro rolo, por exemplo) ou fechar sem dizer nada. */
+function iniUsar(i, k) {
+  const x = iniLista[Number(i)], a = x && x.a[Number(k)];
+  if (!a) return;
+  if (x.reg && !byId(x.reg[0], x.reg[1])) { toast(`${x.t} não existe mais: foi excluído no outro aparelho. Nada foi aberto.`, 'warn'); iniPintar(); return; }
+  fecharModal(); a[1]();
+}
+function iniAcaoDireta(i) { const a = iniAcoes()[Number(i)]; if (!a) return; fecharModal(); a.fn(); }
+function iniIr(k) { fecharModal(); ir(k); }
+/* Ctrl K (ou ⌘ K) e /: só fora de campo de texto e sem janela aberta (quem digita num campo continua digitando). */
+document.addEventListener('keydown', e => {
+  if (!$('#main') || $('#modal.open') || e.defaultPrevented || e.altKey) return;
+  const alvo = e.target || {}, digitando = /^(INPUT|SELECT|TEXTAREA)$/.test(alvo.tagName || '') || !!alvo.isContentEditable;
+  if (digitando) return;
+  const k = String(e.key || '').toLowerCase();
+  if (((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'k') || (k === '/' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); iniBuscar(); }
+});

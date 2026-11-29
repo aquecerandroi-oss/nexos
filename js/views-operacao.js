@@ -55,21 +55,12 @@ const opColNome = ' style="min-width:160px"';
 const opVazioFila = () => (S.produtos.length
   ? vazio('Nenhuma ordem na fila. Crie uma ordem para a impressora começar a trabalhar.', opBtnNovaOrdem)
   : vazio('Para criar ordens de produção, cadastre primeiro um produto.', '<a class="btn" href="#produtos">Cadastrar produto</a>'));
-/* Produtos abaixo do estoque mínimo (lista de sugestoesProducao): "Produzir N× Produto" e o botão que já abre a ordem
-   com a quantidade. max: quantos mostrar (os outros viram uma linha "E mais…"). */
-function opListaSugestoes(lista, max) {
-  const mostrar = max ? lista.slice(0, max) : lista, resto = lista.length - mostrar.length;
-  const itens = mostrar.map(s => `<li>
-      <div style="flex:1;min-width:0"><b>Produzir ${nf(s.falta)}× ${esc(s.p.nome)}</b>
-        <div class="muted txt-sm">tem ${nf(s.estoque)}, mínimo ${nf(s.minimo)}, ${nf(s.emProducao)} em produção</div></div>
-      <button type="button" class="btn ghost sm" data-id="${esc(s.p.id)}" data-qtd="${esc(s.falta)}" data-cod="${esc(codigoSugestao(s.p.id))}" onclick="opCriarSugerida(this.dataset.id, this.dataset.qtd, this.dataset.cod)">Criar ordem</button></li>`).join('');
-  return `<ul class="lista">${itens}</ul>${resto > 0 ? `<p class="muted txt-sm mt">E mais ${opPl(resto, 'produto', 'produtos')} abaixo do mínimo.</p>` : ''}`;
-}
-/* Criar ordem de uma sugestão: a janela de sempre, já com a quantidade, e a ordem ganha código fixo (codigoSugestao): os dois
-   aparelhos que criarem a ordem da mesma sugestão não criam duas. cod: o código como estava na tela quando o botão foi
-   desenhado (se a ordem do outro aparelho chegou com a tela parada embaixo do mouse, a janela pergunta antes de criar outra). */
+/* Criar ordem de uma sugestão pela janela de sempre, já com a quantidade (no Buscar ou fazer: Produzir um produto abaixo do mínimo),
+   e a ordem ganha código fixo (codigoSugestao): os dois aparelhos que criarem a ordem da mesma sugestão não criam duas. cod: o código
+   como estava na tela quando o botão foi desenhado (se a ordem do outro aparelho chegou com a tela parada embaixo do mouse, a janela
+   pergunta antes de criar outra). As listas do Painel e da Produção criam em 1 clique, com Desfazer (opCriarDaSugestao). */
 function opCriarSugerida(id, qtd, cod) { opFormOrdem(null, id, '', num(qtd), cod || true); }
-/* "Criar ordem" na lista do Painel: um clique cria a ordem da sugestão, com Desfazer. O código fixo (cod, o da sugestão como
+/* "Criar ordem" na lista do Painel (e o "+N" da faixa Produzir, na Produção): um clique cria a ordem da sugestão, com Desfazer. O código fixo (cod, o da sugestão como
    estava na tela) faz os dois aparelhos não criarem duas: se a ordem dela (ou uma ordem igual, feita à mão) já chegou do outro
    aparelho com a tela parada, a pergunta de ordem igual aparece antes, como na janela de sempre; se as duas saírem juntas, o
    banco grava a primeira e a outra volta com aviso. A sugestão é conferida de novo na hora: só cria se o produto ainda estiver
@@ -103,6 +94,9 @@ function opCriarDaSugestao(id, qtd, cod) {
 const opIc = {
   mais: '<g fill="currentColor" stroke="none"><circle cx="4.5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19.5" cy="12" r="2.1"/></g>',
   ok: '<path d="M4.5 12.5l5 5L20 6.5"/>', aviso: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>', modelo: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  // os ícones das linhas da fila e das concluídas (Produção)
+  frente: '<path d="M5 4h14M12 20V9M6.5 14 12 8.5 17.5 14"/>', subir: '<path d="M12 19V6M6 11.5 12 5.5l6 6"/>', descer: '<path d="M12 5v13M6 12.5l6 6 6-6"/>',
+  editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', excluir: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', reabrir: '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5"/>',
 };
 const opSvg = k => `<svg class="op-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${opIc[k] || ''}</svg>`;
 let opAcabTodos = false;                 // Produção: "Mostrar as outras" no Em acabamento (vale até recarregar)
@@ -129,7 +123,7 @@ const opTemModelo = p => !!(p && p.arquivo && p.arquivo.path);
 /* Botão do bloco e das listas do Painel (espera 1 s quando a tela mudou pelo outro aparelho). */
 const opBtnAcao = (rotulo, fn, id, cls = 'ghost', extra = '') =>
   `<button type="button" class="btn op-acao ${cls}" data-id="${esc(id)}" ${extra} onclick="${fn}(this.dataset.id)">${rotulo}</button>`;
-const opBtnMais = (tipo, id) => `<button type="button" class="op-ic" data-id="${esc(id)}" data-i="${tipo}" title="Mais opções" aria-label="Mais opções" onclick="opMais(this.dataset.id, this.dataset.i)">${opSvg('mais')}</button>`;
+const opBtnMais = (tipo, id, cls = '') => `<button type="button" class="op-ic${cls ? ' ' + cls : ''}" data-id="${esc(id)}" data-i="${tipo}" title="Mais opções" aria-label="Mais opções" onclick="opMais(this.dataset.id, this.dataset.i)">${opSvg('mais')}</button>`;
 const opFaltaFil = r => (r ? r.fils.filter(x => x.falta) : []);
 /* Um filamento da ordem: o peso e um visto, ou "falta 15 g" (já descontando o que as ordens da frente vão gastar). O ponto da
    cor fica junto do nome (na fila estreita, o peso e o "falta" é que descem para a linha de baixo). Filamento excluído do
@@ -200,7 +194,10 @@ function opCardProxima(x, resto, mat, livre, total) {
   const marca = y => { const f = opFaltaFil(mat.por.get(y.o.id))[0]; return f ? `<em class="neg">falta ${gramas(f.falta)}</em>` : y.prazo === 'atrasada' ? '<em class="neg">atrasada</em>' : y.prazo === 'hoje' ? '<em class="aviso">vence hoje</em>' : ''; };
   const ver = `<a class="op-ver" href="#producao">Ver a fila (${nf(total)})</a>`;
   const depois = resto.length ? `<ol class="op-depois">${resto.slice(0, 2).map(y => `<li><span>${nf(y.o.qtd)}× ${opProduto(y.o.produtoId)}</span>${marca(y)}</li>`).join('')}<li>${ver}</li></ol>` : '';
-  return `<article class="op-card${livre ? '' : ' ocupada'}" id="op-prox"><div class="op-top"><span class="op-rot">${rot}</span>${o.prazo ? opSeloPrazo(x) : ''}</div>
+  // Trocar: outra ordem da fila passa para a frente (Qual vem agora?), sem procurar na fila nem subir de uma em uma. Ele abre a
+  // escolha com a fila de agora, então não precisa esperar 1 s quando o outro aparelho muda a fila
+  const trocar = resto.length || livre ? '<button type="button" class="btn ghost sm" onclick="opEscolherOutra()">Trocar</button>' : '';
+  return `<article class="op-card${livre ? '' : ' ocupada'}" id="op-prox"><div class="op-top"><span class="op-rot">${rot}</span>${o.prazo ? opSeloPrazo(x) : ''}${trocar}</div>
     <div class="op-quem">${opFoto(x.p)}<div>${opNomeOrdem(o)}<div class="op-sub">${[x.p ? horasFmt(x.horas) : '', o.prazo ? 'prazo ' + esc(opDia(o.prazo)) : 'termina ' + opQuandoCurto(x.fim)].filter(Boolean).join(' · ')}</div>${sub ? `<div class="op-sub op-uma">${sub}</div>` : ''}</div></div>
     ${opFios(mat.por.get(o.id))}${falhasDaOrdem(o) ? `<div class="op-marcas">${opSeloFalhou(o)}</div>` : ''}${depois}
     <div class="op-acoes fim"><div class="op-sec">${opBtnAcao('Iniciar', 'opIniciar', o.id)}${opTemModelo(x.p) ? `<button type="button" class="btn ghost" data-id="${esc(x.p.id)}" title="${esc('Baixar ' + (x.p.arquivo.nome || 'o modelo'))}" onclick="opModelo(this.dataset.id)">${opSvg('modelo')}Modelo</button>` : ''}</div>${resto.length ? `<span class="op-ver-cel">${ver}</span>` : ''}</div></article>`;
@@ -230,16 +227,24 @@ function opBloco(onde) {
   const esq = livre && !naFila.length ? '' : livre ? opCardProxima(naFila[1], naFila.slice(2), mat, true, naFila.length) : opCardProxima(naFila[0], naFila.slice(1), mat, false, naFila.length);
   return `<section class="op-agora em-${onde}${comAcab ? '' : ' dois'}${esq ? '' : ' sem-prox'}${acab.length ? ' tem-acab' : ''}" id="op-agora" aria-label="Agora na impressora">${esq}${centro}${comAcab ? opCardAcabamento(acab, onde) : ''}</section>`;
 }
-/* "Mais opções" de uma ordem do bloco: o que hoje está na linha da tabela continua aqui, em botões grandes. */
+/* "Mais opções" (⋯) de uma ordem: o que hoje está na linha da tabela continua aqui, em botões grandes. tipo: 'imp' (a que imprime),
+   'fila' (a primeira, no bloco), 'linha' (uma ordem da fila da Produção: passar na frente, subir, descer, editar, o modelo e excluir),
+   'acab' (em acabamento) e 'feita' (concluída: reabrir, editar e excluir). O que não dá para fazer agora (subir a primeira) não
+   aparece. */
 function opMais(id, tipo) {
   const o = byId('ordens', id);
   if (!o) return render();
   const p = byId('produtos', o.produtoId), modelo = opTemModelo(p) ? [{ rotulo: 'Baixar o modelo 3D', fn: () => opModelo(p.id) }] : [];
   const editar = { rotulo: 'Editar a ordem', fn: () => opEditarOrdem(id) }, excluir = { rotulo: 'Excluir a ordem', cls: 'danger', fn: () => opExcluirOrdem(id) };
-  const itens = tipo === 'acab'
-    ? [{ rotulo: 'Peças estragaram: imprimir de novo', fn: () => opRefazer(id) }, { rotulo: 'Voltar para a fila (marquei por engano)', fn: () => opVoltarFila(id) }, editar, excluir]
-    : tipo === 'fila' ? [editar, ...modelo, excluir]
-      : [editar, ...modelo, { rotulo: 'Voltar para a fila', fn: () => opVoltarFila(id) }, excluir];
+  let itens;
+  if (tipo === 'acab') itens = [{ rotulo: 'Peças estragaram: imprimir de novo', fn: () => opRefazer(id) }, { rotulo: 'Voltar para a fila (marquei por engano)', fn: () => opVoltarFila(id) }, editar, excluir];
+  else if (tipo === 'linha') {
+    const naFila = filaProducao().filter(x => x.o.status === 'fila'), i = naFila.findIndex(x => x.o.id === id);
+    itens = [...(i > 0 ? [{ rotulo: 'Passar na frente', fn: () => opFrente(id) }, { rotulo: 'Subir uma posição', fn: () => opMover(id, -1) }] : []),
+      ...(i >= 0 && i < naFila.length - 1 ? [{ rotulo: 'Descer uma posição', fn: () => opMover(id, 1) }] : []), editar, ...modelo, excluir];
+  } else if (tipo === 'feita') itens = [{ rotulo: o.passouAcabamento ? 'Reabrir (volta para o acabamento)' : 'Reabrir (volta a imprimir ou para a fila)', fn: () => opReabrir(id) }, editar, excluir];
+  else if (tipo === 'fila') itens = [editar, ...modelo, excluir];
+  else itens = [editar, ...modelo, { rotulo: 'Voltar para a fila', fn: () => opVoltarFila(id) }, excluir];
   perguntar(opOrdemTxt(o), 'O que fazer com esta ordem?', [...itens, { rotulo: 'Fechar' }]);
 }
 function opModelo(id) {
@@ -258,7 +263,18 @@ function opEscolherOutra() {
     <span class="op-esc-t"><b>${nf(x.o.qtd)}× ${opProduto(x.o.produtoId)}</b><span class="op-sub">${[x.p ? horasFmt(x.horas) : '', x.o.prazo ? 'prazo ' + esc(opDia(x.o.prazo)) : ''].filter(Boolean).join(' · ')}</span>${opFios({ fils: gastoSeIniciar(x.o).fils, ins: [] })}</span>
     <span class="op-esc-selos">${i === 0 ? selo('É a próxima', 'info') : ''}${x.prazo === 'atrasada' ? selo('Atrasada', 'bad') : x.prazo === 'hoje' ? selo('Vence hoje', 'warn') : ''}${atual && cores(x) === atual ? selo('Mesma cor da atual', 'ok') : ''}</span></button>`).join('')}</div>`, { title: 'Qual vem agora?' });
 }
-function opEscolher(id) { fecharModal(); opFrente(id); }
+/* A escolhida saiu da fila com a janela aberta (o outro aparelho iniciou ou excluiu a ordem): avisa que a fila não mudou, em vez de
+   fechar a janela calado (a pessoa acharia que escolheu a próxima). */
+function opEscolher(id) {
+  fecharModal();
+  const o = byId('ordens', id);
+  if (!o || o.status !== 'fila') {
+    opRender();
+    return toast(!o ? 'A ordem escolhida foi excluída no outro aparelho. A fila não mudou.'
+      : `${opOrdemTxt(o)} ${o.status === 'imprimindo' ? 'começou a imprimir' : 'saiu da fila'} no outro aparelho. A fila não mudou.`, 'warn');
+  }
+  opFrente(id);
+}
 
 /* ---------- Tela: Painel ---------- */
 /* Painel dentro de .cols: sem isto a tabela não rola de lado no celular e empurra a tela inteira. */
@@ -398,21 +414,31 @@ function opPainelVendas() {
 function opAbrirVenda() {
   if (typeof comNovaVenda === 'function') comNovaVenda(); else ir('vendas');
 }
-/* Painel: a impressora na frente (o bloco), depois as listas com o botão que resolve, os números do mês, as metas e as últimas
-   vendas. */
+/* Os 6 botões grandes do alto do Painel (só no computador; no celular, a barra de baixo e o + fazem o mesmo papel). Cada um abre a
+   janela de sempre: Nova ordem; Vender (escolher o produto num toque e a venda de sempre, com o último canal deste aparelho);
+   Registrar compra (a janela de hoje, sem filamento escolhido: ela se preenche ao escolher o filamento); Acertar estoque (escolher o
+   item e a janela de um campo); Novo orçamento; Lançar gasto. */
+const opAtalhos = [['ordem', 'Nova ordem', 'producao', 'opNovaOrdem()'], ['vender', 'Vender', 'vendas', 'comVender()'], ['comprei', 'Registrar compra', 'filamentos', 'cadNovaCompra()'],
+  ['acertar', 'Acertar estoque', 'ajustar', 'cadAcertarEscolher()'], ['orcamento', 'Novo orçamento', 'orcamentos', 'comEditarOrcamento()'], ['gasto', 'Lançar gasto', 'gasto', "gesNovoLancamento('gasto')"]];
+/* Painel: os números do mês pequenos no alto e os 6 botões grandes; a impressora na frente (o bloco); as listas com o botão que
+   resolve, na ordem O que comprar, Precisa de atenção e Contas; e embaixo os 4 cartões, as metas e as últimas vendas. */
 VIEWS.painel = function () {
-  const mes = mesAtual(), rv = resumoVendas(vendasDoMes(mes)), fila = filaProducao();
+  const mes = mesAtual(), rv = resumoVendas(vendasDoMes(mes)), fila = filaProducao(), meta = num(S.config.metaFat);
   const prontas = soma(S.produtos, p => Math.max(0, num(p.estoque))), comEstoque = S.produtos.filter(p => num(p.estoque) > 0).length;
   const atencao = opItensAtencao(), contas = opItensContas(), comprar = materiaisParaComprar().comprar;
   const aPagar = contas.filter(x => x.pagar && x.st !== 'aberta');
-  const saltos = `<div class="op-saltos" role="group" aria-label="Ir para">${opSalto('op-atencao', 'falhas', 'Precisa de atenção', atencao.length, atencao.some(x => x.tom === 'bad'))}${opSalto('op-contas', 'contas', 'Contas', contas.length, contas.some(x => x.tom === 'bad'))}${opSalto('op-material', 'filamentos', 'O que comprar', comprar.length, comprar.some(m => m.nivel === 'falta' || m.nivel === 'acabou'))}</div>`;
-  return `<div class="head op-head"><div><h1>Painel</h1><p>Resumo de ${esc(nomeMesLongo(mes))}</p></div><div class="head-acoes">${saltos}</div></div>` +
+  const saltos = `<div class="op-saltos" role="group" aria-label="Ir para">${opSalto('op-material', 'filamentos', 'O que comprar', comprar.length, comprar.some(m => m.nivel === 'falta' || m.nivel === 'acabou'))}${opSalto('op-atencao', 'falhas', 'Precisa de atenção', atencao.length, atencao.some(x => x.tom === 'bad'))}${opSalto('op-contas', 'contas', 'Contas', contas.length, contas.some(x => x.tom === 'bad'))}</div>`;
+  const dia = maiuscula(new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  const lucro = `<b class="num ${rv.lucro < 0 ? 'neg' : 'pos'}">${brl(rv.lucro)}</b>`;
+  const nums = `<div class="op-mes"><a class="op-num" href="#relatorios"><span>Faturamento de ${esc(nomeMes(mes).split('/')[0])}</span><b class="num">${brl(rv.bruto)}</b></a><a class="op-num" href="#relatorios"><span>Lucro</span>${lucro}</a>${meta > 0
+    ? `<a class="op-num" href="#config"><span>Meta</span><b class="num">${pct(Math.round(rv.bruto / meta * 100))}</b></a>` : ''}</div>`;
+  return `<div class="head op-head"><div><h1>Painel</h1><p class="op-data">${esc(dia)}</p><p class="op-mes-txt">${esc(maiuscula(nomeMesLongo(mes).split(' ')[0]))}: <b class="num">${brl(rv.bruto)}</b> · lucro ${lucro}</p></div>${nums}<div class="head-acoes">${saltos}</div></div>` +
     (!S.filamentos.length && !S.produtos.length ? opPainelPassos() : '') +
+    `<div class="op-atalhos" role="group" aria-label="Atalhos">${opAtalhos.map(([k, t, ic, fn]) => `<button type="button" class="op-atalho" data-atalho="${k}" onclick="${fn}">${icone(ic)}<span>${t}</span></button>`).join('')}</div>` +
     opBloco('painel') +
-    `<div class="op-blocos"><div class="op-col">${opBlocoLista('op-atencao', 'Precisa de atenção', atencao, 'atencao', 'Tudo em dia.')}</div>
-      <div class="op-col">${opBlocoLista('op-contas', 'Contas', contas, 'contas', 'Nada para pagar nos próximos 7 dias.',
-        aPagar.length ? `<span class="txt-sm muted">até hoje: <b class="num">${brl(soma(aPagar, 'valor'))}</b></span>` : '<a class="link txt-sm" href="#contas">Ver todas</a>')}
-      ${cadListaComprar('painel')}</div></div>
+    // O que comprar na coluna larga, à esquerda (no celular, logo depois do bloco); Precisa de atenção e Contas na outra, nesta ordem
+    `<div class="op-blocos"><div class="op-col">${cadListaComprar('painel')}</div><div class="op-col">${opBlocoLista('op-atencao', 'Precisa de atenção', atencao, 'atencao', 'Tudo em dia.')}${opBlocoLista('op-contas', 'Contas', contas, 'contas', 'Nada para pagar nos próximos 7 dias.',
+      aPagar.length ? `<span class="txt-sm muted">até hoje: <b class="num">${brl(soma(aPagar, 'valor'))}</b></span>` : '<a class="link txt-sm" href="#contas">Ver todas</a>')}</div></div>
     <div class="cards">
       ${kpi('Faturamento do mês', brl(rv.bruto), opPl(rv.qtd, 'peça vendida', 'peças vendidas'))}
       ${kpi('Lucro do mês', brl(rv.lucro), 'margem ' + pct(rv.margem), rv.lucro > 0 ? 'pos' : rv.lucro < 0 ? 'neg' : '')}
@@ -422,59 +448,110 @@ VIEWS.painel = function () {
     <div class="cols">${opPainelMetas(rv)}${opPainelVendas()}</div>`;
 };
 
-/* ---------- Tela: Produção ---------- */
+/* ---------- Tela: Produção ----------
+   Mais curta: a manutenção mais urgente e os produtos abaixo do mínimo em faixas (o "+N" cria a ordem em 1 clique, com Desfazer, como
+   o Criar ordem do Painel), a fila com Passar na frente, Subir, Descer, Editar e Excluir em ícones (no celular e nas telas estreitas,
+   no ⋯), e as 5 concluídas mais recentes (Mostrar mais), com Repetir. Tudo o que estava na linha continua: no ícone ou no ⋯ (opMais).
+   O nome da ordem é só texto (Editar fica no ícone ou no ⋯). No celular a fila e as concluídas são cartões, sem tabela para arrastar (styles.css). Os botões
+   novos esperam 1 s quando o outro aparelho mudou a fila (op-acao). */
+let opFeitasTodas = false, opSugTodas = false;              // "Mostrar mais" das concluídas e "mais N" da faixa Produzir (até recarregar)
+/* Botão só de ícone na linha: o rótulo aparece ao parar o mouse em cima e é o que o leitor de tela lê. extra: atributos (disabled). */
+const opBtnIc = (ic, rotulo, fn, id, cls = '', extra = '') =>
+  `<button type="button" class="op-ic leve op-acao ${cls}" data-id="${esc(id)}" title="${esc(rotulo)}" aria-label="${esc(rotulo)}" ${extra} onclick="${fn}(this.dataset.id)">${opSvg(ic)}</button>`;
+/* Subir e descer na fila (o foco volta para a mesma seta depois: opMover procura data-mover). */
 const opSeta = (o, dir, pode) => {
   const txt = (dir < 0 ? 'Subir' : 'Descer') + ' na fila';
-  return `<button type="button" class="btn ghost sm" data-id="${esc(o.id)}" data-mover="${dir}" onclick="opMover(this.dataset.id, ${dir})" title="${txt}" aria-label="${txt}"${pode ? '' : ' disabled'}>${dir < 0 ? '↑' : '↓'}</button>`;
+  return `<button type="button" class="op-ic leve op-acao" data-id="${esc(o.id)}" data-mover="${dir}" onclick="opMover(this.dataset.id, ${dir})" title="${txt}" aria-label="${txt}"${pode ? '' : ' disabled'}>${opSvg(dir < 0 ? 'subir' : 'descer')}</button>`;
 };
 /* Uma ordem da fila (a que imprime fica no bloco, acima). destaque: Iniciar em vermelho na primeira da fila com a impressora
    livre. r: o que ela gasta de cada filamento, já descontando o que as ordens da frente (e a que imprime) vão usar
    (materialDaFila): um visto, ou "falta 15 g". */
 function opLinhaFila(x, naFila, destaque, r) {
-  const o = x.o, cliente = byId('clientes', o.clienteId);
-  const sub = [cliente ? esc(cliente.nome) : '', esc(o.obs)].filter(Boolean).join(' · ');
+  const o = x.o, sub = opSubOrdem(o), i = naFila.indexOf(x);
   /* a ordem já tem falha registrada (aqui ou no outro aparelho): quem vai registrar outra vê antes */
   const seloFalhou = opSeloFalhou(o), falhou = seloFalhou ? `<div>${seloFalhou}</div>` : '';
-  const i = naFila.indexOf(x);
-  const acoes = `<div class="rowbtns">${opBtn('Iniciar', 'opIniciar', o.id, destaque ? '' : 'ghost')}${opSeta(o, -1, i > 0)}${opSeta(o, 1, i >= 0 && i < naFila.length - 1)}${opBtn('Editar', 'opEditarOrdem', o.id)}${opBtn('Excluir', 'opExcluirOrdem', o.id, 'danger')}</div>`;
-  return `<tr>
-    <td${opColNome}><b>${opProduto(o.produtoId)}</b>${sub ? `<small>${sub}</small>` : ''}${o.status === 'imprimindo' ? `<div>${selo('Imprimindo', 'info')}</div>` : ''}${falhou}</td>
-    <td class="right num">${nf(o.qtd)}</td>
-    <td class="right num">${x.p ? horasFmt(x.horas) : '—'}</td>
+  const icones = `<span class="op-ics">${opBtnIc('frente', 'Passar na frente', 'opFrente', o.id, '', i > 0 ? '' : 'disabled')}${opSeta(o, -1, i > 0)}${opSeta(o, 1, i >= 0 && i < naFila.length - 1)}` +
+    `${opBtnIc('editar', 'Editar a ordem', 'opEditarOrdem', o.id)}${opBtnIc('excluir', 'Excluir a ordem', 'opExcluirOrdem', o.id, 'perigo')}</span>`;
+  return `<tr data-ordem="${esc(o.id)}"${i === 0 ? ' class="op-prim"' : ''}>
+    <td class="op-pos">${i + 1}</td>
+    <td class="op-c-nome"><b class="op-nl"><span class="op-so-cel">${nf(o.qtd)}× </span>${opProduto(o.produtoId)}</b>${sub ? `<small>${sub}</small>` : ''}<small class="op-so-cel op-fim-cel">${x.p ? horasFmt(x.horas) + ' · ' : ''}termina ${opQuandoHora(x.fim)}</small>${falhou}</td>
+    <td class="right num op-c-qtd">${nf(o.qtd)}</td>
+    <td class="right num op-c-tempo">${x.p ? horasFmt(x.horas) : '—'}</td>
     <td class="op-mat">${opFios(r) || '<span class="muted">—</span>'}</td>
-    <td class="num">${dataHora(x.fim)}</td>
-    <td>${opPrazo(x)}</td>
-    <td>${acoes}</td></tr>`;
+    <td class="num op-c-fim">${dataHora(x.fim)}</td>
+    <td class="op-c-prazo${o.prazo ? '' : ' nada'}">${opPrazo(x)}</td>
+    <td class="op-c-ac"><div class="rowbtns">${opBtn('Iniciar', 'opIniciar', o.id, (destaque ? '' : 'ghost') + ' op-acao')}${icones}${opBtnMais('linha', o.id, 'op-mais-linha op-acao')}</div></td></tr>`;
 }
+/* Uma concluída: Repetir (a janela de nova ordem já com o produto, a quantidade e o cliente dela), e Reabrir, Editar e Excluir em
+   ícones (no celular, no ⋯). Quem passou pelo acabamento volta para "Em acabamento" ao reabrir; as outras voltam a imprimir ou para
+   a fila. */
 function opLinhaFeita(o) {
-  /* quem passou pelo acabamento volta para "Em acabamento" ao reabrir; as outras voltam a imprimir ou para a fila */
   const sub = [o.passouAcabamento ? 'Passou pelo acabamento' : '', esc(o.obs)].filter(Boolean).join(' · ');
-  const reabrir = opBtn('Reabrir', 'opReabrir', o.id, 'ghost', o.passouAcabamento ? 'Volta para Em acabamento' : 'Volta a imprimir ou para a fila');
+  const repetir = byId('produtos', o.produtoId) ? opBtnAcao('Repetir', 'opRepetir', o.id, 'ghost sm', 'title="Abre a nova ordem com o mesmo produto, a mesma quantidade e o mesmo cliente"') : '';
+  const icones = `<span class="op-ics">${opBtnIc('reabrir', o.passouAcabamento ? 'Reabrir: volta para Em acabamento' : 'Reabrir: volta a imprimir ou para a fila', 'opReabrir', o.id)}` +
+    `${opBtnIc('editar', 'Editar a ordem', 'opEditarOrdem', o.id)}${opBtnIc('excluir', 'Excluir a ordem', 'opExcluirOrdem', o.id, 'perigo')}</span>`;
   return `<tr>
-    <td class="num">${esc(dataBR(o.fim))}</td>
-    <td${opColNome}><b>${opProduto(o.produtoId)}</b>${sub ? `<small>${sub}</small>` : ''}</td>
-    <td class="right num">${nf(o.qtd)}</td>
-    <td class="right num">${gramas(soma(o.consumo, 'g'))}</td>
-    <td class="right num">${brl(num(o.custoUnit) * num(o.qtd))}</td>
-    <td>${nomeDe('clientes', o.clienteId)}</td>
-    <td><div class="rowbtns">${reabrir}${opBtn('Editar', 'opEditarOrdem', o.id)}${opBtn('Excluir', 'opExcluirOrdem', o.id, 'danger')}</div></td></tr>`;
+    <td class="num op-c-data">${esc(dataBR(o.fim))}</td>
+    <td class="op-c-nome"><b><span class="op-so-cel">${nf(o.qtd)}× </span>${opProduto(o.produtoId)}</b>${sub ? `<small>${sub}</small>` : ''}</td>
+    <td class="right num op-c-x">${nf(o.qtd)}</td>
+    <td class="right num op-c-x">${gramas(soma(o.consumo, 'g'))}</td>
+    <td class="right num op-c-x">${brl(num(o.custoUnit) * num(o.qtd))}</td>
+    <td class="op-c-x">${nomeDe('clientes', o.clienteId)}</td>
+    <td class="op-c-ac"><div class="rowbtns">${repetir}${icones}${opBtnMais('feita', o.id, 'op-mais-linha op-acao')}</div></td></tr>`;
 }
-/* Produção: o bloco (o que imprime, a próxima e o acabamento, com os botões), as sugestões, a fila com o filamento de cada ordem
-   e as concluídas. */
+/* Mostrar mais das concluídas. O botão some ao mostrar todas: pelo teclado, o cursor vai para a primeira das que apareceram (sem
+   isso ele cairia no começo da tela). */
+function opMostrarFeitas() {
+  const teclado = Date.now() - ultimoTeclado < 400;
+  opFeitasTodas = true;
+  opRenderDaqui();
+  const tr = $$('#op-feitas tbody tr')[5];
+  if (teclado && tr) focarDeNovo([...tr.querySelectorAll('button')].find(b => b.getClientRects().length));
+}
+/* Repetir uma ordem já feita: a janela de nova ordem com o mesmo produto, a mesma quantidade e o mesmo cliente (prazo e observação
+   em branco, como numa ordem nova). Nada é gravado até Salvar. */
+function opRepetir(id) {
+  const o = byId('ordens', id);
+  if (!o || !byId('produtos', o.produtoId)) { toast('O produto desta ordem não existe mais.', 'bad'); return render(); }
+  opNovaOrdem(o.produtoId, o.clienteId, o.qtd);
+}
+/* A manutenção mais urgente (vencida ou perto de vencer) numa faixa, com Feito (a janela de sempre). */
+function opFaixaManut() {
+  const l = S.manutItens.map(i => ({ i, s: statusManutencao(i) })).filter(x => x.s.estado !== 'ok').sort((a, b) => b.s.pct - a.s.pct);
+  if (!l.length) return '';
+  const { i, s } = l[0], venc = s.estado === 'vencida';
+  return `<div class="op-faixa op-faixa-manut${venc ? '' : ' perto'}" id="op-manut">${icone('manutencao')}<div class="espaco"><b>${esc(i.nome)}</b> <span class="${venc ? 'neg' : 'aviso'}">${venc ? `passou ${nf(s.usadoH - num(i.intervaloH))} h` : `faltam ${nf(s.faltaH)} h`}</span>${l.length > 1
+    ? `<span class="muted" title="${esc(l.slice(1).map(y => y.i.nome).join(', '))}"> · mais ${nf(l.length - 1)}</span>` : ''}</div>${opBtnAcao('Feito', 'opFeito', i.id, 'ghost sm')}</div>`;
+}
+/* Os produtos abaixo do estoque mínimo (sugestoesProducao): "+12 Bola de Natal" cria a ordem em 1 clique, com Desfazer e o código
+   fixo da sugestão (opCriarDaSugestao, o mesmo do Criar ordem do Painel). Mostra 3 (ou 4, se só sobraria um) e "mais N". */
+function opFaixaSugestoes(sug) {
+  if (!sug.length) return '';
+  const l = opSugTodas || sug.length <= 4 ? sug : sug.slice(0, 3);
+  // o nome inteiro também no texto que aparece ao parar o mouse (na faixa estreita ele é cortado com reticências)
+  const bt = s => `<button type="button" class="btn ghost op-acao" data-id="${esc(s.p.id)}" data-qtd="${esc(s.falta)}" data-cod="${esc(codigoSugestao(s.p.id))}" title="${esc(`Criar ordem: ${nf(s.falta)}× ${s.p.nome}. Tem ${nf(s.estoque)}, mínimo ${nf(s.minimo)}, ${nf(s.emProducao)} em produção`)}"
+    aria-label="${esc(`Criar ordem: ${nf(s.falta)}× ${s.p.nome}`)}" onclick="opCriarDaSugestao(this.dataset.id, this.dataset.qtd, this.dataset.cod)"><b>+${nf(s.falta)}</b><span>${esc(s.p.nome)}</span></button>`;
+  return `<div class="op-faixa" id="op-sug"><span class="op-rot" title="Produtos abaixo do estoque mínimo: um clique cria a ordem">Produzir</span><div class="op-sug">${l.map(bt).join('')}${sug.length > l.length
+    ? `<button type="button" class="btn ghost op-sug-mais" onclick="opSugTodas = true; opRenderDaqui()">mais ${nf(sug.length - l.length)}</button>` : ''}</div></div>`;
+}
+/* Produção: o bloco (o que imprime, a próxima e o acabamento, com os botões), as faixas, a fila com o filamento de cada ordem e as
+   concluídas. No celular: o bloco, a fila, as faixas e as concluídas, nesta ordem (styles.css). */
 VIEWS.producao = function () {
   const fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila'), mat = materialDaFila(), sug = sugestoesProducao();
-  const feitas = opRecentes(S.ordens.filter(o => o.status === 'concluido'), 'fim');
+  const feitas = opRecentes(S.ordens.filter(o => o.status === 'concluido'), 'fim'), n = opFeitasTodas ? 30 : 5;
   const resumo = naFila.length ? `${opPl(naFila.length, 'ordem', 'ordens')} · a fila toda termina ${dataHora(Math.max(...fila.map(x => x.fim)))}` : '';
   const proxima = naFila.length && naFila.length === fila.length ? naFila[0] : null;   // nada imprimindo: a primeira da fila é a próxima
-  return head('Produção', 'A previsão considera a impressora rodando sem parar, uma ordem por vez.', opBtnNovaOrdem) +
+  const manut = opFaixaManut(), produzir = opFaixaSugestoes(sug);
+  return '<div class="op-producao">' + head('Produção', 'A previsão considera a impressora rodando sem parar, uma ordem por vez.', opBtnNovaOrdem) +
     opBloco('producao') +
-    (sug.length ? `<div class="panel" id="op-sug"><h2>Sugestões de produção <small>${opPl(sug.length, 'produto abaixo', 'produtos abaixo')} do estoque mínimo</small></h2>${opListaSugestoes(sug)}</div>` : '') +
+    (manut || produzir ? `<div class="op-faixas${manut && produzir ? ' duas' : ''}">${manut}${produzir}</div>` : '') +
     `<div class="panel" id="op-fila"><h2>Fila da impressora${resumo ? ` <small>${resumo}</small>` : ''}</h2>${naFila.length
-      ? tabela(['Produto', { t: 'Qtd', r: 1 }, { t: 'Tempo', r: 1 }, 'Filamento', 'Previsão de término', 'Prazo', ''], naFila.map(x => opLinhaFila(x, naFila, x === proxima, mat.por.get(x.o.id))).join(''))
+      ? tabela(['', { t: 'Produto', nome: 1 }, { t: 'Qtd', r: 1 }, { t: 'Tempo', r: 1 }, 'Filamento', 'Termina', 'Prazo', ''], naFila.map(x => opLinhaFila(x, naFila, x === proxima, mat.por.get(x.o.id))).join(''))
       : fila.length ? '<p class="op-vazio">Nada na fila depois do que está imprimindo.</p>' : opVazioFila()}</div>` +
-    `<div class="panel" id="op-feitas"><h2>Concluídas${feitas.length > 30 ? ` <small>as 30 mais recentes de ${nf(feitas.length)}</small>` : ''}</h2>${feitas.length
-      ? tabela(['Data', 'Produto', { t: 'Qtd', r: 1 }, { t: 'Filamento usado', r: 1 }, { t: 'Custo', r: 1 }, 'Cliente', ''], feitas.slice(0, 30).map(o => opLinhaFeita(o)).join(''))
-      : vazio('Nenhuma ordem concluída ainda. Quando a impressão terminar, clique em Concluir para as peças entrarem no estoque.')}</div>`;
+    `<div class="panel" id="op-feitas"><h2>Concluídas${feitas.length > n ? ` <small>as ${n} mais recentes de ${nf(feitas.length)}</small>` : ''}</h2>${feitas.length
+      ? tabela(['Data', { t: 'Produto', nome: 1 }, { t: 'Qtd', r: 1 }, { t: 'Filamento usado', r: 1 }, { t: 'Custo', r: 1 }, 'Cliente', ''], feitas.slice(0, n).map(opLinhaFeita).join('')) +
+        (feitas.length > n && !opFeitasTodas ? '<p class="op-mostrar"><button type="button" class="btn ghost sm" onclick="opMostrarFeitas()">Mostrar mais</button></p>' : '')
+      : vazio('Nenhuma ordem concluída ainda. Quando a impressão terminar, clique em Concluir para as peças entrarem no estoque.')}</div></div>`;
 };
 
 /* ---------- Desfazer (8 s, no aviso) ----------

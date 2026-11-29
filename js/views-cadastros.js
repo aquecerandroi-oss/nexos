@@ -1,7 +1,9 @@
 'use strict';
 /* Nexos — cadastros: telas de Produtos, Filamentos, Compras e Insumos, a lista O que comprar e o Acertar estoque.
    Outros arquivos chamam: cadEditarProduto(id) (sem id = produto novo), cadNovaCompra(filamentoId) e cadReporInsumo(id) (as
-   janelas já preenchidas com a última compra), cadListaComprar('painel' | 'compras') e cadAcertar('fil' | 'ins' | 'prod', id).
+   janelas já preenchidas com a última compra), cadListaComprar('painel' | 'compras'), cadAcertar('fil' | 'ins' | 'prod', id),
+   cadAcertarEscolher() (escolher o item e acertar) e, nas Peças prontas, cadFiltroHTML, cadVerEstoque e cadNivel (a ordem do que acaba
+   primeiro, o filtro e a barra).
    Tudo que é global neste arquivo começa com "cad". A matemática de custo, estoque e preço médio fica em calc.js.
    O peso e o tempo do arquivo do fatiador vêm de lerArquivoFatiado(file), de fatiador.js, quando ele está carregado. */
 
@@ -507,7 +509,12 @@ function cadFatiadoRepintar() {
     ${avisos}`);
 }
 
-/* ---------- Filamentos ---------- */
+/* ---------- Filamentos ----------
+   Pelo que acaba primeiro (ver "Filamentos, Insumos e Peças prontas pelo que acaba primeiro", mais abaixo): a barra do que tem contra
+   o que a fila usa, o que sobra depois da fila, Comprei (Chegou, quando alguém marcou "Já pedi") e Acertar à vista na linha, e Já
+   pedi, Editar e Excluir no ⋯. O número do estoque abre o Acertar no celular (no computador, o botão Acertar fica na linha, longe do
+   aviso do canto de baixo à esquerda). O nome é texto, não botão: o aviso do computador fica em cima da coluna do nome, e nenhum
+   botão pode ficar embaixo dele logo depois de uma ação (Editar está no ⋯). */
 VIEWS.filamentos = function () {
   const novo = '<button class="btn" onclick="cadEditarFilamento()">+ Novo filamento</button>';
   const topo = head('Filamentos', 'Estoque e preço médio por kg de cada material',
@@ -517,34 +524,28 @@ VIEWS.filamentos = function () {
   }
   const alerta = num(S.config.alertaEstoque);
   const valorDe = f => Math.max(0, num(f.estoqueG)) / 1000 * num(f.precoKg);   // estoque negativo não vale dinheiro
-  const ultima = new Map();
-  S.compras.forEach(c => { const d = String(c.data || ''); if (d > (ultima.get(c.filamentoId) || '')) ultima.set(c.filamentoId, d); });
   const baixos = S.filamentos.filter(f => num(f.estoqueG) <= alerta).length;
-  /* o estoque fica logo depois do nome (no celular, à vista sem arrastar a tabela) e o próprio número abre o Acertar estoque;
-     Comprei abre a compra já preenchida com a última (vira Chegou quando alguém marcou "Já pedi"); Acertar vem no fim da linha */
-  const linhas = cadPorNome(S.filamentos).map(f => {
-    const est = num(f.estoqueG);
-    return `<tr>
-      <td class="nowrap">${cadPonto(f.cor)}<b>${esc(f.nome)}</b>${f.pedidoEm ? `<small class="cad-pedido">${cadPedidoTxt({ em: f.pedidoEm, por: f.pedidoPor })}</small>` : ''}</td>
-      <td class="right num${est <= alerta ? ' neg' : ''}">${cadNumEstoque('fil', f, gramas(est))}</td>
-      <td>${esc(f.tipo || '—')}</td>
-      <td class="right num">${brl(f.precoKg)}</td>
-      <td class="right num">${brl(valorDe(f))}</td>
-      <td class="num">${ultima.has(f.id) ? esc(dataBR(ultima.get(f.id))) : '—'}</td>
-      <td><div class="rowbtns">
-        ${f.pedidoEm ? cadBtnChegou('fil', f) : cadBtn('Comprei', 'cadNovaCompra', f.id)}
-        ${cadBtn('Editar', 'cadEditarFilamento', f.id)}
-        ${cadBtn('Excluir', 'cadExcluirFilamento', f.id, 'danger')}
-        ${cadBtnAcertar('fil', f.id)}
-      </div></td>
-    </tr>`;
+  const todos = S.filamentos.map(f => situacaoMaterial('fil', f)), faltaG = soma(todos, 'falta'), comFalta = todos.filter(m => m.falta).length;
+  const lista = cadVerEstoque('fil', todos);
+  const linhas = lista.map((m, i) => {
+    const f = m.r, u = ultimaCompra(f.id), fo = u && byId('fornecedores', u.fornecedorId);
+    return `<tr ${cadTrCartao(m)} ${cadLinhaBusca('fil', f.nome + ' ' + (f.tipo || ''))}>
+      <td class="cad-c-nome"><span class="nowrap">${cadPonto(f.cor)}<b>${esc(f.nome)}</b></span><small>${esc(f.tipo || '—')}<span class="cad-so-cel"> · ${brl(f.precoKg)}/kg</span></small>${m.pedido ? `<small class="cad-pedido">${cadPedidoTxt(m.pedido)}</small>` : ''}</td>
+      <td class="cad-c-est right num${NIVEL_MATERIAL[m.nivel] < 3 ? ' neg' : ''}">${cadNumEstoque('fil', f, gramas(m.tem))}${cadNivelMat(m)}</td>
+      <td class="cad-c-x right num" data-l="A fila usa">${m.fila ? gramas(m.fila) : '<span class="muted">—</span>'}</td>
+      <td class="cad-c-sobra">${cadSobraMat(m)}</td>
+      <td class="cad-c-x right num" data-l="Preço médio / kg">${brl(f.precoKg)}<small>${brl(valorDe(f))} em estoque</small></td>
+      <td class="cad-c-x num" data-l="Última compra">${u ? esc(dataBR(u.data)) + `<small class="cad-corta"${fo ? ` title="${esc(fo.nome)}"` : ''}>${brl(u.valor)}${fo ? ' · ' + esc(fo.nome) : ''}</small>` : '—'}</td>
+      ${cadAcoesMat(m, i === 0 && NIVEL_MATERIAL[m.nivel] < 2 && !m.pedido)}</tr>`;
   }).join('');
-  return topo + `<div class="cards">
+  return '<div class="cad-ordem">' + topo + `<div class="cards">
       ${kpi('Em estoque', gramas(soma(S.filamentos, f => Math.max(0, num(f.estoqueG)))), cadPlural(S.filamentos.length, 'filamento', 'filamentos'))}
       ${kpi('Valor em estoque', brl(soma(S.filamentos, valorDe)), 'pelo preço médio de cada um')}
       ${kpi('Abaixo do alerta', nf(baixos), 'com ' + gramas(alerta) + ' ou menos', baixos ? 'neg' : '')}
+      ${kpi('Falta para a fila', faltaG ? gramas(faltaG) : '0 g', comFalta ? 'em ' + cadPlural(comFalta, 'filamento', 'filamentos') : 'dá para a fila toda', faltaG ? 'neg' : 'pos')}
     </div>
-    <div class="panel">${tabela(['Filamento', { t: 'Estoque', r: 1 }, 'Tipo', { t: 'Preço médio / kg', r: 1 }, { t: 'Valor em estoque', r: 1 }, 'Última compra', ''], linhas)}</div>`;
+    <div class="panel cad-tab cad-1" id="cad-tab-fil" data-lista="fil">${cadFiltroHTML('fil', todos, 'Buscar filamento')}${linhas
+    ? tabela(['Filamento', { t: 'Estoque', r: 1 }, { t: 'A fila usa', r: 1 }, 'Sobra', { t: 'Preço médio / kg', r: 1 }, 'Última compra', ''], linhas) : vazio(cadNadaNoFiltro('fil'))}<div data-sem="fil" hidden>${vazio('Nenhum filamento com esse nome.')}</div></div></div>`;
 };
 function cadEditarFilamento(id) {
   const f = id ? byId('filamentos', id) : null;
@@ -744,15 +745,16 @@ function cadPreCompra(filamentoId) {
   return { u, fora, fornecedorId: u && byId('fornecedores', u.fornecedorId) ? u.fornecedorId : '', pesoG: u && num(u.pesoG) > 0 ? num(u.pesoG) : 1000, valor: u && !fora ? num(u.valor) : '' };
 }
 /* Abre o formulário de compra de filamento (já com o filamento escolhido, se vier o id), preenchido com a última compra dele.
-   Também é chamado por outras telas. Sem filamento escolhido (Registrar compra, + Nova compra), a janela abre como sempre (o valor
-   em branco) e só se preenche quando a pessoa escolhe o filamento. opc.chegou: "2 de 3" (Chegou tudo: uma compra de cada vez; ao
-   registrar, abre a próxima). opc.em: aberta pelo Chegou, com a marca do "Já pedi" que a tela mostrava (se ela sumir com a janela
-   aberta, pergunta antes de gravar). */
+   Também é chamado por outras telas. Sem filamento escolhido (Registrar compra do Painel, Compra da barra do celular, + Nova compra),
+   a janela abre com a lista em "escolha o filamento" (nenhum marcado: escolher qualquer um, até o primeiro do alfabeto, preenche a
+   janela com a última compra dele; quem só digita o valor não grava no rolo errado) e o valor em branco. Com um filamento só, ele já
+   vem escolhido e preenchido. opc.chegou: "2 de 3" (Chegou tudo: uma compra de cada vez; ao registrar, abre a próxima). opc.em:
+   aberta pelo Chegou, com a marca do "Já pedi" que a tela mostrava (se ela sumir com a janela aberta, pergunta antes de gravar). */
 function cadNovaCompra(filamentoId, opc = {}) {
   if (!S.filamentos.length) { toast('Cadastre um filamento antes de registrar uma compra.'); ir('filamentos'); return; }
   const filamentos = cadPorNome(S.filamentos), vistos = codigosNaTela('compras');   // as compras na tela ao abrir a janela
-  const escolhido = !!byId('filamentos', filamentoId), ini = escolhido ? filamentoId : filamentos[0].id, aberta = Date.now(), mexeu = new Set();
-  let pre = escolhido ? cadPreCompra(ini) : { u: null, fora: false, fornecedorId: '', pesoG: 1000, valor: '' }, valorConferido = false, outraConfirmada = false;
+  const ini = byId('filamentos', filamentoId) ? filamentoId : filamentos.length === 1 ? filamentos[0].id : '', aberta = Date.now(), mexeu = new Set();
+  let pre = ini ? cadPreCompra(ini) : { u: null, fora: false, fornecedorId: '', pesoG: 1000, valor: '' }, valorConferido = false, outraConfirmada = false;
   const pesoDoCampo = form => numTexto((campoDoForm(form, 'pesoG') || {}).value);
   // o peso de agora é outro que o da última (e dá para saber o preço por kg dela)
   const outroPeso = form => { const u = pre.u, g = pesoDoCampo(form); return !!u && num(u.pesoG) > 0 && isFinite(g) && g > 0 && g !== num(u.pesoG); };
@@ -775,10 +777,10 @@ function cadNovaCompra(filamentoId, opc = {}) {
   openForm({
     title: 'Registrar compra de filamento' + (opc.chegou ? ` (${opc.chegou})` : ''),
     saveLabel: 'Registrar compra',
-    foco: 'valor', esperaEnter: 500,
+    foco: 'valor', esperaEnter: 500,          // sem filamento escolhido, Registrar só passa depois de escolher (a lista é obrigatória)
     fields: [
       { k: 'data', label: 'Data da compra', type: 'date' },
-      { k: 'filamentoId', label: 'Filamento', type: 'select', req: true, options: filamentos.map(f => [f.id, f.nome]) },
+      { k: 'filamentoId', label: 'Filamento', type: 'select', req: true, options: [...(ini ? [] : [['', '— escolha o filamento —']]), ...filamentos.map(f => [f.id, f.nome])] },
       { k: 'fornecedorId', label: 'Fornecedor', type: 'select', options: [['', '— sem fornecedor —'], ...cadPorNome(S.fornecedores).map(f => [f.id, f.nome])] },
       { k: 'pesoG', label: 'Peso comprado (g)', type: 'number', req: true, hint: 'Em gramas: 1 kg = 1000' },
       { k: 'valor', label: 'Valor total pago (R$)', type: 'number', req: true, hint: 'Inclua o frete' },
@@ -889,7 +891,9 @@ function cadExcluirFornecedor(id) {
   toast('Fornecedor excluído.');
 }
 
-/* ---------- Insumos ---------- */
+/* ---------- Insumos ----------
+   Pelo que acaba primeiro, como os filamentos: a barra do que tem contra o que a fila usa, o que sobra, Repor (Chegou, quando alguém
+   marcou "Já pedi") e Acertar à vista na linha, e Já pedi, Editar e Excluir no ⋯. */
 VIEWS.insumos = function () {
   const novo = '<button class="btn" onclick="cadEditarInsumo()">+ Novo insumo</button>';
   const topo = head('Insumos', 'Embalagens, ímãs, parafusos e outros itens usados nas peças. A baixa acontece quando a impressão termina.', novo);
@@ -898,25 +902,21 @@ VIEWS.insumos = function () {
   }
   const usos = new Map();   // insumo -> em quantos produtos aparece
   S.produtos.forEach(p => { new Set((p.insumos || []).map(x => x.insumoId)).forEach(id => usos.set(id, (usos.get(id) || 0) + 1)); });
-  /* o estoque (com a unidade) fica logo depois do nome e o próprio número abre o Acertar estoque; Repor abre a reposição já
-     preenchida com a última (vira Chegou quando alguém marcou "Já pedi"); Acertar vem no fim da linha */
-  const linhas = cadPorNome(S.insumos).map(i => {
-    const est = num(i.estoque), minimo = num(i.minimo), n = usos.get(i.id) || 0;
-    return `<tr>
-      <td style="min-width:150px"><b>${esc(i.nome)}</b>${i.pedidoEm ? `<small class="cad-pedido">${cadPedidoTxt({ em: i.pedidoEm, por: i.pedidoPor })}</small>` : ''}</td>
-      <td class="right num${est < 0 || (minimo > 0 && est <= minimo) ? ' neg' : ''}">${cadNumEstoque('ins', i, nf(est, 2) + ' ' + esc(i.unidade || 'un'))}</td>
-      <td class="right num">${cadCusto(i.custo)}</td>
-      <td class="right num">${minimo > 0 ? nf(minimo, 2) : '—'}</td>
-      <td>${n ? cadPlural(n, 'produto', 'produtos') : '<span class="muted">Nenhum produto</span>'}</td>
-      <td><div class="rowbtns">
-        ${i.pedidoEm ? cadBtnChegou('ins', i) : cadBtn('Repor', 'cadReporInsumo', i.id)}
-        ${cadBtn('Editar', 'cadEditarInsumo', i.id)}
-        ${cadBtn('Excluir', 'cadExcluirInsumo', i.id, 'danger')}
-        ${cadBtnAcertar('ins', i.id)}
-      </div></td>
-    </tr>`;
+  const todos = S.insumos.map(i => situacaoMaterial('ins', i)), lista = cadVerEstoque('ins', todos);
+  const linhas = lista.map((m, k) => {
+    const i = m.r, est = num(i.estoque), n = usos.get(i.id) || 0, un = esc(i.unidade || 'un');
+    return `<tr ${cadTrCartao(m)} ${cadLinhaBusca('ins', i.nome)}>
+      <td class="cad-c-nome" style="min-width:150px"><b>${esc(i.nome)}</b><small class="cad-so-cel">${cadCusto(i.custo)} por ${un}</small>${m.pedido ? `<small class="cad-pedido">${cadPedidoTxt(m.pedido)}</small>` : ''}</td>
+      <td class="cad-c-est right num${est < 0 || NIVEL_MATERIAL[m.nivel] < 3 ? ' neg' : ''}">${cadNumEstoque('ins', i, nf(est, 2) + ' ' + un)}${cadNivelMat(m)}</td>
+      <td class="cad-c-x right num" data-l="A fila usa">${m.fila ? nf(m.fila, 2) : '<span class="muted">—</span>'}</td>
+      <td class="cad-c-sobra">${cadSobraMat(m)}</td>
+      <td class="cad-c-x right num" data-l="Mínimo">${m.minimo > 0 ? nf(m.minimo, 2) : '—'}</td>
+      <td class="cad-c-x right num" data-l="Custo por unidade">${cadCusto(i.custo)}</td>
+      <td class="cad-c-x" data-l="Usado em">${n ? cadPlural(n, 'produto', 'produtos') : '<span class="muted">Nenhum produto</span>'}</td>
+      ${cadAcoesMat(m, k === 0 && NIVEL_MATERIAL[m.nivel] < 2 && !m.pedido)}</tr>`;
   }).join('');
-  return topo + `<div class="panel">${tabela(['Insumo', { t: 'Estoque', r: 1 }, { t: 'Custo por unidade', r: 1 }, { t: 'Mínimo', r: 1 }, 'Usado em', ''], linhas)}</div>`;
+  return '<div class="cad-ordem">' + topo + `<div class="panel cad-tab cad-1" id="cad-tab-ins" data-lista="ins">${cadFiltroHTML('ins', todos, 'Buscar insumo')}${linhas
+    ? tabela(['Insumo', { t: 'Estoque', r: 1 }, { t: 'A fila usa', r: 1 }, 'Sobra', { t: 'Mínimo', r: 1 }, { t: 'Custo por unidade', r: 1 }, 'Usado em', ''], linhas) : vazio(cadNadaNoFiltro('ins'))}<div data-sem="ins" hidden>${vazio('Nenhum insumo com esse nome.')}</div></div></div>`;
 };
 function cadEditarInsumo(id) {
   const i = id ? byId('insumos', id) : null;
@@ -1063,9 +1063,9 @@ const cadBtnMat = (rotulo, fn, m, cls = 'ghost', em = '') =>
 const cadBtnChegouMat = m => cadBtnMat('Chegou', 'cadComprei', m, 'ghost', m.pedido ? m.pedido.em : '');
 /* Chegou na linha da tabela (Filamentos e Insumos), com a marca vista na tela, como na lista O que comprar. */
 const cadBtnChegou = (t, r) => `<button type="button" class="btn ghost sm" data-t="${t}" data-id="${esc(r.id)}" data-em="${esc(r.pedidoEm)}" onclick="cadComprei(this.dataset.t, this.dataset.id, this.dataset.em)">Chegou</button>`;
-/* Acertar na linha da tabela: no fim, depois dos botões de sempre (eles continuam onde estavam na versão 18 e cabem nas mesmas
-   larguras); no celular fica escondido, porque o próprio número do estoque abre o Acertar (à vista, sem arrastar a tabela). */
-const cadBtnAcertar = (t, id) => `<button type="button" class="btn ghost sm cad-acertar" data-t="${t}" data-id="${esc(id)}" onclick="cadAcertar(this.dataset.t, this.dataset.id)">Acertar</button>`;
+/* Acertar na linha (Peças prontas): à vista no computador e no cartão do celular, onde o próprio número do estoque também abre o
+   Acertar. Espera 1 s quando o outro aparelho mudou a lista (op-acao). */
+const cadBtnAcertar = (t, id) => `<button type="button" class="btn ghost sm cad-acertar op-acao" data-t="${t}" data-id="${esc(id)}" onclick="cadAcertar(this.dataset.t, this.dataset.id)">Acertar</button>`;
 /* "pedido hoje por Ana", "pedido há 2 dias por você" (HTML). Esquecido há uma semana ou mais: em amarelo. */
 function cadPedidoTxt(p) {
   const em = String((p && p.em) || ''), dia = /T/.test(em) ? (isFinite(Date.parse(em)) ? dataLocal(new Date(em)) : '') : em.slice(0, 10);
@@ -1132,6 +1132,7 @@ function cadListaComprar(onde) {
    redesenhado: o mouse parado em cima do botão segura o redesenho), pergunta antes, com o cursor em "Não registrar". */
 function cadComprei(t, id, em) {
   if (!byId(cadColDe(t), id)) return opRenderDaqui();
+  cadFicaNoLugar(t, id);                        // em Filamentos e Insumos, a linha fica no lugar depois de registrar
   const abrir = opc => (t === 'ins' ? cadReporInsumo(id, opc) : cadNovaCompra(id, opc));
   const saiu = em ? cadSaiuDoCaminho(t, id, em) : null;
   if (!saiu) return abrir(em ? { em } : {});
@@ -1302,12 +1303,14 @@ const cadDoTipo = t => (t === 'fil' ? ['filamentos', 'estoqueG', 2] : t === 'ins
 const cadTxtEstoque = (t, r, v) => (t === 'fil' ? gramas(v) : t === 'ins' ? nf(v, 3) + ' ' + (r.unidade || 'un') : cadPlural(v, 'peça', 'peças'));
 /* O número do estoque na linha da tabela. No celular é um botão que abre o Acertar estoque (fica à vista, sem arrastar a tabela);
    no computador é só o número, e o Acertar fica com os outros botões, à direita da linha: logo depois de salvar, o aviso aparece no
-   canto de baixo à esquerda e não fica em cima de botão nenhum. */
-const cadNumEstoque = (t, r, txt) => `<span class="cad-num-txt">${txt}</span><button type="button" class="cad-num" data-t="${t}" data-id="${esc(r.id)}" title="Acertar o estoque" onclick="cadAcertar(this.dataset.t, this.dataset.id)">${txt}</button>`;
+   canto de baixo à esquerda e não fica em cima de botão nenhum. Como o botão Acertar, espera 1 s quando o outro aparelho mudou a
+   lista (op-acao): pelo que acaba primeiro, uma mudança de estoque lá muda a ordem das linhas aqui, e o toque iria para outro item. */
+const cadNumEstoque = (t, r, txt) => `<span class="cad-num-txt">${txt}</span><button type="button" class="cad-num op-acao" data-t="${t}" data-id="${esc(r.id)}" title="Acertar o estoque" onclick="cadAcertar(this.dataset.t, this.dataset.id)">${txt}</button>`;
 /* t: 'fil' | 'ins' | 'prod' */
 function cadAcertar(t, id) {
   const [col, campo, casas] = cadDoTipo(t), r = byId(col, id);
   if (!r) { toast('Este item não existe mais.', 'bad'); return render(); }
+  cadFicaNoLugar(t, id);                        // em Filamentos, Insumos e Peças prontas, a linha fica no lugar depois de salvar
   const atual = num(r[campo]), m = t === 'prod' ? null : situacaoMaterial(t, r), txt = v => cadTxtEstoque(t, r, v);
   cadAcerto.passo = t === 'fil' ? 50 : 1;
   const ponto = t === 'fil' ? cadPonto(r.cor) : `<span class="cad-ico">${icone(t === 'ins' ? 'insumos' : 'produtos')}</span>`;
@@ -1376,3 +1379,188 @@ function cadDesfazerAcerto(t, id, novo, antes) {
   render();
   toast(`Desfeito: ${b.nome} voltou para ${cadTxtEstoque(t, b, antes)}.`);
 }
+
+/* ---------- Acertar estoque sem estar na linha (o botão do Painel e o Buscar ou fazer) ----------
+   Procurar (peça pronta, filamento ou insumo) e tocar: abre a janela de um campo de sempre (cadAcertar). O que precisa de atenção
+   (o mais urgente do O que comprar) vem primeiro; Enter abre o primeiro da lista. */
+let cadAcertarTipo = 'tudo';
+function cadAcertarEscolher() {
+  cadAcertarTipo = 'tudo';
+  const aberta = Date.now();
+  abrirModal(`<div class="ini-q">${icone('lupa')}<input id="cadAq" type="search" autocomplete="off" enterkeyhint="go" placeholder="Nome da peça, do filamento ou do insumo" aria-label="Procurar o que acertar"></div>
+    <div class="cad-seg cad-seg-largo" role="group" aria-label="Mostrar">${[['tudo', 'Tudo'], ['fil', 'Filamentos'], ['prod', 'Peças'], ['ins', 'Insumos']].map(([k, l]) => `<button type="button" data-k="${k}" class="${k === 'tudo' ? 'on' : ''}" aria-pressed="${k === 'tudo'}" onclick="cadAcertarFiltro(this.dataset.k)">${l}</button>`).join('')}</div>
+    <div class="cad-escolha" id="cadAl"></div>`, { title: 'Acertar estoque' });
+  const q = $('#cadAq');
+  q.oninput = cadAcertarLista;
+  q.onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault(); if (e.repeat || Date.now() - aberta < 500) return; const b = $('#cadAl button'); if (b) cadAcertarAbrir(b.dataset.t, b.dataset.id); };
+  cadAcertarLista();
+  focarBusca(q);                    // aberta pelo teclado ou pelo mouse: o cursor no campo (com o dedo, não: base.js)
+}
+function cadAcertarFiltro(k) {
+  cadAcertarTipo = k;
+  $$('#modal .cad-seg button').forEach(b => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-pressed', String(b.dataset.k === k)); });
+  cadAcertarLista();
+}
+function cadAcertarLista() {
+  const cx = $('#cadAl'), q = $('#cadAq');
+  if (!cx || !q) return;
+  const termos = cadPalavras(q.value), bate = n => termos.every(p => cadNorm(n).includes(p)), mats = materiaisParaComprar().todos;
+  const deMat = m => ({ t: m.t, id: m.id, nome: m.nome, q: cadQtdTxt(m, m.tem), i: cadPontoMat(m), ruim: m.nivel === 'falta' || m.nivel === 'acabou' });
+  const deProd = p => ({ t: 'prod', id: p.id, nome: p.nome, q: cadPlural(p.estoque, 'pronta', 'prontas'), i: `<span class="cad-ico">${icone('produtos')}</span>`, ruim: num(p.estoque) < 0 });
+  const t = cadAcertarTipo, prods = cadPorNome(S.produtos).map(deProd);
+  const itens = (t === 'fil' || t === 'ins' ? mats.filter(m => m.t === t).map(deMat) : t === 'prod' ? prods : [...mats.map(deMat), ...prods]).filter(x => bate(x.nome));
+  cx.innerHTML = itens.map(x => `<button type="button" class="cad-escolha-item" data-t="${x.t}" data-id="${esc(x.id)}" onclick="cadAcertarAbrir(this.dataset.t, this.dataset.id)">${x.i}<span class="espaco">${esc(x.nome)}</span><b class="num${x.ruim ? ' neg' : ''}">${esc(x.q)}</b></button>`).join('') || vazio('Nada com esse nome.');
+}
+function cadAcertarAbrir(t, id) { fecharModal(); cadAcertar(t, id); }
+
+/* ---------- Filamentos, Insumos e Peças prontas pelo que acaba primeiro ----------
+   As mesmas telas, na ordem do que falta: primeiro o que não dá para a fila (a que para antes vem antes), depois o que acabou, o que
+   está no limite do aviso (o alerta de estoque dos filamentos, 200 g por padrão, e o mínimo de cada insumo), o que vai ficar no limite
+   depois da fila e, por fim, o resto. As contas são as da etapa 3 (situacaoMaterial e ordemMaterial, em calc.js, sobre
+   materialDaFila): nenhuma conta da fila nem limite novo. Peças prontas: pelo estoque contra o mínimo de cada produto (views-comercial.js).
+   O filtro mostra Todos, Acabando e A caminho; "Nome" volta à ordem por nome, e a escolha fica lembrada neste aparelho (sem
+   armazenamento, vale até recarregar). No celular as linhas viram cartões (styles.css). */
+const cadFiltroEstoque = { fil: { so: 'tudo', busca: '' }, ins: { so: 'tudo', busca: '' }, prod: { so: 'tudo', busca: '' } };
+const CAD_TELA_ESTOQUE = { fil: 'filamentos', ins: 'insumos', prod: 'vendas' };
+let cadOrdemSemGuardar = '';
+/* 'acaba' (o que acaba primeiro, o padrão) ou 'nome' */
+function cadOrdemEstoque() {
+  try { const v = localStorage.getItem('nexos-ordem-estoque'); if (v === 'nome' || v === 'acaba') return v; } catch (e) { /* sem armazenamento */ }
+  return cadOrdemSemGuardar === 'nome' ? 'nome' : 'acaba';
+}
+/* O filtro e a ordem redesenham a tela; pelo teclado, o cursor volta para o botão escolhido (sem isso o próximo Tab recomeça do alto). */
+function cadOrdenarEstoque(o) {
+  const teclado = Date.now() - ultimoTeclado < 400;
+  cadOrdemSemGuardar = o === 'nome' ? 'nome' : 'acaba';
+  try { localStorage.setItem('nexos-ordem-estoque', cadOrdemSemGuardar); } catch (e) { /* vale até recarregar */ }
+  cadFixos.clear();
+  opRenderDaqui();
+  if (teclado) focarDeNovo($('#main .cad-seg-ordem button.on'));
+}
+function cadMostrarEstoque(t, so) {
+  const teclado = Date.now() - ultimoTeclado < 400;
+  if (cadFiltroEstoque[t]) cadFiltroEstoque[t].so = so;
+  cadFixos.clear();
+  opRenderDaqui();
+  if (teclado) focarDeNovo($(`#main [data-lista="${t}"] .cad-filtro .cad-seg:not(.cad-seg-ordem) button.on`));
+}
+/* A busca filtra as linhas direto na tela, sem redesenhar (o campo não perde o foco). Com a busca valendo, a linha Total (peças
+   prontas) sai: ela soma tudo, também o que a busca escondeu. */
+function cadBuscarEstoque(t, txt) {
+  const f = cadFiltroEstoque[t];
+  if (!f) return;
+  f.busca = String(txt ?? '');
+  const termo = cadPalavras(f.busca);
+  let n = 0;
+  $$(`#main [data-lista="${t}"] tbody tr[data-busca]`).forEach(tr => { const ok = termo.every(p => tr.dataset.busca.includes(p)); tr.hidden = !ok; if (ok) n++; });
+  $$(`#main [data-lista="${t}"] tbody tr.total`).forEach(tr => { tr.hidden = termo.length > 0; });
+  const sem = $(`#main [data-sem="${t}"]`);
+  if (sem) sem.hidden = n > 0 || !$(`#main [data-lista="${t}"] tbody tr[data-busca]`);
+  cadLugaresAgora();
+}
+/* O texto que a busca procura numa linha (data-busca) e, com uma busca valendo ao redesenhar, a linha que não bate já vem escondida
+   (os botões nascem no lugar certo e o que chega do outro aparelho não parece ter mudado tudo de lugar). */
+function cadLinhaBusca(t, texto) {
+  const n = cadNorm(texto), termo = cadPalavras((cadFiltroEstoque[t] || {}).busca || '');
+  return `data-busca="${esc(n)}"${termo.length && !termo.every(p => n.includes(p)) ? ' hidden' : ''}`;
+}
+/* A linha mexida aqui fica no lugar até trocar de tela, como a linha do Já pedi no O que comprar: Comprei, Chegou, Repor, Acertar (e,
+   nas peças prontas, Vender) mudam o estoque, e pelo que acaba primeiro a linha mudaria de lugar logo depois de salvar (o clique
+   seguinte, no mesmo lugar, abriria a janela de outro item). A linha mostra o estoque novo no mesmo lugar; a ordem nova vale quando a
+   pessoa volta à tela, troca o filtro ou a ordem. O que muda pelo outro aparelho continua mudando de lugar (com a espera de 1 s).
+   cadFixos: 't:id' -> o lugar na lista mostrada; cadMostrada: os ids que cada lista mostrou por último, na ordem. */
+const cadFixos = new Map(), cadMostrada = { fil: [], ins: [], prod: [] };
+function cadFicaNoLugar(t, id) {
+  if (!cadMostrada[t] || paginaAtual() !== CAD_TELA_ESTOQUE[t] || cadOrdemEstoque() !== 'acaba') return;
+  const k = t + ':' + id, i = cadMostrada[t].indexOf(id);
+  if (i >= 0 && !cadFixos.has(k)) cadFixos.set(k, i);
+}
+/* A lista que a tela mostra: o filtro (Todos, Acabando, A caminho) e a ordem (o que acaba primeiro, ou por nome). ordem: a comparação
+   do que acaba primeiro (ordemMaterial nos materiais; na peça pronta, a de views-comercial.js). */
+function cadVerEstoque(t, lista, ordem = ordemMaterial) {
+  const f = cadFiltroEstoque[t], lugar = m => cadFixos.get(t + ':' + m.id);
+  if (f.so === 'caminho' && !lista.some(m => m.pedido)) { f.so = 'tudo'; cadFixos.clear(); }      // o que estava a caminho chegou
+  const l = lista.filter(m => lugar(m) !== undefined || (f.so === 'baixo' ? m.nivel !== 'ok' : f.so === 'caminho' ? !!m.pedido : true));
+  if (cadOrdemEstoque() === 'nome') l.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
+  else {
+    l.sort(ordem);
+    const fixas = l.filter(m => lugar(m) !== undefined).sort((a, b) => lugar(a) - lugar(b));
+    fixas.forEach(m => l.splice(l.indexOf(m), 1));
+    fixas.forEach(m => l.splice(Math.min(lugar(m), l.length), 0, m));
+  }
+  cadMostrada[t] = l.map(m => m.id);
+  return l;
+}
+const cadNadaNoFiltro = t => (cadFiltroEstoque[t].so === 'caminho' ? 'Nada a caminho.' : 'Nada acabando: tem o bastante de tudo, contando a fila.');
+/* A busca, o filtro e a ordem, no alto da tabela. comCaminho: false nas peças prontas (não há "Já pedi"). */
+function cadFiltroHTML(t, lista, ph, comCaminho = true) {
+  const f = cadFiltroEstoque[t], n = lista.filter(m => m.nivel !== 'ok').length, c = comCaminho ? lista.filter(m => m.pedido).length : 0, o = cadOrdemEstoque();
+  const b = (k, l, q) => `<button type="button" class="${f.so === k ? 'on' : ''}" aria-pressed="${f.so === k}" data-k="${k}" onclick="cadMostrarEstoque('${t}', this.dataset.k)">${l} ${nf(q)}</button>`;
+  const ord = (k, l) => `<button type="button" class="${o === k ? 'on' : ''}" aria-pressed="${o === k}" data-k="${k}" onclick="cadOrdenarEstoque(this.dataset.k)">${l}</button>`;
+  return `<div class="cad-filtro"><input type="search" autocomplete="off" aria-label="${esc(ph)}" placeholder="${esc(ph)}" value="${esc(f.busca)}" oninput="cadBuscarEstoque('${t}', this.value)">
+    <div class="cad-seg" role="group" aria-label="Mostrar">${b('tudo', 'Todos', lista.length)}${b('baixo', 'Acabando', n)}${c ? b('caminho', 'A caminho', c) : ''}</div><span class="espaco"></span>
+    <div class="cad-seg cad-seg-ordem" role="group" aria-label="Ordem">${ord('acaba', 'Acaba primeiro')}${ord('nome', 'Nome')}</div></div>`;
+}
+/* Quanto, em texto: "165 g" ou "12 un" */
+const cadQtdTxt = (m, v) => (m.t === 'fil' ? gramas(v) : nf(v, 2) + ' ' + m.un);
+/* A barra do que tem contra o que a fila usa: a parte cheia é o estoque, o risco branco é até onde a fila vai e o tracejado vermelho o
+   que falta para ela. cheio: o que enche a barra (1 rolo, ou o dobro do mínimo, ou mais, se tiver ou se a fila usar mais). */
+function cadNivel(nivel, tem, marca, cheio, rotulo, falta = 0) {
+  const p = v => Math.max(0, Math.min(100, v / cheio * 100)).toFixed(1);
+  return `<div class="cad-nivel n-${nivel}" role="img" aria-label="${esc(rotulo)}"><i style="width:${p(tem)}%"></i>${falta ? `<u style="left:${p(Math.max(0, tem))}%;width:${(p(marca) - p(Math.max(0, tem))).toFixed(1)}%"></u>` : ''}${marca > 0 ? `<s style="left:calc(${p(marca)}% - 1px)"></s>` : ''}</div>`;
+}
+const cadNivelMat = m => cadNivel(m.nivel, m.tem, m.fila, Math.max(m.t === 'fil' ? 1000 : Math.max(m.minimo * 2, 1), m.tem, m.fila), `tem ${cadQtdTxt(m, m.tem)}${m.fila ? ', a fila usa ' + cadQtdTxt(m, m.fila) : ''}`, m.falta);
+/* O selo da situação (como na lista O que comprar): faltam, acabou, acabando, vai acabar */
+const cadSeloMat = m => (m.nivel === 'falta' ? selo('faltam ' + cadQtdTxt(m, m.falta), 'bad') : m.nivel === 'acabou' ? selo('acabou', 'bad') : m.nivel === 'acabando' ? selo('acabando', 'warn')
+  : m.nivel === 'vai' ? selo('vai acabar', 'info') : '');
+/* A coluna Sobra: no computador, o que sobra depois da fila e o selo (a caminho, quando foi pedido); no celular, a barra, o selo e o que
+   a fila usa, numa linha do cartão. */
+const cadSobraMat = m => `<span class="cad-so-pc">${!m.falta && m.fila ? `<span class="num">${cadQtdTxt(m, m.sobra)}</span> ` : ''}${m.pedido ? selo('a caminho', 'info') : cadSeloMat(m)}</span>` +
+  `<span class="cad-so-cel cad-sobra-cel">${cadNivelMat(m)}${cadSeloMat(m)} <span class="muted txt-sm">${m.fila ? 'a fila usa ' + esc(cadQtdTxt(m, m.fila)) + (m.falta ? '' : ', sobram ' + esc(cadQtdTxt(m, m.sobra))) : 'a fila não usa'}</span></span>`;
+/* Os botões da linha: Comprei ou Repor (Chegou, quando foi pedido; o primeiro do que falta em vermelho), Acertar e o ⋯ (Já pedi ou Não
+   veio, Editar e Excluir). Esperam 1 s quando o outro aparelho mudou a lista (op-acao): a ordem muda com o estoque. */
+const cadAcoesMat = (m, primeira) => `<td class="cad-c-ac"><div class="rowbtns">${m.pedido ? cadBtnChegouMat(m) : cadBtnMat(m.t === 'fil' ? 'Comprei' : 'Repor', 'cadComprei', m, primeira ? '' : 'ghost')}` +
+  `${cadBtnMat('Acertar', 'cadAcertar', m, 'ghost cad-acertar')}<button type="button" class="op-ic op-acao cad-mais" data-t="${m.t}" data-id="${esc(m.id)}" title="Mais opções" aria-label="Mais opções" onclick="cadMais(this.dataset.t, this.dataset.id)">${opSvg('mais')}</button></div></td>`;
+/* No celular (cartões), como no exemplo, o que está bem fica fechado: o ok mostra o nome e o número, o "vai acabar" também a barra e o
+   que sobra; um toque no cartão abre os botões (o número continua abrindo o Acertar). O que falta, acabou, está acabando ou foi pedido
+   fica sempre aberto (Comprei, ou Chegou, à vista). No computador nada muda. Os abertos continuam abertos ao redesenhar a tela. */
+const cadAbertos = new Set();
+let cadAbriuEm = { k: '', t: 0 };
+const cadFechavel = m => (m.nivel === 'ok' || m.nivel === 'vai') && !m.pedido;
+const cadTrCartao = m => {
+  const f = cadFechavel(m), k = m.t + ':' + m.id;
+  return `class="n-${m.nivel}${f ? ' cad-fecha' + (cadAbertos.has(k) ? ' aberta' : '') : ''}" data-id="${esc(m.id)}"${f ? ` data-k="${esc(k)}" onclick="cadAbrirCartao(event, this)"` : ''}`;
+};
+function cadAbrirCartao(e, tr) {
+  if (!matchMedia('(max-width: 860px)').matches || (e && e.target && e.target.closest && e.target.closest('button, a, input, select, label'))) return;
+  const k = tr.dataset.k, agora = Date.now();
+  if (!k || (cadAbriuEm.k === k && agora - cadAbriuEm.t < 700)) return;      // o toque repetido não abre e fecha na hora
+  cadAbriuEm = { k, t: agora };
+  const abre = !cadAbertos.has(k);
+  if (abre) cadAbertos.add(k); else cadAbertos.delete(k);
+  tr.classList.toggle('aberta', abre);
+  cadLugaresAgora();
+}
+/* Abrir um cartão ou buscar na lista muda o lugar dos botões sem redesenhar a tela: o lugar de agora é o que a pessoa vê (a espera de
+   1 s, em views-operacao.js, é só para o botão que o outro aparelho mudou). */
+const cadLugaresAgora = () => { if (typeof opLugaresDosBotoes === 'function') opBotoesAntes = opLugaresDosBotoes(); };
+/* O ⋯ de um filamento ou insumo: o que ficou fora da linha (Editar, Já pedi ou Não veio, Excluir), em botões grandes. */
+function cadMais(t, id) {
+  const col = cadColDe(t), r = byId(col, id);
+  if (!r) return opRenderDaqui();
+  const ins = t === 'ins';
+  perguntar(r.nome, `O que fazer com este ${ins ? 'insumo' : 'filamento'}?`, [
+    { rotulo: 'Editar', fn: () => (ins ? cadEditarInsumo(id) : cadEditarFilamento(id)) },
+    r.pedidoEm ? { rotulo: 'Não veio (tira a marca de pedido)', fn: () => cadNaoVeio(t, id) } : { rotulo: 'Já pedi', fn: () => cadPedi(t, id) },
+    { rotulo: 'Excluir', cls: 'danger', fn: () => (ins ? cadExcluirInsumo(id) : cadExcluirFilamento(id)) },
+    { rotulo: 'Fechar' }]);
+}
+// ao sair da tela, o filtro e a busca voltam ao começo (e a linha mexida volta para a ordem de sempre); ao redesenhar a mesma tela, a
+// busca continua valendo
+DEPOIS_RENDER.push((trocou, pg) => {
+  if (trocou) { cadAbertos.clear(); cadFixos.clear(); }
+  Object.entries(cadFiltroEstoque).forEach(([t, f]) => {
+    if (trocou && pg !== CAD_TELA_ESTOQUE[t]) { f.so = 'tudo'; f.busca = ''; }
+    else if (f.busca && pg === CAD_TELA_ESTOQUE[t]) cadBuscarEstoque(t, f.busca);
+  });
+});
