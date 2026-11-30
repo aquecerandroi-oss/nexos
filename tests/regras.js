@@ -4412,6 +4412,148 @@
     } finally { window.supabase = supaReal; sb = sbReal; clienteConfere = null; sairTodosEsperaMs = 5000; authSaindo = false; limparAvisos(); }
   });
 
+  // versão 24: a senha que o servidor recusa pelas regras do painel (vazada, curta, sem os tipos de caractere, longa demais) é explicada
+  // em português, com o mínimo e os tipos que a mensagem do servidor traz; Minha conta e Criar conta barram a senha de mais de 72 bytes
+  // antes de falar com o servidor; entrar com uma senha que não segue mais as regras abre o sistema com o aviso para trocar (também
+  // depois do "Tentar de novo" de uma carga que falhou, e só para a própria conta); a função cadastro usa as mesmas frases
+  // (tests/senha/testar.mjs roda as duas com as respostas do servidor e confere que dão o mesmo texto).
+  await tenta(['Segurança: a senha recusada pelo servidor (vazada, curta, sem os tipos de caractere, longa demais) é explicada em português, com o mínimo e os tipos exigidos',
+    'Segurança: Minha conta explica a senha recusada, a senha atual errada e o pedido de entrar de novo; a senha longa demais (72 bytes) não sai do aparelho, nem no Criar conta',
+    'Segurança: entrar com uma senha que o servidor diz que não segue mais as regras abre o sistema com o aviso para trocar (uma vez, só para a própria conta)',
+    'Segurança: a função cadastro explica a senha recusada com as mesmas frases do site e confere os 72 bytes antes de olhar os códigos'], async () => {
+    // fim de linha do jeito que o git deixar no disco (core.autocrlf): as conferências por texto usam \n
+    const texto = async f => (await (await fetch(f + '?t=' + Date.now())).text()).replace(/\r\n?/g, '\n');
+    const auth = await texto('js/auth.js'), borda = await texto('supabase/functions/cadastro/index.ts');
+    // respostas do servidor de login (supabase/auth): weak_password traz os motivos; o texto traz o mínimo e os conjuntos exigidos
+    const fraca = (reasons, message) => ({ name: 'AuthWeakPasswordError', code: 'weak_password', status: 422, reasons, message });
+    const FIM = '. Escolha outra, longa e que você não use em nenhum outro lugar.';
+    const vazada = senhaRecusada(fraca(['pwned'], 'Password is known to be weak and easy to guess, please choose a different one.'));
+    const curta = senhaRecusada(fraca(['length'], 'Password should be at least 12 characters.'));
+    const tipos = senhaRecusada(fraca(['characters'], 'Password should contain at least one character of each: abcdefghijklmnopqrstuvwxyz, ABCDEFGHIJKLMNOPQRSTUVWXYZ, 0123456789.'));
+    const letras = senhaRecusada(fraca(['characters'], 'Password should contain at least one character of each: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ, 0123456789.'));
+    const simbolo = senhaRecusada(fraca(['characters'], "Password should contain at least one character of each: abcdefghijklmnopqrstuvwxyz, ABCDEFGHIJKLMNOPQRSTUVWXYZ, 0123456789, !@#$%^&*()_+-=[]{};'\\:\"|<>?,./`~."));
+    const duas = senhaRecusada(fraca(['length', 'pwned'], 'Password should be at least 12 characters. Password is known to be weak and easy to guess, please choose a different one.'));
+    const longa = senhaRecusada({ name: 'AuthApiError', code: 'validation_failed', status: 422, message: 'Password cannot be longer than 72 characters' });
+    const outras = [senhaRecusada({ name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }),
+      senhaRecusada({ name: 'AuthRetryableFetchError', status: 500, message: 'Unable to perform password strength check with HaveIBeenPwned.org.' }),
+      senhaRecusada({ name: 'AuthApiError', code: 'same_password', status: 422, message: 'New password should be different from the old password.' }),
+      senhaRecusada({ name: 'AuthApiError', code: 'current_password_invalid', status: 400, message: 'Current password required when setting new password.' }),
+      senhaRecusada({ code: '42501', message: 'permission denied for table membros' }), senhaRecusada(null)];
+    ok('Segurança: a senha recusada pelo servidor (vazada, curta, sem os tipos de caractere, longa demais) é explicada em português, com o mínimo e os tipos exigidos',
+      vazada === 'O servidor recusou essa senha: ela já apareceu em vazamentos de senhas de outros sites' + FIM
+      && curta === 'O servidor recusou essa senha: ela é mais curta do que o mínimo de 12 caracteres' + FIM
+      && tipos === 'O servidor recusou essa senha: ela precisa ter pelo menos uma letra minúscula, uma letra maiúscula e um número' + FIM
+      && letras === 'O servidor recusou essa senha: ela precisa ter pelo menos uma letra e um número' + FIM
+      && simbolo === 'O servidor recusou essa senha: ela precisa ter pelo menos uma letra minúscula, uma letra maiúscula, um número e um símbolo (como ! @ # $)' + FIM
+      && duas === 'O servidor recusou essa senha: ela já apareceu em vazamentos de senhas de outros sites e é mais curta do que o mínimo de 12 caracteres' + FIM
+      && longa === SENHA_LONGA && /72/.test(SENHA_LONGA) && outras.every(x => x === ''),
+      { vazada, curta, tipos, letras, simbolo, duas, longa, outras });
+
+    // Minha conta: o servidor recusa a troca (respostas reais) ou a senha nova passa de 72 bytes; Criar conta com a mesma senha longa
+    const FRASE72 = 'Não esqueço: a canção do sabiá às três da manhã é a minha senha!';   // 64 letras, 73 bytes
+    await assenta35();
+    const form = document.createElement('form');
+    form.innerHTML = '<input name="atual"><input name="nova"><input name="nova2"><button type="button">x</button><button>Trocar senha</button>';
+    const supaReal = window.supabase, sbReal = sb, fetchReal = window.fetch, chamadas = [];
+    let resposta = null;
+    clienteConfere = null;
+    window.supabase = { ...supaReal, createClient: () => ({ auth: {
+      signInWithPassword: async () => { chamadas.push('conferiu'); return { error: null }; }, signOut: async () => ({}) } }) };
+    sb = { auth: { updateUser: async () => { chamadas.push('trocou'); return { error: resposta }; } } };
+    const msgCad = document.createElement('div'), btnCad = document.createElement('button');
+    msgCad.id = 'authMsg'; btnCad.id = 'authBtn'; btnCad.textContent = 'Criar conta';
+    const botaoTrocar = form.querySelector('button:not([type=button])');
+    let cad = null;
+    try {
+      // depois de cada recusa o botão Trocar senha volta a funcionar (a pessoa corrige a senha e tenta de novo)
+      const enviar = async (erro, nova = 'nova-senha-1') => {
+        resposta = erro; form.atual.value = 'certa-123'; form.nova.value = nova; form.nova2.value = nova; limparAvisos(); chamadas.length = 0;
+        await trocarSenha({ preventDefault() {}, target: form }); await pausa(30);
+        return { av: avisos32(), ch: chamadas.slice(), travado: botaoTrocar.disabled };
+      };
+      const tVazada = await enviar(fraca(['pwned'], 'Password is known to be weak and easy to guess, please choose a different one.'));
+      const tAtual = await enviar({ name: 'AuthApiError', code: 'current_password_invalid', status: 400, message: 'Current password required when setting new password.' });
+      const tSemAtual = await enviar({ name: 'AuthApiError', code: 'current_password_required', status: 400, message: 'Current password required when setting new password.' });
+      const tReaut = await enviar({ name: 'AuthApiError', code: 'reauthentication_needed', status: 400, message: 'Password update requires reauthentication' });
+      const tOutro = await enviar({ name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' });
+      const tLonga = await enviar(null, FRASE72);
+      // Criar conta com a senha longa: nada vai para a função cadastro (o fetch de teste responde sem rede e anota o pedido)
+      const pedidos = [];
+      window.fetch = async u => { pedidos.push(String(u)); return new Response('{"erro":"resposta de teste"}', { status: 400, headers: { 'Content-Type': 'application/json' } }); };
+      document.body.appendChild(msgCad); document.body.appendChild(btnCad);
+      const fc = document.createElement('form');
+      fc.innerHTML = '<input name="email" value="convidado@exemplo.invalid"><input name="senha"><input name="senha2"><input name="codigo" value="ABCD-EFGH">';
+      fc.senha.value = FRASE72; fc.senha2.value = FRASE72;
+      await fazerCadastro({ preventDefault() {}, target: fc }); await pausa(30);
+      cad = { msg: msgCad.textContent, pedidos, botao: [btnCad.disabled, btnCad.textContent] };
+      ok('Segurança: Minha conta explica a senha recusada, a senha atual errada e o pedido de entrar de novo; a senha longa demais (72 bytes) não sai do aparelho, nem no Criar conta',
+        tVazada.av.length === 1 && tVazada.av[0].startsWith(vazada) && !/Password|weak/i.test(tVazada.av[0])
+        && [tAtual, tSemAtual].every(t => t.av.some(x => /^A senha atual não confere/.test(x)))
+        && tReaut.av.some(x => /^Por segurança, o servidor só deixa trocar a senha logo depois de entrar\./.test(x))
+        && tOutro.av.some(x => /^Não foi possível trocar a senha: Failed to fetch/.test(x))
+        && tLonga.av.some(x => x.startsWith(SENHA_LONGA)) && !tLonga.ch.length
+        && [tVazada, tAtual, tSemAtual, tReaut, tOutro, tLonga].every(t => !t.travado)
+        && cad.msg === SENHA_LONGA && !cad.pedidos.length && cad.botao[0] === false && cad.botao[1] === 'Criar conta',
+        { tVazada, tAtual, tSemAtual, tReaut, tOutro, tLonga, cad });
+    } finally { window.fetch = fetchReal; window.supabase = supaReal; sb = sbReal; clienteConfere = null; msgCad.remove(); btnCad.remove(); limparAvisos(); }
+
+    // o aviso de entrar com uma senha que não segue mais as regras: guardado por guardarAvisoDaSenha (memória e localStorage, que
+    // sobrevive a recarregar, a uma aba nova e a reabrir o navegador quando a carga falha), mostrado por mostrarAvisoDaSenha
+    let guardadoAntes = null;
+    try { guardadoAntes = localStorage.getItem('nexos-aviso-senha'); } catch (e) { /* sem localStorage */ }
+    const avisoAntes = avisoDaSenha, eu = { id: EU.id };
+    const pwned = { reasons: ['pwned'], message: 'Password is known to be weak and easy to guess, please choose a different one.' };
+    const lerGuardado = () => { try { return JSON.parse(localStorage.getItem('nexos-aviso-senha') || 'null'); } catch (e) { return 'erro'; } };
+    let aviso = '', guardado = null, depoisBoa = null, t1 = [], t2 = [], t3 = [], tMem = [], tMem2 = [], restou = 'x';
+    try {
+      guardarAvisoDaSenha({ user: eu, session: {}, weakPassword: pwned });
+      aviso = avisoDaSenha; guardado = lerGuardado();
+      guardarAvisoDaSenha({ user: eu, session: {} });                 // a entrada seguinte, com senha boa, apaga o aviso velho
+      depoisBoa = [avisoDaSenha, lerGuardado()];
+      guardarAvisoDaSenha({ user: eu, session: {}, weakPassword: pwned });
+      avisoDaSenha = '';                                              // a carga falhou e a página recarregou: a memória foi embora
+      limparAvisos(); mostrarAvisoDaSenha(); t1 = avisos32();
+      limparAvisos(); mostrarAvisoDaSenha(); t2 = avisos32();         // não repete
+      // navegador sem armazenamento (dados do site bloqueados): o aviso vem só da memória, uma vez
+      guardarAvisoDaSenha({ user: eu, session: {}, weakPassword: pwned });
+      try { localStorage.removeItem('nexos-aviso-senha'); } catch (e) { /* já é o caso só na memória */ }
+      limparAvisos(); mostrarAvisoDaSenha(); tMem = avisos32();
+      limparAvisos(); mostrarAvisoDaSenha(); tMem2 = avisos32();
+      guardarAvisoDaSenha({ user: { id: 'outra-conta-38' }, session: {}, weakPassword: pwned });
+      avisoDaSenha = '';
+      limparAvisos(); mostrarAvisoDaSenha(); t3 = avisos32(); restou = lerGuardado();   // aviso guardado de outra conta não aparece
+    } finally {
+      avisoDaSenha = avisoAntes; limparAvisos();
+      try { if (guardadoAntes == null) localStorage.removeItem('nexos-aviso-senha'); else localStorage.setItem('nexos-aviso-senha', guardadoAntes); } catch (e) { /* sem localStorage */ }
+    }
+    // as âncoras começam na quebra de linha e no recuo: uma chamada comentada ("// guardarAvisoDaSenha") não passa
+    const entradas = auth.split('\n    guardarAvisoDaSenha(data);\n    await aposLogin(data.session);').length - 1;
+    const noFim = auth.includes('\n  carregarEquipe();\n  mostrarAvisoDaSenha();\n}');
+    ok('Segurança: entrar com uma senha que o servidor diz que não segue mais as regras abre o sistema com o aviso para trocar (uma vez, só para a própria conta)',
+      aviso === 'A sua senha já apareceu em vazamentos de senhas de outros sites. Troque agora em Perfil e equipe → Minha conta.'
+      && guardado && guardado.id === EU.id && guardado.aviso === aviso && depoisBoa[0] === '' && depoisBoa[1] === null
+      && t1.length === 1 && t1[0].startsWith(aviso) && !t2.length && tMem.length === 1 && tMem[0].startsWith(aviso) && !tMem2.length
+      && !t3.length && restou === null && entradas === 2 && noFim,
+      { aviso, guardado, depoisBoa, t1, t2, tMem, tMem2, t3, restou, entradas, noFim });
+
+    // a função cadastro: as mesmas frases e regex do site, os 72 bytes antes dos códigos (nos dois caminhos) e o catch que explica antes
+    // do erro genérico; as âncoras começam na quebra de linha e no recuo (linha comentada ou levada para dentro de outro bloco não passa)
+    const iCatch = borda.indexOf('\n  } catch (e) {\n    const fraca = senhaFraca(e);'), i400 = borda.indexOf('\n    if (fraca) return json({ erro: fraca }, 400);');
+    const i500 = borda.indexOf('\n    return json({ erro: "Não foi possível criar a conta agora. Tente de novo." }, 500);');
+    const iTam = borda.indexOf('\n    if (password.length < 8 || password.length > 72)');
+    const iBytes = borda.indexOf('\n    if (new TextEncoder().encode(password).length > 72) return json({ erro: SENHA_LONGA }, 400);');
+    const iPrimeiro = borda.indexOf('\n    if (primeiro) {'), iCodigo = borda.indexOf('admin.rpc("confere_codigo"');
+    const iguais = ['já apareceu em vazamentos de senhas de outros sites', 'é mais curta do que o mínimo de ', ' caracteres', 'é mais curta do que o mínimo definido',
+      'precisa ter pelo menos ', 'não tem os tipos de caractere exigidos', 'uma letra minúscula', 'uma letra maiúscula', 'um número', 'um símbolo (como ! @ # $)',
+      'O servidor recusou essa senha', FIM, SENHA_LONGA, '/weak|easy to guess|at least \\d+ char|should contain/i',
+      '/known to be weak|easy to guess/i', '/cannot be longer than|exceeds 72 bytes/i', '/each:[\\s\\S]*[!@#$%^&*]/', '/at least (\\d+) char/i'];
+    const faltam = iguais.filter(f => !borda.includes(f) || !auth.includes(f));
+    ok('Segurança: a função cadastro explica a senha recusada com as mesmas frases do site e confere os 72 bytes antes de olhar os códigos',
+      iCatch >= 0 && iCatch === borda.lastIndexOf('\n  } catch (e) {') && i400 > iCatch && i500 > i400
+      && iTam >= 0 && iBytes > iTam && iPrimeiro > iBytes && iCodigo > iBytes && !faltam.length,
+      { iCatch, i400, i500, iTam, iBytes, iPrimeiro, iCodigo, faltam });
+  });
+
   window.confirm = confirmarDeVerdade;
   await carregarTudo();
 

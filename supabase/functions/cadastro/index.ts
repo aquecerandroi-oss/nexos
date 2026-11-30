@@ -24,6 +24,41 @@ function chaveServico(): string {
   } catch { /* projeto só com as chaves antigas */ }
   return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 }
+// Senha recusada pelas regras de senha do painel (tamanho mínimo, tipos de caractere, "senhas vazadas"): a biblioteca lança
+// o erro weak_password com os motivos (length, characters, pwned). senhaFraca devolve o motivo em português, com o mínimo e os
+// tipos que a própria mensagem do servidor traz, ou "" quando o erro é outro. As frases são as mesmas de porqueDaSenha e
+// senhaRecusada, em js/auth.js (tests/senha/testar.mjs confere que as duas dão o mesmo texto).
+const SENHA_LONGA = "A senha passou do limite de tamanho: cabem até 72 letras sem acento, e cada letra com acento ou ç conta como 2. Use uma senha um pouco mais curta.";
+function tiposDaSenha(m: string): string {   // os conjuntos que a mensagem lista em "at least one character of each: ..."
+  const t: string[] = [];
+  if (/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/.test(m)) t.push("uma letra");
+  else {
+    if (/abcdefghijklmnopqrstuvwxyz/.test(m)) t.push("uma letra minúscula");
+    if (/ABCDEFGHIJKLMNOPQRSTUVWXYZ/.test(m)) t.push("uma letra maiúscula");
+  }
+  if (/0123456789/.test(m)) t.push("um número");
+  if (/each:[\s\S]*[!@#$%^&*]/.test(m)) t.push("um símbolo (como ! @ # $)");
+  return t.length < 2 ? t.join("") : t.slice(0, -1).join(", ") + " e " + t[t.length - 1];
+}
+function senhaFraca(e: unknown): string {
+  const x = (e ?? {}) as { code?: unknown; name?: unknown; message?: unknown; reasons?: unknown };
+  const motivos = Array.isArray(x.reasons) ? x.reasons.map(String) : [];
+  const msg = String(x.message ?? "");
+  if (/cannot be longer than|exceeds 72 bytes/i.test(msg)) return SENHA_LONGA;
+  if (!(x.code === "weak_password" || x.name === "AuthWeakPasswordError" || motivos.length ||
+    /weak|easy to guess|at least \d+ char|should contain/i.test(msg))) return "";   // sem "pwned": o erro do HaveIBeenPwned fora do ar não é senha vazada
+  const p: string[] = [];
+  if (motivos.includes("pwned") || /known to be weak|easy to guess/i.test(msg)) p.push("já apareceu em vazamentos de senhas de outros sites");
+  if (motivos.includes("length") || /at least \d+ char/i.test(msg)) {
+    const n = /at least (\d+) char/i.exec(msg);
+    p.push(n ? "é mais curta do que o mínimo de " + n[1] + " caracteres" : "é mais curta do que o mínimo definido");
+  }
+  if (motivos.includes("characters") || /should contain/i.test(msg)) {
+    const t = tiposDaSenha(msg);
+    p.push(t ? "precisa ter pelo menos " + t : "não tem os tipos de caractere exigidos");
+  }
+  return "O servidor recusou essa senha" + (p.length ? ": ela " + p.join(" e ") : "") + ". Escolha outra, longa e que você não use em nenhum outro lugar.";
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -54,6 +89,7 @@ Deno.serve(async (req: Request) => {
     const codigo = String(body.codigo ?? "").slice(0, 40);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) || mail.length > 200) return json({ erro: "E-mail inválido." }, 400);
     if (password.length < 8 || password.length > 72) return json({ erro: "A senha precisa ter de 8 a 72 caracteres." }, 400);
+    if (new TextEncoder().encode(password).length > 72) return json({ erro: SENHA_LONGA }, 400);   // o servidor de login conta bytes
 
     let recuperaDona = false;
     if (primeiro) {
@@ -104,6 +140,8 @@ Deno.serve(async (req: Request) => {
     }
     return json({ ok: true });
   } catch (e) {
+    const fraca = senhaFraca(e);   // repetir a mesma senha não adianta: diz o motivo
+    if (fraca) return json({ erro: fraca }, 400);
     console.error("cadastro", e);
     return json({ erro: "Não foi possível criar a conta agora. Tente de novo." }, 500);
   }

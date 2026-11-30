@@ -77,6 +77,73 @@ const authOcupado = sim => { const b = $('#authBtn'); if (b) { b.disabled = sim;
 function ajudaSenha() {
   authMsg('Abra “Criar conta” e informe o seu e-mail, um código e a nova senha. Quem administra o sistema usa o código de primeiro acesso (o mesmo de quando criou a conta); esse código é só seu e ninguém deve pedi-lo a você, nem por mensagem. As outras pessoas pedem a quem administra para clicar em “Redefinir senha” no nome delas (Perfil → Equipe) e passar o código.', true);
 }
+/* Senha recusada pelas regras de senha do painel do Supabase (tamanho mínimo, tipos de caractere e "senhas vazadas", que confere a
+   senha numa lista de senhas que já vazaram de outros sites): a biblioteca devolve a frase em inglês, o código weak_password e os
+   motivos (length, characters, pwned). Aqui vira português, com o mínimo e os tipos que a própria mensagem do servidor traz. Ao
+   entrar, a senha antiga continua valendo, mas o servidor avisa quando ela não segue mais as regras: o sistema abre e pede para
+   trocar. As mesmas frases estão em senhaFraca, na função cadastro (supabase/functions/cadastro/index.ts). */
+const SENHA_LONGA = 'A senha passou do limite de tamanho: cabem até 72 letras sem acento, e cada letra com acento ou ç conta como 2. Use uma senha um pouco mais curta.';
+const senhaLongaDemais = s => new TextEncoder().encode(String(s || '')).length > 72;   // o servidor conta bytes, não letras
+function tiposDaSenha(m) {   // os conjuntos que a mensagem lista em "at least one character of each: ..."
+  const t = [];
+  if (/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/.test(m)) t.push('uma letra');
+  else {
+    if (/abcdefghijklmnopqrstuvwxyz/.test(m)) t.push('uma letra minúscula');
+    if (/ABCDEFGHIJKLMNOPQRSTUVWXYZ/.test(m)) t.push('uma letra maiúscula');
+  }
+  if (/0123456789/.test(m)) t.push('um número');
+  if (/each:[\s\S]*[!@#$%^&*]/.test(m)) t.push('um símbolo (como ! @ # $)');
+  return t.length < 2 ? t.join('') : t.slice(0, -1).join(', ') + ' e ' + t[t.length - 1];
+}
+function porqueDaSenha(motivos, msg) {
+  const m = String(msg || ''), p = [];
+  if (motivos.includes('pwned') || /known to be weak|easy to guess/i.test(m)) p.push('já apareceu em vazamentos de senhas de outros sites');
+  if (motivos.includes('length') || /at least \d+ char/i.test(m)) {
+    const n = /at least (\d+) char/i.exec(m);
+    p.push(n ? 'é mais curta do que o mínimo de ' + n[1] + ' caracteres' : 'é mais curta do que o mínimo definido');
+  }
+  if (motivos.includes('characters') || /should contain/i.test(m)) {
+    const t = tiposDaSenha(m);
+    p.push(t ? 'precisa ter pelo menos ' + t : 'não tem os tipos de caractere exigidos');
+  }
+  return p;
+}
+function senhaRecusada(erro) {
+  if (!erro) return '';
+  const motivos = Array.isArray(erro.reasons) ? erro.reasons : [], msg = String(erro.message || '');
+  if (/cannot be longer than|exceeds 72 bytes/i.test(msg)) return SENHA_LONGA;
+  if (!(erro.code === 'weak_password' || erro.name === 'AuthWeakPasswordError' || motivos.length
+    || /weak|easy to guess|at least \d+ char|should contain/i.test(msg))) return '';   // sem "pwned": o erro do HaveIBeenPwned fora do ar não é senha vazada
+  const p = porqueDaSenha(motivos, msg);
+  return 'O servidor recusou essa senha' + (p.length ? ': ela ' + p.join(' e ') : '') + '. Escolha outra, longa e que você não use em nenhum outro lugar.';
+}
+const CHAVE_AVISO_SENHA = 'nexos-aviso-senha';   // localStorage: quando a carga falha, o aviso sobrevive ao "Tentar de novo", a uma aba nova e a reabrir o navegador
+let avisoDaSenha = '';   // a senha usada para entrar não segue mais as regras do painel: o aviso sai depois que a tela abre
+/* Todo login por senha que deu certo passa por aqui antes de aposLogin: guarda o aviso desta entrada ou apaga o de uma anterior. */
+function guardarAvisoDaSenha(data) {
+  const f = data && data.weakPassword, id = data && data.user && data.user.id;
+  avisoDaSenha = '';
+  if (f) {
+    const p = porqueDaSenha(Array.isArray(f.reasons) ? f.reasons : [], f.message);
+    avisoDaSenha = 'A sua senha ' + (p.length ? p.join(' e ') : 'não segue mais as regras de senha do sistema') + '. Troque agora em Perfil e equipe → Minha conta.';
+  }
+  try {
+    if (avisoDaSenha && id) localStorage.setItem(CHAVE_AVISO_SENHA, JSON.stringify({ id, aviso: avisoDaSenha }));
+    else localStorage.removeItem(CHAVE_AVISO_SENHA);
+  } catch (e) { /* sem localStorage: o aviso fica só na memória */ }
+}
+/* No fim de iniciarApp: o aviso desta entrada ou o guardado por uma entrada desta mesma conta cuja carga falhou (a página recarregou
+   e voltou pela sessão, sem passar pelo login). Sai uma vez só. */
+function mostrarAvisoDaSenha() {
+  let aviso = avisoDaSenha;
+  try {
+    const g = JSON.parse(localStorage.getItem(CHAVE_AVISO_SENHA) || 'null');
+    if (!aviso && g && g.id === EU.id) aviso = String(g.aviso || '');
+  } catch (e) { /* sem localStorage ou valor estragado */ }
+  try { localStorage.removeItem(CHAVE_AVISO_SENHA); } catch (e) { /* sem localStorage */ }
+  avisoDaSenha = '';
+  if (aviso) toast(aviso, 'warn');
+}
 async function fazerLogin(e) {
   e.preventDefault();
   const email = e.target.email.value.trim().toLowerCase(), senha = e.target.senha.value;
@@ -88,6 +155,7 @@ async function fazerLogin(e) {
       return authMsg(/invalid|credentials/i.test(error.message) ? 'E-mail ou senha incorretos.'
         : error.status ? 'Não foi possível entrar: ' + error.message : 'Sem conexão com o servidor. Tente de novo.');
     }
+    guardarAvisoDaSenha(data);
     await aposLogin(data.session);
   } catch (err) { authOcupado(false); authMsg('Sem conexão com o servidor. Tente de novo.'); }
 }
@@ -95,6 +163,7 @@ async function fazerCadastro(e) {
   e.preventDefault();
   const email = e.target.email.value.trim().toLowerCase(), senha = e.target.senha.value;
   if (senha !== e.target.senha2.value) return authMsg('As senhas não são iguais.');
+  if (senhaLongaDemais(senha)) return authMsg(SENHA_LONGA);
   const codigo = e.target.codigo ? e.target.codigo.value.trim() : '';
   const formato = formatoDoCodigo(codigo);
   if (formato) { if (e.target.codigo) e.target.codigo.focus(); return authMsg(formato); }
@@ -108,6 +177,7 @@ async function fazerCadastro(e) {
     }
     const { data, error } = await sb.auth.signInWithPassword({ email, password: senha });
     if (error) return telaLogin('entrar', 'Conta criada. Entre com seu e-mail e senha.', email, true);
+    guardarAvisoDaSenha(data);
     await aposLogin(data.session);
   } catch (err) { authOcupado(false); authMsg('Sem conexão com o servidor. Tente de novo.'); }
 }
@@ -139,6 +209,7 @@ async function iniciarApp() {
   if (typeof shopeeAoEntrar === 'function') shopeeAoEntrar();             // volta da autorização da loja na Shopee
   DB.assinar(aplicarRemoto, aoConectarAoVivo, aoCairAoVivo);
   carregarEquipe();
+  mostrarAvisoDaSenha();
 }
 let authSaindo = false;   // "Sair" em andamento: quem recarrega a página é o sair(), depois da resposta do servidor
 async function sair() {
@@ -330,12 +401,21 @@ async function trocarSenha(e) {
   const f = e.target, atual = f.atual.value, nova = f.nova.value, botao = $('button:not([type=button])', f);
   if (nova !== f.nova2.value) return toast('As senhas não são iguais.', 'bad');
   if (nova === atual) return toast('A senha nova é igual à atual.', 'bad');
+  if (senhaLongaDemais(nova)) return toast(SENHA_LONGA, 'bad');
   if (botao) botao.disabled = true;
   try {
     const eAtual = await confereSenhaAtual(atual);
     if (eAtual) return toast(/invalid|credentials/i.test(eAtual.message || '') ? 'A senha atual não confere. Esqueceu? Use "Sair deste aparelho" e, na entrada, "Esqueci a senha".' : 'Não foi possível conferir a senha atual: ' + eAtual.message, 'bad');
     const { error } = await sb.auth.updateUser({ password: nova, current_password: atual });
-    if (error) return toast('Não foi possível trocar a senha: ' + error.message, 'bad');
+    if (error) {
+      // senha atual: current_password_invalid ou current_password_required ("Require current password" no painel); reautenticar:
+      // reauthentication_needed, que só aparece se "Secure password change" for ligado (sessão aberta há mais de 24 h)
+      const codigo = (error.code || '') + ' ' + (error.message || '');
+      const atualRecusada = /current.?password/i.test(codigo), reautenticar = /reauthenticat/i.test(codigo);
+      return toast(senhaRecusada(error) || (atualRecusada ? 'A senha atual não confere. Esqueceu? Use "Sair deste aparelho" e, na entrada, "Esqueci a senha".'
+        : reautenticar ? 'Por segurança, o servidor só deixa trocar a senha logo depois de entrar. Use "Sair deste aparelho", entre de novo e troque a senha.'
+        : 'Não foi possível trocar a senha: ' + error.message), 'bad');
+    }
     f.reset(); toast('Senha alterada. Os outros aparelhos com esta conta vão pedir a senha nova em até 1 hora; este continua conectado.');
   } finally { if (botao) botao.disabled = false; }
 }
