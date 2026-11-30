@@ -35,6 +35,15 @@ function opHa(iso) {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   return !iso || isNaN(m) ? '' : m < 1 ? 'agora' : m < 60 ? 'há ' + m + ' min' : m < 1440 ? 'há ' + Math.floor(m / 60) + ' h' : 'há ' + opPl(Math.floor(m / 1440), 'dia', 'dias');
 }
+/* A marca de quem fez, pequena, onde o registro aparece: "iniciada por Elis, 14h10" ('' sem marca: sem pessoa ligada ao acesso de quem
+   fez, ou registro antigo). A hora: "14h10" (hoje), "ontem 22h10" ou "25/11 14h10". */
+function opHoraMarca(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const h = d.getHours() + 'h' + String(d.getMinutes()).padStart(2, '0'), dia = dataLocal(d);
+  return dia === hoje() ? h : dia === addDias(hoje(), -1) ? 'ontem ' + h : dataCurta(dia) + ' ' + h;
+}
+const opMarca = (rot, m, em) => { const n = nomeDaMarca(m, em); return n ? `${rot} por ${esc(n)}, ${opHoraMarca(em)}` : ''; };
 /* Redesenha a tela mantendo a rolagem lateral das tabelas (no celular os botões ficam no fim da linha). */
 function opRender() {
   const pos = [];
@@ -152,46 +161,57 @@ function opTempo(a, x) {
   if (a.passou) return `<div class="op-tempo passou"><b>passou ${horasFmt(a.passou / 36e5)}</b> <span>era ${opQuandoCurto(a.prev)}</span></div>`;
   return `<div class="op-tempo"><b>faltam ${horasFmt(Math.max(1 / 60, a.falta / 36e5))}</b> <span>termina ${opQuandoCurto(a.prev)}</span></div>`;
 }
-/* Uma ordem imprimindo. Com a próxima e filamento para ela: "Concluir e iniciar a próxima"; senão, só Concluir. */
-function opCardImpressora(x, prox, mat) {
+/* Com mais de uma impressora, cada cartão do bloco é uma impressora (k): o id do cartão da 1 continua op-imp (o do cartão da impressora
+   única), o das outras é op-imp-2 e op-imp-3. Sem k: a impressora única, como sempre foi. */
+const opIdImp = k => (!k || k === 1 ? 'op-imp' : 'op-imp-' + k);
+/* Uma ordem imprimindo. Com a próxima e filamento para ela: "Concluir e iniciar a próxima"; senão, só Concluir. semAlerta: com mais de
+   uma impressora, o aviso de que falta filamento para a próxima fica só no cartão da impressora que vai pegá-la. */
+function opCardImpressora(x, prox, mat, k, semAlerta) {
   const a = opAndamento(x), o = x.o, p = x.p, faltaProx = prox ? opFaltaFil(mat.por.get(prox.o.id)) : [], segue = !!prox && !faltaProx.length;
   const principal = segue
     ? `<button type="button" class="btn op-btn op-acao" data-id="${esc(o.id)}" data-prox="${esc(prox.o.id)}" onclick="opConcluirEIniciar(this.dataset.id, this.dataset.prox)">Concluir e iniciar a próxima<small>${opDestino(p, o.qtd)} · inicia ${nf(prox.o.qtd)}× ${opProduto(prox.o.produtoId)}</small></button>`
     : `<button type="button" class="btn op-btn op-acao" data-id="${esc(o.id)}" onclick="opConcluir(this.dataset.id)">Concluir<small>${opDestino(p, o.qtd)}</small></button>`;
   const situacao = a.semConta ? selo('Imprimindo', 'info') : a.passou ? selo('Passou da hora', 'warn') : selo(Math.floor(a.pct) + '%', 'info');
-  return `<article class="op-card foco" id="op-imp"><div class="op-top"><span class="op-rot">Na impressora</span>${opSeloFalhou(o)}${situacao}${opBtnMais('imp', o.id)}</div>
-    <div class="op-peca">${opFotoViva(p, a.semConta ? 100 : a.pct)}<div class="op-peca-t">${opNomeOrdem(o)}${opLinhaSub(opSubOrdem(o), x)}${opTempo(a, x)}
+  const marca = opMarca('iniciada', o.inicioPor, o.inicio);
+  return `<article class="op-card foco" id="${opIdImp(k)}"><div class="op-top"><span class="op-rot">${k ? 'Impressora ' + k : 'Na impressora'}</span>${opSeloFalhou(o)}${situacao}${opBtnMais('imp', o.id)}</div>
+    <div class="op-peca">${opFotoViva(p, a.semConta ? 100 : a.pct)}<div class="op-peca-t">${opNomeOrdem(o)}${opLinhaSub(opSubOrdem(o), x)}${marca ? `<div class="op-sub op-por">${marca}</div>` : ''}${opTempo(a, x)}
       ${a.semConta ? '' : medidor(a.pct, a.passou ? 'warn' : '')}${opFios(mat.por.get(o.id))}</div></div>
     <div class="op-acoes">${principal}<div class="op-sec">${segue ? opBtnAcao('Só concluir', 'opConcluir', o.id) : ''}${opBtnParte(x)}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div>
-      ${faltaProx.length ? opAlertaFalta(`A próxima (${nf(prox.o.qtd)}× ${opProduto(prox.o.produtoId)})`, faltaProx) : ''}</div></article>`;
+      ${faltaProx.length && !semAlerta ? opAlertaFalta(`A próxima (${nf(prox.o.qtd)}× ${opProduto(prox.o.produtoId)})`, faltaProx) : ''}</div></article>`;
 }
-/* Duas (ou mais) imprimindo: cada uma com o seu Concluir e o seu Falhou. A previsão continua supondo uma impressora. */
-function opCardVarias(imp) {
-  return `<article class="op-card foco" id="op-imp"><div class="op-top"><span class="op-rot">Na impressora</span>${selo(nf(imp.length) + ' ordens imprimindo', 'info')}</div><div class="op-var">${imp.map(x => {
-    const a = opAndamento(x), o = x.o;
-    return `<div><div class="op-quem">${opFoto(x.p)}<div>${opNomeOrdem(o, ' menor')}<div class="op-sub">${a.semConta ? (o.inicio ? 'iniciou ' + opQuandoHora(o.inicio) : 'imprimindo') : a.passou ? 'já devia ter terminado' : 'termina ' + opQuandoHora(a.prev)}</div></div>${opSeloFalhou(o)}${opBtnMais('imp', o.id)}</div>
+/* Duas (ou mais) imprimindo: cada uma com o seu Concluir e o seu Falhou. Com uma impressora, a previsão continua supondo uma. Com mais de
+   uma (k), duas ordens na mesma impressora (os dois aparelhos iniciaram ao mesmo tempo) avisam e oferecem passar uma para a livre. */
+function opCardVarias(imp, k) {
+  const livre = k ? impressorasLivres()[0] : 0;
+  const alerta = !k ? '' : `<div class="op-alerta op-dupla">${opSvg('aviso')}<div>${nf(imp.length)} ordens nesta impressora. ${livre ? `Passe uma para a impressora ${livre}.` : 'Uma delas não está imprimindo de verdade: volte-a para a fila pelo ⋯.'}</div></div>`;
+  return `<article class="op-card foco" id="${opIdImp(k)}"><div class="op-top"><span class="op-rot">${k ? 'Impressora ' + k : 'Na impressora'}</span>${selo(nf(imp.length) + ' ordens imprimindo', k ? 'warn' : 'info')}</div>${alerta}<div class="op-var">${imp.map(x => {
+    const a = opAndamento(x), o = x.o, marca = opMarca('iniciada', o.inicioPor, o.inicio);
+    return `<div><div class="op-quem">${opFoto(x.p)}<div>${opNomeOrdem(o, ' menor')}<div class="op-sub">${a.semConta ? (o.inicio ? 'iniciou ' + opQuandoHora(o.inicio) : 'imprimindo') : a.passou ? 'já devia ter terminado' : 'termina ' + opQuandoHora(a.prev)}</div>${marca ? `<div class="op-sub op-por">${marca}</div>` : ''}</div>${opSeloFalhou(o)}${opBtnMais('imp', o.id)}</div>
       ${a.semConta ? '' : `<div class="op-tempo${a.passou ? ' passou' : ''}"><b>${a.passou ? 'passou ' + horasFmt(a.passou / 36e5) : 'faltam ' + horasFmt(Math.max(1 / 60, a.falta / 36e5))}</b></div>${medidor(a.pct, a.passou ? 'warn' : '')}`}
-      <div class="op-sec">${opBtnAcao('Concluir', 'opConcluir', o.id, '')}${opBtnParte(x)}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div></div>`;
+      <div class="op-sec">${opBtnAcao('Concluir', 'opConcluir', o.id, '')}${opBtnParte(x)}${opBtnAcao('Falhou', 'opFalhou', o.id)}</div>${livre ? `<div class="op-sec"><button type="button" class="btn op-acao ghost" data-id="${esc(o.id)}" data-imp="${livre}" onclick="opPassarImpressora(this.dataset.id, this.dataset.imp)">Passar para a impressora ${livre}</button></div>` : ''}</div>`;
   }).join('')}</div></article>`;
 }
-/* Nada imprimindo: a primeira da fila, pronta para iniciar (ou "Nenhuma ordem na fila"). */
-function opCardLivre(prox, mat) {
+/* Nada imprimindo: a primeira da fila, pronta para iniciar (ou "Nenhuma ordem na fila"). Com mais de uma impressora (k), a impressora k
+   está livre e o Iniciar inicia nela. */
+function opCardLivre(prox, mat, k) {
+  const rot = k ? `Impressora ${k} livre` : 'Impressora livre';
   if (!prox) {
-    return `<article class="op-card foco" id="op-imp"><div class="op-top"><span class="op-rot">Impressora livre</span></div><div class="op-peca"><p class="op-vazio">${S.produtos.length ? 'Nenhuma ordem na fila.' : 'Para criar ordens, cadastre primeiro um produto.'}</p></div>
+    return `<article class="op-card foco" id="${opIdImp(k)}"><div class="op-top"><span class="op-rot">${rot}</span></div><div class="op-peca"><p class="op-vazio">${S.produtos.length ? (k ? 'Nada na fila para ela.' : 'Nenhuma ordem na fila.') : 'Para criar ordens, cadastre primeiro um produto.'}</p></div>
       <div class="op-acoes">${S.produtos.length ? '<button type="button" class="btn op-btn" onclick="opNovaOrdem()">+ Nova ordem</button>' : '<a class="btn op-btn" href="#produtos">Cadastrar produto</a>'}</div></article>`;
   }
   const o = prox.o, falta = faltaParaIniciar(o);
-  const ultima = S.ordens.map(x => x.fimImpressaoEm || '').sort().pop(), parada = ultima && Date.now() - Date.parse(ultima) < 7 * 864e5 ? opHa(ultima) : '';
-  return `<article class="op-card foco" id="op-imp"><div class="op-top"><span class="op-rot">Impressora livre</span>${opSeloFalhou(o)}${opBtnMais('fila', o.id)}</div>
+  const ultima = S.ordens.filter(x => !k || impressoraDe(x) === k).map(x => x.fimImpressaoEm || '').sort().pop(), parada = ultima && Date.now() - Date.parse(ultima) < 7 * 864e5 ? opHa(ultima) : '';
+  const iniciar = k ? `data-imp="${k}" onclick="opIniciar(this.dataset.id, 0, this.dataset.imp)"` : 'onclick="opIniciar(this.dataset.id)"';
+  return `<article class="op-card foco" id="${opIdImp(k)}"><div class="op-top"><span class="op-rot">${rot}</span>${opSeloFalhou(o)}${opBtnMais('fila', o.id)}</div>
     <div class="op-peca">${opFotoViva(prox.p, 0)}<div class="op-peca-t">${opNomeOrdem(o)}${opLinhaSub(opSubOrdem(o), prox)}
       <div class="op-tempo"><b>${parada === 'agora' ? 'livre agora' : parada ? 'parada ' + parada : 'pronta para iniciar'}</b> <span>${prox.p ? horasFmt(prox.horas) : ''}</span></div>${medidor(0)}${opFios(mat.por.get(o.id))}</div></div>
-    <div class="op-acoes"><button type="button" class="btn op-btn op-acao" data-id="${esc(o.id)}" onclick="opIniciar(this.dataset.id)">Iniciar<small>termina ${opQuandoHora(Date.now() + prox.horas * 36e5)}${falta.length ? ' · falta filamento' : ''}</small></button>
+    <div class="op-acoes"><button type="button" class="btn op-btn op-acao" data-id="${esc(o.id)}" ${iniciar}>Iniciar<small>termina ${opQuandoHora(Date.now() + prox.horas * 36e5)}${falta.length ? ' · falta filamento' : ''}</small></button>
       ${opTemModelo(prox.p) ? `<div class="op-sec"><button type="button" class="btn ghost" data-id="${esc(prox.p.id)}" onclick="opModelo(this.dataset.id)">${opSvg('modelo')}Modelo</button></div>` : ''}
       ${falta.length ? opAlertaFalta(`Esta ordem (${nf(o.qtd)}× ${opProduto(o.produtoId)})`, falta) : ''}</div></article>`;
 }
-function opCardProxima(x, resto, mat, livre, total) {
-  const rot = livre ? 'Depois dela' : 'Próxima';
-  if (!x) return `<article class="op-card" id="op-prox"><div class="op-top"><span class="op-rot">${rot}</span></div><p class="op-vazio">Nada na fila depois desta.</p><div class="op-acoes fim"><button type="button" class="btn ghost" onclick="opNovaOrdem()">+ Nova ordem</button></div></article>`;
+function opCardProxima(x, resto, mat, livre, total, rotulo) {
+  const rot = rotulo || (livre ? 'Depois dela' : 'Próxima');
+  if (!x) return `<article class="op-card" id="op-prox"><div class="op-top"><span class="op-rot">${rot}</span></div><p class="op-vazio">Nada na fila depois ${rot === 'Depois delas' ? 'destas' : 'desta'}.</p><div class="op-acoes fim"><button type="button" class="btn ghost" onclick="opNovaOrdem()">+ Nova ordem</button></div></article>`;
   const o = x.o, sub = opSubOrdem(o);
   const marca = y => { const f = opFaltaFil(mat.por.get(y.o.id))[0]; return f ? `<em class="neg">falta ${gramas(f.falta)}</em>` : y.prazo === 'atrasada' ? '<em class="neg">atrasada</em>' : y.prazo === 'hoje' ? '<em class="aviso">vence hoje</em>' : ''; };
   const ver = `<a class="op-ver" href="#producao">Ver a fila (${nf(total)})</a>`;
@@ -208,9 +228,9 @@ function opCardProxima(x, resto, mat, livre, total) {
 function opCardAcabamento(acab, onde) {
   const max = opAcabTodos ? 99 : onde === 'painel' ? 2 : 3, lista = acab.length === max + 1 && onde !== 'painel' ? acab : acab.slice(0, max);
   const li = o => {
-    const p = byId('produtos', o.produtoId), c = byId('clientes', o.clienteId), st = statusPrazo(o);
+    const p = byId('produtos', o.produtoId), c = byId('clientes', o.clienteId), st = statusPrazo(o), fez = nomeDaMarca(o.fimPor, o.fimImpressaoEm);
     const quem = [...new Set((p ? linhasMaoObra(p) : []).map(l => (byId('pessoas', l.pessoaId) || {}).nome).filter(Boolean))].map(esc).join(', ');
-    const sub = [p && p.etapasAcabamento ? esc(p.etapasAcabamento) : '', quem, o.fimImpressaoEm ? `<span class="nowrap">${opHa(o.fimImpressaoEm)}</span>` : '', c ? esc(c.nome) : '',
+    const sub = [p && p.etapasAcabamento ? esc(p.etapasAcabamento) : '', quem, o.fimImpressaoEm ? `<span class="nowrap">${fez ? 'impressa por ' + esc(fez) + ' ' : ''}${opHa(o.fimImpressaoEm)}</span>` : '', c ? esc(c.nome) : '',
       o.prazo && st === 'ok' ? `<span class="nowrap">prazo ${esc(opDia(o.prazo))}</span>` : ''].filter(Boolean).join(' · ');
     return `<li><div><b>${nf(o.qtd)}× ${opProduto(o.produtoId)}</b>${st === 'atrasada' ? ' ' + selo('Atrasada', 'bad') : st === 'hoje' ? ' ' + selo('Vence hoje', 'warn') : ''}${sub ? `<div class="op-sub">${sub}</div>` : ''}</div>
       <div class="op-bts">${opBtnAcao('Pronto', 'opAcabamentoPronto', o.id, 'ghost', 'title="As peças entram no estoque de prontas"')}${opBtnMais('acab', o.id)}</div></li>`;
@@ -221,13 +241,62 @@ function opCardAcabamento(acab, onde) {
       : `<div class="op-acoes fim"><button type="button" class="btn ghost" onclick="opAcabTodos = true; opRenderDaqui()">Mostrar ${resto === 1 ? 'a outra' : 'as outras ' + nf(resto)}</button></div>`) : ''}`
     : '<p class="op-vazio">Nada esperando. Quando a impressão de um produto com acabamento termina, ele aparece aqui.</p>'}</article>`;
 }
-/* onde: 'painel' | 'producao'. Livre: no meio, a primeira da fila; à esquerda, a que vem depois dela. */
+/* onde: 'painel' | 'producao'. Livre: no meio, a primeira da fila; à esquerda, a que vem depois dela. Com mais de uma impressora, um
+   cartão por impressora (opBlocoVarias). */
 function opBloco(onde) {
+  if (numImpressoras() > 1) return opBlocoVarias(onde, numImpressoras());
   const fila = filaProducao(), imp = fila.filter(x => x.o.status === 'imprimindo'), naFila = fila.filter(x => x.o.status === 'fila'), mat = materialDaFila(), acab = ordensEmAcabamento();
   const livre = !imp.length, comAcab = acab.length > 0 || S.produtos.some(p => p.acabamento);
   const centro = livre ? opCardLivre(naFila[0], mat) : imp.length === 1 ? opCardImpressora(imp[0], naFila[0], mat) : opCardVarias(imp);
   const esq = livre && !naFila.length ? '' : livre ? opCardProxima(naFila[1], naFila.slice(2), mat, true, naFila.length) : opCardProxima(naFila[0], naFila.slice(1), mat, false, naFila.length);
   return `<section class="op-agora em-${onde}${comAcab ? '' : ' dois'}${esq ? '' : ' sem-prox'}${acab.length ? ' tem-acab' : ''}" id="op-agora" aria-label="Agora na impressora">${esq}${centro}${comAcab ? opCardAcabamento(acab, onde) : ''}</section>`;
+}
+/* Mais de uma impressora: em cima, um cartão por impressora (a que imprime, com Concluir, Uma parte e Falhou; a livre, com a ordem da fila
+   que vai para ela e o Iniciar nela); embaixo, a próxima e o acabamento. As livres pegam as primeiras da fila, na ordem das impressoras
+   (como na previsão: a próxima que fica livre pega a próxima ordem); o "Concluir e iniciar a próxima" das que imprimem inicia a primeira
+   que sobra, na mesma impressora. */
+function opBlocoVarias(onde, n) {
+  const fila = filaProducao(), imp = fila.filter(x => x.o.status === 'imprimindo'), naFila = fila.filter(x => x.o.status === 'fila'), mat = materialDaFila(), acab = ordensEmAcabamento();
+  const comAcab = acab.length > 0 || S.produtos.some(p => p.acabamento);
+  const porImp = Array.from({ length: n }, (_, i) => imp.filter(x => (x.imp || impressoraDe(x.o)) === i + 1));
+  const livres = porImp.map((xs, i) => (xs.length ? 0 : i + 1)).filter(Boolean), daLivre = new Map(livres.map((k, i) => [k, naFila[i]]));
+  const resto = naFila.slice(livres.length), prox = resto[0];
+  // o aviso de que falta filamento para a próxima aparece uma vez só: no cartão da impressora que vai pegá-la pela previsão (ou na
+  // primeira que imprime)
+  const kProx = prox && porImp[(prox.imp || 0) - 1] && porImp[prox.imp - 1].length === 1 ? prox.imp : porImp.findIndex(xs => xs.length === 1) + 1;
+  const cards = porImp.map((xs, i) => (!xs.length ? opCardLivre(daLivre.get(i + 1), mat, i + 1) : xs.length === 1 ? opCardImpressora(xs[0], prox, mat, i + 1, i + 1 !== kProx) : opCardVarias(xs, i + 1))).join('');
+  const esq = !naFila.length ? '' : opCardProxima(prox, resto.slice(1), mat, livres.length > 0, naFila.length, livres.length ? (livres.length > 1 ? 'Depois delas' : 'Depois dela') : 'Próxima');
+  return `<section class="op-agora em-${onde} imps imps-${n}${comAcab ? '' : ' dois'}${esq ? '' : ' sem-prox'}${acab.length ? ' tem-acab' : ''}" id="op-agora" aria-label="Agora nas impressoras">${cards}${esq}${comAcab ? opCardAcabamento(acab, onde) : ''}</section>`;
+}
+/* Passar a ordem que imprime para outra impressora (livre): com Desfazer. */
+function opPassarImpressora(id, k) {
+  const o = byId('ordens', id);
+  k = Math.round(num(k));
+  if (!o || o.status !== 'imprimindo' || numImpressoras() < 2 || k < 1 || k > numImpressoras() || impressoraDe(o) === k) return render();
+  if (!impressorasLivres([o.id]).includes(k)) { opRender(); return toast(`A impressora ${k} não está mais livre: nada mudou.`, 'warn'); }
+  const antes = o.impressora, marca = marcaDesfazer();
+  o.impressora = k;
+  put('ordens', o);
+  opRender();
+  avisoDesfazer(`${opOrdemTxt(o)} passou para a impressora ${k}.`, marca, () => {
+    const a = byId('ordens', id);
+    if (!a || a.status !== 'imprimindo' || a.impressora !== k) return opJaMudou();
+    if (antes === undefined) delete a.impressora; else a.impressora = antes;
+    put('ordens', a);
+    opRender();
+    toast('Desfeito: a ordem voltou para a impressora de antes.');
+  });
+}
+/* Duas ordens que ficaram na mesma impressora (os dois aparelhos iniciaram ao mesmo tempo, cada um na primeira livre que via, ou um
+   aparelho ainda na versão 21 iniciou sem escolher a impressora: conta como a 1): avisa uma vez (o cartão da impressora continua
+   mostrando, com o botão de passar uma para a livre). Chamado quando chega uma ordem do outro aparelho. */
+let opDuplaAvisada = '';
+function avisoImpressoraDupla() {
+  const d = impressorasComDuas(), chave = d.map(x => x.k + ':' + x.ordens.map(o => o.id).sort().join(',')).join('|');
+  if (!d.length || chave === opDuplaAvisada) { if (!d.length) opDuplaAvisada = ''; return; }
+  opDuplaAvisada = chave;
+  const x = d[0], livre = impressorasLivres()[0];
+  toast(`A impressora ${x.k} ficou com ${nf(x.ordens.length)} ordens imprimindo (${x.ordens.map(opOrdemTxt).join(' e ')}): outro aparelho iniciou uma delas. ${livre ? `Passe uma para a impressora ${livre} no cartão da Impressora ${x.k}.` : 'Volte para a fila a que não está imprimindo de verdade.'}`, 'warn');
 }
 /* "Mais opções" (⋯) de uma ordem: o que hoje está na linha da tabela continua aqui, em botões grandes. tipo: 'imp' (a que imprime),
    'fila' (a primeira, no bloco), 'linha' (uma ordem da fila da Produção: passar na frente, subir, descer, editar, o modelo e excluir),
@@ -246,7 +315,11 @@ function opMais(id, tipo) {
       ...(i >= 0 && i < naFila.length - 1 ? [{ rotulo: 'Descer uma posição', fn: () => opMover(id, 1) }] : []), editar, ...modelo, excluir];
   } else if (tipo === 'feita') itens = [{ rotulo: o.passouAcabamento ? 'Reabrir (volta para o acabamento)' : 'Reabrir (volta a imprimir ou para a fila)', fn: () => opReabrir(id) }, editar, excluir];
   else if (tipo === 'fila') itens = [editar, ...modelo, excluir];
-  else itens = [editar, ...modelo, { rotulo: 'Voltar para a fila', fn: () => opVoltarFila(id) }, excluir];
+  else {
+    // com mais de uma impressora, a que imprime pode passar para uma impressora livre
+    const passar = numImpressoras() > 1 && o.status === 'imprimindo' ? impressorasLivres([o.id]).filter(k => k !== impressoraDe(o)).map(k => ({ rotulo: `Passar para a impressora ${k}`, fn: () => opPassarImpressora(id, k) })) : [];
+    itens = [editar, ...modelo, ...passar, { rotulo: 'Voltar para a fila', fn: () => opVoltarFila(id) }, excluir];
+  }
   perguntar(opOrdemTxt(o), 'O que fazer com esta ordem?', [...itens, { rotulo: 'Fechar' }]);
 }
 function opModelo(id) {
@@ -480,7 +553,7 @@ function opLinhaFila(x, naFila, destaque, r) {
     <td class="right num op-c-qtd">${nf(o.qtd)}</td>
     <td class="right num op-c-tempo">${x.p ? horasFmt(x.horas) : '—'}</td>
     <td class="op-mat">${opFios(r) || '<span class="muted">—</span>'}</td>
-    <td class="num op-c-fim">${dataHora(x.fim)}</td>
+    <td class="num op-c-fim">${dataHora(x.fim)}${x.imp ? `<small>impressora ${x.imp}</small>` : ''}</td>
     <td class="op-c-prazo${o.prazo ? '' : ' nada'}">${opPrazo(x)}</td>
     <td class="op-c-ac"><div class="rowbtns">${opBtn('Iniciar', 'opIniciar', o.id, (destaque ? '' : 'ghost') + ' op-acao')}${icones}${opBtnMais('linha', o.id, 'op-mais-linha op-acao')}</div></td></tr>`;
 }
@@ -488,7 +561,8 @@ function opLinhaFila(x, naFila, destaque, r) {
    ícones (no celular, no ⋯). Quem passou pelo acabamento volta para "Em acabamento" ao reabrir; as outras voltam a imprimir ou para
    a fila. */
 function opLinhaFeita(o) {
-  const sub = [o.passouAcabamento ? 'Passou pelo acabamento' : '', esc(o.obs)].filter(Boolean).join(' · ');
+  const fez = nomeDaMarca(o.fimPor, o.fimImpressaoEm);
+  const sub = [o.passouAcabamento ? 'Passou pelo acabamento' : '', esc(o.obs), fez ? 'concluída por ' + esc(fez) : ''].filter(Boolean).join(' · ');
   const repetir = byId('produtos', o.produtoId) ? opBtnAcao('Repetir', 'opRepetir', o.id, 'ghost sm', 'title="Abre a nova ordem com o mesmo produto, a mesma quantidade e o mesmo cliente"') : '';
   const icones = `<span class="op-ics">${opBtnIc('reabrir', o.passouAcabamento ? 'Reabrir: volta para Em acabamento' : 'Reabrir: volta a imprimir ou para a fila', 'opReabrir', o.id)}` +
     `${opBtnIc('editar', 'Editar a ordem', 'opEditarOrdem', o.id)}${opBtnIc('excluir', 'Excluir a ordem', 'opExcluirOrdem', o.id, 'perigo')}</span>`;
@@ -544,7 +618,8 @@ VIEWS.producao = function () {
   const resumo = naFila.length ? `${opPl(naFila.length, 'ordem', 'ordens')} · a fila toda termina ${dataHora(Math.max(...fila.map(x => x.fim)))}` : '';
   const proxima = naFila.length && naFila.length === fila.length ? naFila[0] : null;   // nada imprimindo: a primeira da fila é a próxima
   const manut = opFaixaManut(), produzir = opFaixaSugestoes(sug);
-  return '<div class="op-producao">' + head('Produção', 'A previsão considera a impressora rodando sem parar, uma ordem por vez.', opBtnNovaOrdem) +
+  const nImp = numImpressoras();
+  return '<div class="op-producao">' + head('Produção', nImp > 1 ? `A previsão considera as ${nImp} impressoras rodando sem parar, cada uma com uma ordem por vez.` : 'A previsão considera a impressora rodando sem parar, uma ordem por vez.', opBtnNovaOrdem) +
     opBloco('producao') +
     (manut || produzir ? `<div class="op-faixas${manut && produzir ? ' duas' : ''}">${manut}${produzir}</div>` : '') +
     `<div class="panel" id="op-fila"><h2>Fila da impressora${resumo ? ` <small>${resumo}</small>` : ''}</h2>${naFila.length
@@ -574,8 +649,10 @@ function opDesfazerOrdem(id, antes, depois, volta, msg) {
 }
 /* O que pode surpreender ao desfazer: outra ordem imprimindo (fora as que esta volta mexe) ou peças já usadas do estoque. */
 function opAvisosDesfazer(a, antes, depois, ids) {
-  const avisos = [], outra = antes.status === 'imprimindo' && S.ordens.find(x => x.status === 'imprimindo' && !ids.includes(x.id));
-  if (outra) avisos.push(`Já existe outra ordem imprimindo (${opOrdemTxt(outra)}). Desfazendo, as duas ficam imprimindo.`);
+  // com mais de uma impressora, só conta a outra ordem que imprime na mesma impressora
+  const varias = numImpressoras() > 1, avisos = [], outra = antes.status === 'imprimindo' && S.ordens.find(x => x.status === 'imprimindo' && !ids.includes(x.id) && (!varias || impressoraDe(x) === impressoraDe(antes)));
+  if (outra) avisos.push(varias ? `Já existe outra ordem imprimindo na impressora ${impressoraDe(antes)} (${opOrdemTxt(outra)}). Desfazendo, as duas ficam nela.`
+    : `Já existe outra ordem imprimindo (${opOrdemTxt(outra)}). Desfazendo, as duas ficam imprimindo.`);
   if (depois.status === 'concluido' && antes.status !== 'concluido') { const neg = opAvisoNegativo(a).trim(); if (neg) avisos.push(neg); }
   return avisos;
 }
@@ -595,7 +672,7 @@ function opVoltarCampos(a, antes, depois, volta) {
 /* Iniciar. Falta filamento (o estoque menos o que as que já imprimem vão gastar) ou a impressora está ocupada: pergunta antes,
    em botões grandes. passo: o que já foi respondido (1 = o filamento, 2 = a impressora ocupada). Na impressora ocupada, o cursor
    começa em "Deixar as duas imprimindo" (o OK de antes): concluir uma impressão pela metade só com um toque de propósito. */
-function opIniciar(id, passo = 0) {
+function opIniciar(id, passo = 0, imp) {
   const o = byId('ordens', id);
   if (!o || o.status !== 'fila') return render();
   if (passo < 1) {
@@ -604,22 +681,37 @@ function opIniciar(id, passo = 0) {
       const partes = falta.map(x => `${gramas(x.falta)} de ${cor(x.f.cor)}<b>${esc(x.f.nome)}</b> (precisa ${gramas(x.g)})`);
       return perguntar('Falta filamento', `Para <b>${esc(opOrdemTxt(o))}</b> falta${falta.length > 1 ? 'm' : ''} ${partes.join(' e ')}.`, [
         { rotulo: 'Comprei ' + falta[0].f.nome, cls: '', fn: () => cadNovaCompra(falta[0].id) },
-        { rotulo: 'Iniciar assim mesmo', fn: () => opIniciar(id, 1) },
+        { rotulo: 'Iniciar assim mesmo', fn: () => opIniciar(id, 1, imp) },
         { rotulo: 'Cancelar' }]);
     }
   }
-  const outra = passo < 2 && S.ordens.find(x => x.status === 'imprimindo' && x.id !== o.id);
-  if (outra) {
-    return perguntar('A impressora está ocupada', `<b>${esc(opOrdemTxt(outra))}</b> está imprimindo.`, [
-      { rotulo: 'Concluir a atual e iniciar esta', cls: '', fn: () => opConcluirEIniciar(outra.id, id) },
-      { rotulo: 'Deixar as duas imprimindo', fn: () => opIniciar(id, 2), foco: true },
-      { rotulo: 'Cancelar' }]);
+  // mais de uma impressora: até N ordens imprimem juntas, sem a pergunta; a ordem vai para a impressora pedida (a do cartão da impressora
+  // livre), se ela ainda estiver livre, ou para a primeira livre. Todas ocupadas: pergunta qual concluir antes
+  const n = numImpressoras();
+  let k = 0;
+  if (n > 1) {
+    const livres = impressorasLivres([o.id]), pedida = Math.round(num(imp));
+    k = livres.includes(pedida) ? pedida : livres[0] || 0;
+    if (!k) {
+      const imps = filaProducao().filter(x => x.o.status === 'imprimindo' && x.o.id !== o.id).sort((a, b) => a.fim - b.fim).map(x => x.o);
+      return perguntar('As impressoras estão ocupadas', `As ${nf(n)} impressoras estão imprimindo: ${imps.map(x => `<b>${esc(opOrdemTxt(x))}</b> (impressora ${impressoraDe(x)})`).join(', ')}.`, [
+        ...imps.slice(0, 3).map((x, i) => ({ rotulo: `Concluir ${opOrdemTxt(x)} e iniciar esta`, ...(i ? {} : { cls: '' }), fn: () => opConcluirEIniciar(x.id, id) })),
+        { rotulo: 'Cancelar', foco: true }]);
+    }
+  } else {
+    const outra = passo < 2 && S.ordens.find(x => x.status === 'imprimindo' && x.id !== o.id);
+    if (outra) {
+      return perguntar('A impressora está ocupada', `<b>${esc(opOrdemTxt(outra))}</b> está imprimindo.`, [
+        { rotulo: 'Concluir a atual e iniciar esta', cls: '', fn: () => opConcluirEIniciar(outra.id, id) },
+        { rotulo: 'Deixar as duas imprimindo', fn: () => opIniciar(id, 2), foco: true },
+        { rotulo: 'Cancelar' }]);
+    }
   }
   const antes = copia(o), marca = marcaDesfazer();
-  iniciarOrdem(o);
+  iniciarOrdem(o, k || undefined);
   const depois = copia(o);
   opRender();
-  avisoDesfazer('Impressão iniciada: ' + opOrdemTxt(o) + '.', marca,
+  avisoDesfazer('Impressão iniciada: ' + opOrdemTxt(o) + (n > 1 ? ` (impressora ${impressoraDe(o)})` : '') + '.', marca,
     () => opDesfazerOrdem(id, antes, depois, a => reabrirOrdem(a, 'fila'), 'Desfeito: a ordem voltou para a fila.'));
 }
 /* Concluir uma ordem que iniciou há menos de 2 minutos quase sempre é toque errado: pergunta antes (devolve true se perguntou).
@@ -656,7 +748,9 @@ function opConcluirEIniciar(id, prox, certeza) {
   const jaConcluida = !!o && ORDEM_IMPRESSA(o);          // o outro aparelho concluiu antes (e a tela ainda não tinha mudado)
   if (!o || (o.status !== 'imprimindo' && !jaConcluida)) return render();
   if (!jaConcluida && certeza !== true && opComecouAgora(o, () => opConcluirEIniciar(id, prox, true))) return;
-  const outra = !!p && p.status === 'fila' && S.ordens.find(x => x.status === 'imprimindo' && x.id !== id && x.id !== prox);
+  // com mais de uma impressora, a próxima vai para a impressora que acabou de ficar livre (a outra que imprime só atrapalha se for nela)
+  const kImp = numImpressoras() > 1 ? impressoraDe(o) : 0;
+  const outra = !!p && p.status === 'fila' && S.ordens.find(x => x.status === 'imprimindo' && x.id !== id && x.id !== prox && (!kImp || impressoraDe(x) === kImp));
   if (outra) {
     if (!jaConcluida) opConcluir(id, true);
     else { opRender(); toast(`A ordem de ${opOrdemTxt(o)} já tinha sido concluída em outro aparelho.`, 'warn'); }
@@ -667,7 +761,7 @@ function opConcluirEIniciar(id, prox, certeza) {
   const depoisA = copia(o);
   novoGrupo();
   const inicia = !!p && p.status === 'fila', antesB = inicia ? copia(p) : null;
-  if (inicia) iniciarOrdem(p);
+  if (inicia) iniciarOrdem(p, kImp || undefined);
   const depoisB = inicia ? copia(p) : null;
   opRender();
   if (jaConcluida && !inicia) return;
@@ -698,7 +792,7 @@ function opExplicarConcluirEIniciar(recusas, naTela, x) {
   const doBanco = id => (BASE.get('ordens/' + id) || {}).d || null, deA = recusas[0].g === x.gA;
   const a = deA ? doBanco(x.id) : byId('ordens', x.id), b = deA ? byId('ordens', x.prox) : doBanco(x.prox);
   const imp = S.ordens.filter(o => o.id !== x.id && o.id !== x.prox && o.status === 'imprimindo').length + [a, b].filter(o => o && o.status === 'imprimindo').length;
-  const duas = imp > 1 ? ` Agora há ${nf(imp)} ordens imprimindo: confira.` : '';
+  const duas = imp > numImpressoras() ? ` Agora há ${nf(imp)} ordens imprimindo: confira.` : '';
   if (deA) {
     // a conclusão não valeu; o início da próxima, sim (a não ser que já tenha sido desfeito)
     const situ = !a ? `Outro aparelho excluiu a ordem de ${x.txtA} pouco antes.` : ORDEM_IMPRESSA(a) ? `A ordem de ${x.txtA} já tinha sido concluída em outro aparelho.`
@@ -782,12 +876,15 @@ function opFalhou(id, avulsaTambem) {
   const mostra = f => mats.map(m => gramas(Math.round(m.g * f))).join(' + ');
   const ultima = S.falhas.filter(f => f.ordemId === o.id).sort((u, v) => String(v.criadoEm || '').localeCompare(String(u.criadoEm || '')))[0];
   const jaTem = !n0 ? '' : `<p class="aviso txt-sm" style="margin:0">Esta ordem já tem ${opPl(n0, 'falha registrada', 'falhas registradas')}${ultima
-    ? `: a última, ${gramas(ultima.gramas)}${byId('filamentos', ultima.filamentoId) ? ' de ' + esc(byId('filamentos', ultima.filamentoId).nome) : ''}, ${opQuando(ultima)}` : ''}. Registre de novo só se for outra.</p>`;
+    ? `: a última, ${gramas(ultima.gramas)}${byId('filamentos', ultima.filamentoId) ? ' de ' + esc(byId('filamentos', ultima.filamentoId).nome) : ''}, ${opQuando(ultima)}${opPorFalha(ultima)}` : ''}. Registre de novo só se for outra.</p>`;
   const chip = (i, html, modo, on) => `<button type="button" class="op-chip${on ? ' on' : ''}" data-i="${i}" data-modo="${modo}" onclick="opChipPerda(this)">${html}</button>`;
   const perdas = `<div class="op-rot2">Quanto se perdeu</div><div class="op-chips tres">${a.semConta ? '' : chip('t', `${pct(Math.round(fr * 100))} já impresso<small>${mostra(fr)}</small>`, 'peloTempo', true)}${q > 1 ? chip('u', `1 peça<small>${uma.map(m => gramas(m.g)).join(' + ')}</small>`, 'uma', false) : ''}${chip('a', `${q > 1 ? 'A ordem toda' : 'A peça inteira'}<small>${mostra(1)}</small>`, 'tudo', a.semConta)}</div>
-    <div class="op-perdas">${mats.map((m, i) => `<div class="op-perda"><span>${cor(m.f.cor)}${esc(m.f.nome)} <span class="muted txt-sm">tem ${gramas(m.f.estoqueG)}</span></span><span class="op-un" data-un="g"><input type="text" inputmode="decimal" autocomplete="off" name="g${i}" data-num="1" data-perda="1" data-pelo-tempo="${m.g * fr}" data-uma="${(uma[i] || m).g}" data-tudo="${m.g}" aria-label="Gramas de ${esc(m.f.nome)}" value="${Math.round(m.g * fr)}"></span></div>`).join('')}</div>`;
+    <div class="op-perdas">${mats.map((m, i) => `<div class="op-perda"><span>${cor(m.f.cor)}${esc(m.f.nome)} <span class="muted txt-sm">tem ${gramas(m.f.estoqueG)}</span></span><span class="op-un" data-un="g"><input type="text" inputmode="decimal" autocomplete="off" name="g${i}" data-volta="g-${esc(m.id)}" data-num="1" data-perda="1" data-pelo-tempo="${m.g * fr}" data-uma="${(uma[i] || m).g}" data-tudo="${m.g}" aria-label="Gramas de ${esc(m.f.nome)}" value="${Math.round(m.g * fr)}"></span></div>`).join('')}</div>`;
   openForm({
     title: 'Falhou: ' + opOrdemTxt(o), saveLabel: 'Imprimir de novo agora', foco: 'op-motivo-1',
+    // a janela voltou com o que foi digitado (voltarComDigitado): o motivo escolhido acende de novo. As gramas voltam pelo filamento
+    // (data-volta): se o outro aparelho trocou o produto da ordem, as de um filamento não caem no campo de outro
+    aoVoltar: form => { const v = (campoDoForm(form, 'motivo') || {}).value; $$('#op-motivos .op-chip', form).forEach(b => b.classList.toggle('on', !!v && b.dataset.v === v)); },
     extra: '<div class="op-rodape">E a ordem? Escolha e a falha já fica registrada.</div><button type="button" class="btn ghost op-manter" data-i="continua" onclick="opSaidaFalha(this.dataset.i)">Continua imprimindo</button><button type="button" class="btn ghost op-manter" data-i="fila" onclick="opSaidaFalha(this.dataset.i)">Voltar para a fila</button>',
     fields: [
       ...(avulsaTambem ? [{ type: 'html', html: '<div class="op-sub">Não foi esta? <button type="button" class="link" onclick="opFalhaAvulsa()">Registrar falha de outra peça</button></div>' }] : []),
@@ -811,15 +908,18 @@ function opFalhou(id, avulsaTambem) {
       }
       const at = byId('ordens', id);
       if (!at || at.status !== 'imprimindo' || at.inicio !== inicio0 || falhasDaOrdem(at) !== n0 || at.produtoId !== p.id || num(at.qtd) !== q) {
-        toast('Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado: confira e registre de novo, se ainda precisar.', 'bad');
-        return;
+        // ainda imprimindo: a janela volta com o que foi digitado (o motivo e as gramas), com a ordem como está agora
+        return voltarComDigitado('Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado: a janela voltou com o que você digitou. Confira e registre de novo.',
+          'Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado: confira e registre de novo, se ainda precisar.',
+          () => { const a = byId('ordens', id); if (a && a.status === 'imprimindo') opFalhou(id, avulsaTambem); });
       }
       const antes = copia(at), marca = marcaDesfazer();
       // a saída da ordem primeiro, já com a contagem de falhas, numa gravação que confere a versão que este aparelho conhece (se o
       // outro aparelho mexeu na ordem antes, só ela não vale); depois as falhas e a baixa do filamento, numa gravação sem a
       // ordem, que entram de qualquer jeito (o filamento se perdeu). Continua imprimindo: a contagem sozinha (putContagem).
       const muda = saida !== 'continua';
-      if (muda) { reabrirOrdem(at, 'fila'); if (saida === 'denovo') iniciarOrdem(at); at.falhas = n0 + 1; put('ordens', at); novoGrupo(); }
+      // imprimir de novo: na mesma impressora (com mais de uma)
+      if (muda) { const imp = at.impressora; reabrirOrdem(at, 'fila'); if (saida === 'denovo') iniciarOrdem(at, imp); at.falhas = n0 + 1; put('ordens', at); novoGrupo(); }
       const dados = { data: el.namedItem('data').value || hoje(), produtoId: p.id, motivo, obs: el.namedItem('obs').value.trim(), ordemId: id, contada: muda };
       const ids = [];
       ls.forEach((m, i) => ids.push(registrarFalha({ ...dados, id: codigos[i], filamentoId: m.id, gramas: m.g, evento: ids[0] || '' }).id));
@@ -872,7 +972,7 @@ function opDesfazerFalha(id, ids, antes, depois) {
   ids.forEach(n => { const z = byId('falhas', n); if (z) excluirFalha(z); });
   novoGrupo();
   b.status = antes.status; b.inicio = antes.inicio;
-  if ('falhas' in antes) b.falhas = antes.falhas; else delete b.falhas;
+  ['falhas', 'inicioPor', 'impressora'].forEach(k => { if (k in antes) b[k] = copia(antes[k]); else delete b[k]; });   // e a marca de quem iniciou
   put('ordens', b);
   opRender();
   toast('Desfeito: a falha saiu e a ordem voltou como estava.');
@@ -909,8 +1009,17 @@ function opUmaParte(id) {
   opParteQ = q; opParteBoas = false;
   const caixa = (nome, rot, v) => `<div class="op-q-${nome}" role="group" aria-label="${rot}"><label for="op-${nome}">${rot}</label><div class="op-passo"><button type="button" aria-label="Menos" data-i="${nome}-" onclick="opPartePasso('${nome}', -1)">−</button>` +
     `<input id="op-${nome}" name="${nome}" type="text" inputmode="numeric" autocomplete="off" data-num="1" data-int="1" value="${v}"><button type="button" aria-label="Mais" data-i="${nome}+" onclick="opPartePasso('${nome}', 1)">+</button></div></div>`;
+  // o outro aparelho deixou a ordem com menos peças (talvez já tenha registrado esta parte) ou registrou uma falha dela desde que a janela
+  // abriu: a janela não volta preenchida (salvar de novo lançaria em dobro); nada entra e o aviso diz o que mudou
+  const outroRegistrou = a => (!a ? '' : num(a.qtd) < q ? `Agora a ordem tem ${opPl(a.qtd, 'peça', 'peças')}: talvez esta parte já tenha sido registrada lá.` : falhasDaOrdem(a) !== n0 ? 'Uma falha dela já foi registrada lá.' : '');
   openForm({
     title: 'Uma parte: ' + opOrdemTxt(o), saveLabel: 'Registrar', foco: 'boas',
+    // o outro aparelho mexeu na ordem (a gravação voltou, ou a janela já sabe ao salvar): ela abre de novo com o que foi digitado, se a
+    // ordem ainda estiver imprimindo e ninguém registrou uma parte ou uma falha dela no meio tempo
+    reabrir: () => { const a = byId('ordens', id); if (a && a.status === 'imprimindo') opUmaParte(id); },
+    podeVoltar: () => { const a = byId('ordens', id); return !!a && a.status === 'imprimindo' && !outroRegistrou(a); },
+    voltouTexto: 'Nada foi gravado: nem as peças nem a falha. A janela voltou com o que você digitou: confira e registre de novo.',
+    aoVoltar: () => opParteSincronizar(),
     fields: [
       { type: 'html', html: `<div class="op-duas">${caixa('boas', 'Saíram boas', q)}${caixa('ruins', 'Com defeito', 0)}</div>` },
       { type: 'html', html: `<div id="op-parte-motivo" hidden><div class="op-rot2">O que aconteceu com as de defeito?</div><div class="op-chips" id="op-parte-motivos">${opMotivos.map((m, i) => `<button type="button" class="op-chip${m === 'Outro' ? ' on' : ''}" data-i="m${i}" data-v="${esc(m)}" onclick="opChipMotivo(this)">${esc(m)}</button>`).join('')}</div></div>` },
@@ -941,8 +1050,9 @@ function opUmaParte(id) {
       if (!byId('produtos', p.id)) { toast('O produto desta ordem foi excluído no outro aparelho enquanto esta janela estava aberta. Nada foi gravado: use Concluir ou Falhou.', 'bad'); return; }
       const at = byId('ordens', id);
       if (!at || at.status !== 'imprimindo' || at.inicio !== inicio0 || falhasDaOrdem(at) !== n0 || at.produtoId !== p.id || num(at.qtd) !== q) {
-        toast('Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado: confira e registre de novo, se ainda precisar.', 'bad');
-        return;
+        const det = outroRegistrou(at);
+        return voltarComDigitado('Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado: a janela voltou com o que você digitou. Confira e registre de novo.',
+          `Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta. Nada foi gravado${det ? '. ' + det + ' Confira' : ': confira'} e registre de novo, se ainda precisar.`);
       }
       // a falha das com defeito: o código fixo de cada filamento (o mesmo do Falhou); se o outro aparelho já registrou, nada em dobro
       const codigos = {}, mats = r > 0 && b < q ? opMatsDaOrdem(p, r) : [];
@@ -965,10 +1075,12 @@ function opUmaParte(id) {
           resto === 'nao' ? (falta - r > 0 ? opPl(falta - r, 'não vai ser feita', 'não vão ser feitas') : '') : `${falta === 1 ? 'falta 1' : 'faltam ' + nf(falta)}, ${resto === 'agora' ? 'imprimindo' : 'na fila'}`]
           .filter(Boolean).map(maiuscula).join('. ') + '.';
       avisoDesfazer(msg, marca, () => opDesfazerParte(id, res, antes, depois));
-      // uma gravação só: se o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia), nada entrou, e o aviso diz isso
+      // uma gravação só: se o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia), nada entrou. A janela volta com o que foi
+      // digitado (o aviso fica dentro dela), menos quando o outro registrou uma parte ou uma falha desta ordem (podeVoltar): então este aviso
       FILA.filter(g => g.n > marca).forEach(g => { g.explicar = recusas => {
-        const x = recusas[0] || {}, outro = x.motivo === 'existe' ? 'Outro aparelho já tinha registrado esta falha' : x.motivo === 'apagado' ? 'Outro aparelho excluiu esta ordem' : `Outro aparelho mexeu na ordem de ${txt}`;
-        toast(`${outro} pouco antes. Nada foi gravado: nem as peças nem a falha. A tela já mostra como ficou: confira e registre de novo, se ainda precisar.`, 'bad');
+        const x = recusas[0] || {}, det = x.motivo === 'mudou' || x.motivo === 'depende' ? outroRegistrou(byId('ordens', id)) : '';
+        const outro = x.motivo === 'existe' ? 'Outro aparelho já tinha registrado esta falha' : x.motivo === 'apagado' ? 'Outro aparelho excluiu esta ordem' : `Outro aparelho mexeu na ordem de ${txt}`;
+        toast(`${outro} pouco antes. Nada foi gravado: nem as peças nem a falha.${det ? ' ' + det : ''} A tela já mostra como ficou: confira e registre de novo, se ainda precisar.`, 'bad');
         return true;
       }; });
     },
@@ -996,6 +1108,16 @@ function opParteResto(el) {
   $$('.op-chip', el.closest('.op-chips')).forEach(x => x.classList.toggle('on', x === el));
   c.value = el.dataset.v; FORM.sujo = true;
   FORM.atualizar();
+}
+/* A janela voltou com o que foi digitado: os botões do motivo e do que falta acendem pelo que está nos campos escondidos. */
+function opParteSincronizar() {
+  const form = FORM && FORM.form;
+  if (!form) return;
+  const motivo = (campoDoForm(form, 'motivo') || {}).value, resto = (campoDoForm(form, 'resto') || {}).value;
+  $$('#op-parte-motivos .op-chip', form).forEach(b => b.classList.toggle('on', b.dataset.v === motivo));
+  $$('#op-parte-resto .op-chip', form).forEach(b => b.classList.toggle('on', b.dataset.v === resto));
+  opParteBoas = (campoDoForm(form, 'boas') || {}).value !== String(opParteQ);
+  opParteMostrar();
 }
 /* O motivo só aparece com alguma peça com defeito; o que fazer com o que falta, só quando falta alguma. */
 function opParteMostrar() {
@@ -1069,7 +1191,15 @@ function opReabrir(id) {
   const volta = (st, msg, mesmoOcupada) => () => {
     const a = byId('ordens', id);
     if (!a || a.status !== 'concluido') { opRender(); return toast('Esta ordem mudou enquanto a pergunta estava aberta. Nada foi reaberto: confira a Produção.', 'bad'); }
-    const outra = st === 'imprimindo' && !mesmoOcupada && S.ordens.find(x => x.status === 'imprimindo' && x.id !== id);
+    // com mais de uma impressora, volta para a impressora dela (ou a primeira livre); só pergunta com todas ocupadas
+    const varias = numImpressoras() > 1, livres = varias ? impressorasLivres([id]) : [];
+    if (varias && st === 'imprimindo' && livres.length) a.impressora = livres.includes(impressoraDe(a)) ? impressoraDe(a) : livres[0];
+    const outra = st === 'imprimindo' && !mesmoOcupada && (!varias || !livres.length) && S.ordens.find(x => x.status === 'imprimindo' && x.id !== id);
+    if (outra && varias) {
+      return perguntar('As impressoras estão ocupadas', `As ${nf(numImpressoras())} impressoras estão imprimindo. A ordem pode voltar para a fila.`, [
+        { rotulo: 'Voltar para a fila', cls: '', fn: volta('fila', 'Ordem reaberta. Ela voltou para a fila.') },
+        { rotulo: 'Cancelar' }]);
+    }
     if (outra) {
       return perguntar('A impressora está ocupada', `<b>${esc(opOrdemTxt(outra))}</b> está imprimindo.`, [
         { rotulo: 'Voltar para a fila', cls: '', fn: volta('fila', 'Ordem reaberta. Ela voltou para a fila.') },
@@ -1129,6 +1259,7 @@ function opFormOrdem(o, produtoId, clienteId, qtd, sugestao) {
   openForm({
     title: 'Editar ordem de produção',
     registro: ['ordens', o.id],
+    reabrir: () => opEditarOrdem(id),                // gravação recusada (o outro aparelho mudou a ordem): volta com o que foi digitado
     fields: [
       { k: 'produtoId', label: 'Produto', type: 'select', options: optsProd, req: true, full: true },
       { k: 'qtd', label: 'Quantidade de peças', type: 'number', req: true },
@@ -1302,8 +1433,8 @@ function opPreviaNovaOrdem(d) {
   const p = byId('produtos', d.produtoId);
   if (!p) return '<div class="calc"><p class="muted">Escolha o produto para ver quando fica pronta, o material (contando a fila) e o custo.</p></div>';
   const q = Math.max(1, Math.round(num(d.qtd))), c = custoProduto(p), horas = c.horas * q, fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila');
-  const frente = !!d.frente && naFila.length > 0, base = frente ? fila.filter(x => x.o.status === 'imprimindo') : fila;
-  const ini = Math.max(Date.now(), ...base.map(x => +x.fim)), fim = ini + horas * 36e5, passa = !!d.prazo && dataLocal(new Date(fim)) > d.prazo;
+  // quando fica pronta: a previsão de sempre (com mais de uma impressora, na que fica livre primeiro: previsaoOrdemNova, em calc.js)
+  const frente = !!d.frente && naFila.length > 0, { fim } = previsaoOrdemNova(horas, frente), passa = !!d.prazo && dataLocal(new Date(fim)) > d.prazo;
   const m = materialDaFila(), r = frente ? gastoSeIniciar({ id: '', produtoId: p.id, qtd: q }) : gastoNaFila(p, q, new Map(m.fil), new Map(m.ins));
   const linha = (nome, precisa, tem, usa, falta) => `<div class="op-mat${falta ? ' falta' : ''}"><span>${nome}</span><b>${precisa}</b><small>${tem}${usa ? ' · ' + usa : ''}</small>${falta ? `<em>falta ${falta}</em>` : `<i>${opSvg('ok')}</i>`}</div>`;
   const fils = r.fils.map(x => (x.f ? linha(cor(x.f.cor) + esc(x.f.nome), gramas(x.g), 'tem ' + gramas(x.f.estoqueG), num(x.f.estoqueG) - x.tem > 0.4 ? (frente ? 'o que imprime usa ' : 'a fila usa ') + gramas(num(x.f.estoqueG) - x.tem) : '', x.falta ? gramas(x.falta) : '')
@@ -1410,17 +1541,18 @@ VIEWS.falhas = function () {
   const rank = [...porMotivo.values()].sort((a, b) => b.valor - a.valor)
     .map(r => ({ nome: r.nome, valor: r.valor, detalhe: opPl(r.n, 'falha', 'falhas') }));
   const lista = opRecentes(S.falhas);
+  // no celular, um cartão por falha: o produto e o que se perdeu no alto; o filamento, o motivo e quem registrou embaixo
   const linhas = lista.map(f => {
-    const fil = byId('filamentos', f.filamentoId);
+    const fil = byId('filamentos', f.filamentoId), quem = nomeDaMarca(f.criadoPor, f.criadoEm);
     return `<tr>
-      <td class="num">${esc(dataBR(f.data))}</td>
-      <td${opColNome}>${f.produtoId ? opProduto(f.produtoId) : '<span class="muted">Avulsa</span>'}</td>
-      <td style="min-width:140px">${fil ? cor(fil.cor) + esc(fil.nome) : '<span class="muted">Filamento excluído</span>'}</td>
-      <td class="right num">${gramas(f.gramas)}</td>
-      <td class="right num">${brl(f.custo)}</td>
-      <td style="min-width:140px">${esc(f.motivo) || '<span class="muted">—</span>'}</td>
-      <td class="muted"${opColNome}>${esc(f.obs)}</td>
-      <td><div class="rowbtns">${opBtn('Excluir', 'opExcluirFalha', f.id, 'danger')}</div></td></tr>`;
+      <td class="num k-x">${esc(dataBR(f.data))}</td>
+      <td class="k-t"${opColNome}>${f.produtoId ? opProduto(f.produtoId) : '<span class="muted">Avulsa</span>'}<small class="k-cel">${esc(dataBR(f.data))} · ${fil ? esc(fil.nome) : 'filamento excluído'} · ${brl(f.custo)}</small></td>
+      <td class="k-x" style="min-width:140px">${fil ? cor(fil.cor) + esc(fil.nome) : '<span class="muted">Filamento excluído</span>'}</td>
+      <td class="right num k-v">${gramas(f.gramas)}</td>
+      <td class="right num k-x">${brl(f.custo)}</td>
+      <td class="k-s" style="min-width:140px">${esc(f.motivo) || '<span class="muted">—</span>'}${quem ? `<small>por ${esc(quem)}</small>` : ''}</td>
+      <td class="muted ${f.obs ? 'k-s' : 'k-x'}"${opColNome}>${esc(f.obs)}</td>
+      <td class="k-b"><div class="rowbtns">${opBtn('Excluir', 'opExcluirFalha', f.id, 'danger')}</div></td></tr>`;
   }).join('') + (lista.length > 1
     ? `<tr class="total"><td colspan="3">Total</td><td class="right num">${gramas(soma(lista, 'gramas'))}</td><td class="right num">${brl(soma(lista, 'custo'))}</td><td colspan="3"></td></tr>` : '');
   return head('Falhas', 'Cada falha baixa o filamento perdido e ajusta a taxa usada no custo', botao) +
@@ -1433,9 +1565,11 @@ VIEWS.falhas = function () {
     <p class="muted txt-sm" style="margin:-4px 0 18px">A taxa medida passa a valer sozinha quando houver pelo menos ${gramas(tf.minG)} produzido em ${tf.dias} dias e a opção estiver ligada na <a href="#config">Configuração</a>. ${situacao}</p>
     ${lista.length ? `<div class="panel"><h2>Onde mais se perde filamento <small>por motivo</small></h2>${barrasRank(rank, { fmt: gramas, vazio: 'Nenhuma falha registrada.' })}</div>` : ''}
     <div class="panel" id="op-falhas"><h2>Falhas registradas</h2>${lista.length
-      ? tabela(['Data', 'Produto', 'Filamento', { t: 'Perdido', r: 1 }, { t: 'Custo', r: 1 }, 'Motivo', 'Observação', ''], linhas)
+      ? tabela(['Data', 'Produto', 'Filamento', { t: 'Perdido', r: 1 }, { t: 'Custo', r: 1 }, 'Motivo', 'Observação', ''], linhas, 'cartoes')
       : vazio('Nenhuma falha registrada. Quando uma impressão der errado, registre aqui para baixar o filamento perdido do estoque.', botao)}</div>`;
 };
+/* " por Mateus" (quem registrou a falha), ou '' sem a marca. */
+const opPorFalha = f => { const n = nomeDaMarca(f.criadoPor, f.criadoEm); return n ? ' por ' + esc(n) : ''; };
 /* Quando um registro entrou, em palavras: "agora há pouco", "há 5 minutos", "há 2 horas" ou "em 20/11/2026". */
 function opQuando(r) {
   const min = Math.round((Date.now() - Date.parse(r.criadoEm || '')) / 60000);
@@ -1464,7 +1598,7 @@ function opNovaFalha(produtoId, filamentoId, ordemId) {
   // a ordem já tem falha registrada (aqui ou no outro aparelho): a janela mostra antes de registrar outra
   const ultima = ordem ? S.falhas.filter(x => x.ordemId === ordem.id).sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))[0] : null;
   const jaTem = !nFalhas ? '' : `<p class="aviso txt-sm" style="margin:0">Esta ordem já tem ${opPl(nFalhas, 'falha registrada', 'falhas registradas')}${ultima
-    ? `: a última, ${gramas(ultima.gramas)}${byId('filamentos', ultima.filamentoId) ? ' de ' + esc(byId('filamentos', ultima.filamentoId).nome) : ''}, ${opQuando(ultima)}` : ''}. Registre de novo só se for outra.</p>`;
+    ? `: a última, ${gramas(ultima.gramas)}${byId('filamentos', ultima.filamentoId) ? ' de ' + esc(byId('filamentos', ultima.filamentoId).nome) : ''}, ${opQuando(ultima)}${opPorFalha(ultima)}` : ''}. Registre de novo só se for outra.</p>`;
   openForm({
     title: 'Registrar falha',
     fields: [
@@ -1526,20 +1660,22 @@ VIEWS.manutencao = function () {
   const linhasItens = itens.map(({ i, s }) => {
     const tipo = s.estado === 'vencida' ? 'bad' : s.estado === 'proxima' ? 'warn' : 'ok';
     const rotulo = s.estado === 'vencida' ? 'Vencida' : s.estado === 'proxima' ? 'Próxima' : 'Em dia';
+    // no celular, um cartão por item (como o histórico): o nome e a situação no alto, o uso embaixo, Feito, Editar e Excluir à vista
     return `<tr>
-      <td${opColNome}><b>${esc(i.nome)}</b></td>
-      <td class="num">${nf(i.intervaloH)} h</td>
-      <td style="min-width:140px">${medidor(s.pct, tipo)}<small style="margin-top:4px">${nf(s.usadoH, 1)} de ${nf(i.intervaloH)} h</small></td>
-      <td>${selo(rotulo, tipo)}</td>
-      <td><div class="rowbtns">${opBtn('Feito', 'opFeito', i.id, s.estado === 'ok' ? 'ghost' : '')}${opBtn('Editar', 'opEditarItem', i.id)}${opBtn('Excluir', 'opExcluirItem', i.id, 'danger')}</div></td></tr>`;
+      <td class="k-t"${opColNome}><b>${esc(i.nome)}</b><small class="k-cel">a cada ${nf(i.intervaloH)} h</small></td>
+      <td class="num k-x">${nf(i.intervaloH)} h</td>
+      <td class="k-s" style="min-width:140px">${medidor(s.pct, tipo)}<small style="margin-top:4px">${nf(s.usadoH, 1)} de ${nf(i.intervaloH)} h</small></td>
+      <td class="k-v">${selo(rotulo, tipo)}</td>
+      <td class="k-b"><div class="rowbtns">${opBtn('Feito', 'opFeito', i.id, s.estado === 'ok' ? 'ghost' : '')}${opBtn('Editar', 'opEditarItem', i.id)}${opBtn('Excluir', 'opExcluirItem', i.id, 'danger')}</div></td></tr>`;
   }).join('');
   const hist = opRecentes(S.manutHist);
+  // no celular, um cartão por manutenção feita: o que foi feito e o custo no alto, a data e o horímetro embaixo
   const linhasHist = hist.map(m => `<tr>
-      <td class="num">${esc(dataBR(m.data))}</td>
-      <td${opColNome}>${esc(m.descricao)}</td>
-      <td class="right num">${nf(m.horimetro, 1)} h</td>
-      <td class="right num">${brl(m.custo)}</td>
-      <td><div class="rowbtns">${opBtn('Excluir', 'opExcluirHist', m.id, 'danger')}</div></td></tr>`).join('');
+      <td class="num k-x">${esc(dataBR(m.data))}</td>
+      <td class="k-t"${opColNome}>${esc(m.descricao)}<small class="k-cel">${esc(dataBR(m.data))} · horímetro ${nf(m.horimetro, 1)} h</small></td>
+      <td class="right num k-x">${nf(m.horimetro, 1)} h</td>
+      <td class="right num k-v">${brl(m.custo)}</td>
+      <td class="k-b"><div class="rowbtns">${opBtn('Excluir', 'opExcluirHist', m.id, 'danger')}</div></td></tr>`).join('');
   // "Manutenção feita": marcar uma ou várias (a mais urgente já vem marcada, se estiver vencida) e registrar juntas
   return head('Manutenção', 'Avisos por horas impressas e histórico de custos',
     (itens.length ? '<button type="button" class="btn" onclick="opFeito(\'\')">Manutenção feita</button>' : '') +
@@ -1552,11 +1688,11 @@ VIEWS.manutencao = function () {
     </div>
     <p class="muted txt-sm" style="margin:-4px 0 18px">O horímetro soma as horas de impressão das ordens já impressas. Se a impressora já tinha horas de uso, informe o horímetro inicial na <a href="#config">Configuração</a>.</p>
     <div class="panel" id="op-itens"><h2>Itens de manutenção</h2>${itens.length
-      ? tabela(['Item', 'A cada', 'Uso desde a última vez', 'Situação', ''], linhasItens)
+      ? tabela(['Item', 'A cada', 'Uso desde a última vez', 'Situação', ''], linhasItens, 'cartoes')
       : vazio('Nenhum item cadastrado. Cadastre o que precisa ser feito de tempos em tempos e o sistema avisa quando chegar a hora.',
         '<button type="button" class="btn" onclick="opAdicionarSugeridos()">Adicionar itens sugeridos</button>')}</div>
     <div class="panel" id="op-hist"><h2>Histórico</h2>${hist.length
-      ? tabela(['Data', 'O que foi feito', { t: 'Horímetro', r: 1 }, { t: 'Custo', r: 1 }, ''], linhasHist)
+      ? tabela(['Data', 'O que foi feito', { t: 'Horímetro', r: 1 }, { t: 'Custo', r: 1 }, ''], linhasHist, 'cartoes')
       : vazio('Nenhuma manutenção registrada ainda. Clique em Feito em um item ou registre uma manutenção avulsa.')}</div>`;
 };
 function opAdicionarSugeridos() {

@@ -77,7 +77,7 @@ const CONFIG_PADRAO = {
   kwh: 0.95, potencia: 150, valorImpressora: 2500, vidaUtil: 5000, manutencaoHora: 0.3,
   maoObraHora: 20, falha: 5, falhaAuto: true, imposto: 6, impostoConfirmado: false, margem: 40,
   custosFixos: 0, horasMes: 200, alertaEstoque: 200, horimetroInicial: 0, metaFat: 0, metaLucro: 0,
-  socio1Nome: 'Sócio 1', socio1Pct: 50, socio2Nome: 'Sócio 2', socio2Pct: 50,
+  socio1Nome: 'Sócio 1', socio1Pct: 50, socio2Nome: 'Sócio 2', socio2Pct: 50, impressoras: 1,
 };
 const PERFIL_PADRAO = { empresa: 'Nexos', responsavel: '', cnpj: '', email: '', telefone: '', cidade: '', logo: '' };
 const CANAIS_PADRAO = [
@@ -134,6 +134,27 @@ function quemUsa() {
   if (DEMO) return 'você';
   const p = EU.id ? S.pessoas.find(x => x.acesso === EU.id && String(x.nome || '').trim()) : null;
   return p ? String(p.nome).trim().slice(0, 40) : String(EU.email || '').split('@')[0].slice(0, 40) || 'alguém';
+}
+/* ---------- A última marca de quem fez, no próprio registro ----------
+   Quem iniciou e quem concluiu a ordem, quem registrou a falha, a compra e o pedido e quem pagou a conta: um campo do mesmo registro,
+   gravado junto com a ação (no mesmo grupo de gravação), com o código da pessoa ligada a este acesso (Configuração → Pessoas, "É o
+   meu acesso"; nunca o e-mail) e o carimbo da ação (o mesmo do campo dela: inicio, fimImpressaoEm, criadoEm, pagoEm). Sem pessoa
+   ligada a este acesso, nenhuma marca (o campo sai). Não é histórico: a próxima ação do mesmo tipo troca a marca. O carimbo faz a
+   marca valer só para aquela ação: uma aba antiga que refaz a ação sem marcar (o carimbo muda) não fica com o nome de quem fez antes. */
+function quemUsaId() {
+  const p = EU.id ? S.pessoas.find(x => x.acesso === EU.id && String(x.nome || '').trim()) : null;
+  return p ? p.id : '';
+}
+/* Põe em r[campo] a marca de quem está usando este aparelho para a ação de carimbo em (ou tira a marca, sem pessoa ligada). */
+function poeMarca(r, campo, em) {
+  const p = quemUsaId();
+  if (p && em) r[campo] = { p, em: String(em) }; else delete r[campo];
+}
+/* O nome de quem fez, se a marca vale para o carimbo de agora; '' sem marca (ou com a pessoa excluída). */
+function nomeDaMarca(m, em) {
+  if (!m || typeof m !== 'object' || !m.p || !em || String(m.em || '') !== String(em)) return '';
+  const p = byId('pessoas', String(m.p));
+  return p ? String(p.nome || '').trim().slice(0, 40) : '';
 }
 
 /* ---------- Banco: nuvem (Supabase) e demonstração (navegador) ---------- */
@@ -217,7 +238,8 @@ const DBNuvem = {
   /* Canal ao vivo: gravações (inclusões e alterações) e exclusões (pela marca que cada exclusão deixa, com a versão:
      um aviso atrasado não apaga o que foi criado de novo depois). aoConectar a cada conexão; aoCair quando cai. */
   assinar(cb, aoConectar, aoCair) {
-    const linha = r => ({ tipo: 'UPSERT', colecao: r.colecao, id: r.id, dados: r.dados, versao: r.versao, atualizado_em: r.atualizado_em });
+    // aoVivo: chegou pelo canal ao vivo (só o que chega assim pode virar o aviso "Mateus concluiu 4× Chaveiro")
+    const linha = r => ({ tipo: 'UPSERT', colecao: r.colecao, id: r.id, dados: r.dados, versao: r.versao, atualizado_em: r.atualizado_em, aoVivo: true });
     sb.channel('nexos-registros')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'registros' }, p => cb(linha(p.new)))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'registros' }, p => cb(linha(p.new)))
@@ -610,8 +632,13 @@ async function descarregar() {
     perdidos.forEach(g => g.ops.forEach((op, k) => refazerVista(k)));
     REV++; pedirRender();
     // o grupo de que ele dependia foi recusado pelo banco e essa recusa já foi avisada (ex.: Desfazer clicado antes da
-    // resposta de uma ação que o outro aparelho já tinha feito): um segundo aviso só confundiria
-    avisarRecusados(perdidos.filter(g => !g.semAviso && !dependiaDeRecusaAvisada(g)).map(g => ({ motivo: 'depende', g })));
+    // resposta de uma ação que o outro aparelho já tinha feito): um segundo aviso só confundiria. A janela que gravou (g.voltar)
+    // volta assim mesmo com o que foi digitado: o que a pessoa digitou não some sem aviso (ex.: o Corrigir aberto pelo aviso do
+    // Comprei antes da resposta, com o Comprei recusado porque o outro aparelho já tinha registrado a mesma compra)
+    avisarRecusados(perdidos.filter(g => !g.semAviso && (g.voltar || !dependiaDeRecusaAvisada(g))).map(g => {
+      const k = [...g.ops.keys()].find(x => versaoDepois(g.ops.get(x)) === null) || [...g.ops.keys()][0];
+      return { motivo: 'depende', g, col: k.slice(0, k.indexOf('/')), d: vistaDe(k) || (BASE.get(k) || {}).d || ULTIMO_VISTO.get(k) };
+    }));
   }
   const lote = [], chaves = new Set();
   let nOps = 0;
@@ -724,10 +751,13 @@ function atualizarBase(l) {
 }
 function aplicarResposta(lote, res) {
   const porN = new Map(res.map(r => [r && r.n, r])), recusados = [], renumerados = [], semResposta = [], tocadas = new Set();
+  // como cada registro estava aqui antes das linhas da resposta, e a versão que cada grupo daqui deixou: o aviso do que o outro
+  // aparelho fez, que chegou com a gravação daqui em voo, compara com isso (liberarEspera)
+  const antesResp = new Map(), nossas = new Map();
   lote.forEach(g => {
     const r = porN.get(g.n);
     if (!r) { semResposta.push(g); return; }
-    g.ops.forEach((op, k) => tocadas.add(k));
+    g.ops.forEach((op, k) => { tocadas.add(k); if (!antesResp.has(k)) { const b = BASE.get(k); antesResp.set(k, b ? { d: b.d, v: b.v } : null); } });
     // recusado: o registro como este aparelho o via, lido antes das linhas da resposta (um registro excluído no outro
     // aparelho sai da cópia do banco com elas, e o aviso ficaria sem o nome dele)
     const alvoRecusa = r.ok ? '' : String(r.motivo || '').slice(String(r.motivo || '').indexOf(':') + 1);
@@ -739,6 +769,7 @@ function aplicarResposta(lote, res) {
       const versoes = new Map();
       (r.ja && Array.isArray(r.gv) ? r.gv : r.r || []).forEach(l => { if (l && l.c) versoes.set(l.c + '/' + l.i, l.x ? -1 : Number(l.v)); });
       RESULTADOS.set(g.n, { ok: true, versoes });
+      versoes.forEach((v, k) => nossas.set(k, v));
       g.ops.forEach((op, k) => {
         if (op.t !== 'novo' || (op.c !== 'vendas' && op.c !== 'orcamentos') || !op.d) return;
         const b = BASE.get(k), antigo = num(op.d.numero), novoN = b ? num(b.d.numero) : 0;
@@ -765,7 +796,7 @@ function aplicarResposta(lote, res) {
       if (!usados.has(n)) RESULTADOS.delete(n);
     }
   }
-  liberarEspera(tocadas);                  // avisos que esperavam esta resposta: entram agora, e a versão decide
+  liberarEspera(tocadas, antesResp, nossas);   // avisos que esperavam esta resposta: entram agora, e a versão decide
   tocadas.forEach(refazerVista);
   REV++; pedirRender();
   avisarRecusados(recusados);
@@ -780,11 +811,25 @@ const dependiaDeRecusaAvisada = g => [...g.ops.values()].every(op => {
 /* Aviso do que não foi gravado porque outro aparelho mexeu antes. Ação de mais de uma gravação (ex.: Falhou muda a ordem e
    registra a falha): g.explicar(recusas, naTela) conta o que entrou e o que não entrou e devolve true (o aviso de sempre não
    aparece); recusas: as gravações dela recusadas agora ([{ motivo, g }]); naTela: o aviso dela (com o Desfazer) ainda estava à
-   vista. */
+   vista. A janela que voltou com o que foi digitado leva o aviso dentro dela (abrirDeNovo). */
 function avisarRecusados(lista) {
   // o aviso de sucesso (e o Desfazer) de uma gravação recusada some: a tela já mostra como ficou
   const naTela = new Set();
   $$('#toasts .toast').forEach(t => { if ((t._grupos || []).some(g => { const r = RESULTADOS.get(g.n); return r && !r.ok; })) { t._grupos.forEach(g => naTela.add(g)); t._sair(); } });
+  // a janela que gravou volta aberta com o que foi digitado (g.voltar, de openForm): o outro aparelho mudou o registro pouco antes e
+  // nada da janela entrou (ou ela dependia de uma gravação daqui que foi recusada por isso: 'depende'). Ela abre de novo com o registro
+  // como está agora e o que a pessoa tinha mudado por cima, para conferir e salvar; o aviso fica dentro dela (o que não deixa a janela
+  // voltar, como a parte que o outro aparelho já registrou, cai no aviso de sempre, ou no da ação: g.explicar)
+  lista = lista.filter(x => !(x.g && x.g.voltar && x.g.voltar.feito));
+  const voltas = new Map();
+  lista.forEach(x => { const v = x.g && x.g.voltar; if (v && (x.motivo === 'mudou' || x.motivo === 'depende') && !voltas.has(v)) voltas.set(v, x); });
+  voltas.forEach((x, v) => {
+    if (!v.grupos.every(g => { const r = RESULTADOS.get(g.n); return !r || !r.ok; })) return;      // parte da janela entrou: não volta
+    const xs = lista.filter(y => y.g && y.g.voltar === v);
+    if (!voltarJanela(v, `Outro aparelho mudou ${descricaoRegistro(x.col, x.d)} pouco antes.`)) return;
+    lista = lista.filter(y => !xs.includes(y));
+  });
+  if (!lista.length) return;
   const porAcao = new Map();
   lista.forEach(x => { const fn = x.g && x.g.explicar; if (typeof fn === 'function') porAcao.set(fn, [...(porAcao.get(fn) || []), x]); });
   porAcao.forEach((xs, fn) => {
@@ -902,15 +947,30 @@ const chaveIncerta = k => VOO.some(g => g.ops.has(k)) || FILA.some(g => g.incert
 function guardarAviso(k, l) {
   const e = ESPERA.get(k) || {}, campo = l.x ? 'x' : 'l';
   if (!e[campo] || (Number(l.v) || 0) >= (Number(e[campo].v) || 0)) e[campo] = l;
+  // e todas as mudanças que chegaram ao vivo, para o aviso com o nome (a mais nova pode ser o eco da gravação daqui, que não avisa)
+  if (l.aoVivo && !l.x && !(e.vivos || []).some(x => x.v === l.v)) (e.vivos = e.vivos || []).push(l);
   ESPERA.set(k, e);
 }
 /* Resultado conhecido: os avisos guardados entram na cópia do banco, na ordem das versões (a resposta pode já ser mais
-   nova, e então o aviso não muda nada), e a chave vai para tocadas, para a tela ser refeita. */
-function liberarEspera(tocadas) {
+   nova, e então o aviso não muda nada), e a chave vai para tocadas, para a tela ser refeita. O aviso com o nome do que o outro
+   aparelho fez vale para cada mudança dele que chegou ao vivo com a gravação daqui em voo, comparada com como o registro estava antes
+   dela (antesResp: antes das linhas da resposta, que podem já trazer a mudança dele), e nunca para a versão que este aparelho gravou
+   (nossas: o eco) nem para uma versão que já estava aqui. */
+function liberarEspera(tocadas, antesResp, nossas) {
   ESPERA.forEach((e, k) => {
     if (chaveIncerta(k)) return;
     ESPERA.delete(k);
-    [e.l, e.x].filter(Boolean).sort((a, b) => (Number(a.v) || 0) - (Number(b.v) || 0)).forEach(atualizarBase);
+    // b0: como a resposta deixou o registro (na versão que o grupo daqui gravou); a: como estava antes da resposta
+    const b0 = BASE.get(k), a = antesResp && antesResp.has(k) ? antesResp.get(k) : b0 ? { d: b0.d, v: b0.v } : null, nossa = nossas && nossas.get(k);
+    const passos = (e.vivos || []).filter(l => Number(l.v) !== nossa).map(l => ({ v: Number(l.v) || 0, d: l.d, c: l.c }));
+    if (nossa !== undefined && b0 && b0.v === nossa) passos.push({ v: nossa, d: b0.d, nosso: true });
+    [e.l, e.x].filter(Boolean).sort((x, y) => (Number(x.v) || 0) - (Number(y.v) || 0)).forEach(atualizarBase);
+    let antes = a ? a.d : null, vAntes = a ? Number(a.v) || 0 : 0;
+    passos.sort((x, y) => x.v - y.v).forEach(p => {
+      if (p.v <= vAntes) return;
+      if (!p.nosso) chegouDoOutro(p.c, antes, p.d);
+      antes = p.d; vAntes = p.v;
+    });
     tocadas.add(k);
   });
 }
@@ -918,13 +978,70 @@ function liberarEspera(tocadas) {
    as alterações daqui que ainda não foram enviadas por cima. Eco de uma gravação nossa ou aviso velho: nada muda. */
 function aplicarRemoto(ev) {
   const l = ev.tipo === 'DELETE' ? { c: ev.colecao, i: ev.id, x: true, v: ev.versao }
-    : { c: ev.colecao, i: ev.id, v: ev.versao, e: ev.atualizado_em, d: ev.dados };
+    : { c: ev.colecao, i: ev.id, v: ev.versao, e: ev.atualizado_em, d: ev.dados, aoVivo: !!ev.aoVivo };
   if (typeof l.c !== 'string' || typeof l.i !== 'string') return;
   const k = l.c + '/' + l.i;
   if (chaveIncerta(k)) { guardarAviso(k, l); return; }             // espera a resposta da gravação daqui
+  const antes = (BASE.get(k) || {}).d;
   if (!atualizarBase(l)) return;
+  if (l.aoVivo) chegouDoOutro(l.c, antes, l.d);
   refazerVista(k);
   REV++; pedirRender();
+}
+/* ---------- O que o outro aparelho acabou de fazer: um aviso curto com o nome ----------
+   "Mateus concluiu 4× Chaveiro". Só para o que chega pelo canal ao vivo (nunca no carregamento da página nem na conferência de quando a
+   aba volta) e só para o que outro aparelho gravou: o eco do que este aparelho gravou não muda a cópia do banco (atualizarBase) e não
+   passa por aqui. Só as ações principais (iniciou, concluiu, uma parte, falhou, registrou compra, vendeu, pagou ou recebeu) e só com a
+   marca de quem fez valendo para aquela ação (nomeDaMarca): registro antigo, sem marca, ou de quem não tem a pessoa ligada ao acesso não
+   avisa nada. As que chegam juntas (até 0,7 s uma da outra) viram um aviso só; sem som; no lugar de sempre dos avisos. Com mais de uma
+   impressora, duas ordens que ficaram na mesma impressora (iniciadas ao mesmo tempo nos dois aparelhos, ou por um aparelho ainda na
+   versão 21, que não escolhe a impressora) também avisam. */
+let chegadas = [], chegadasTimer = 0, chegouOrdem = false;
+const ordemCurta = o => num(o.qtd) + '× ' + ((byId('produtos', o.produtoId) || {}).nome || 'Produto excluído');
+function oQueChegou(col, antes, d) {
+  if (!d || typeof d !== 'object') return null;
+  const quem = (m, em) => nomeDaMarca(m, em), feita = s => s === 'acabamento' || s === 'concluido';
+  let n = '', t = '', k = col;
+  if (col === 'ordens') {
+    if (antes && antes.status === 'fila' && d.status === 'imprimindo' && d.inicio) { n = quem(d.inicioPor, d.inicio); t = 'iniciou ' + ordemCurta(d); }
+    else if (antes && antes.status === 'imprimindo' && feita(d.status)) { n = quem(d.fimPor, d.fimImpressaoEm); t = 'concluiu ' + ordemCurta(d); }
+    else if (!antes && feita(d.status)) { n = quem(d.fimPor, d.fimImpressaoEm); t = 'registrou uma parte pronta: ' + ordemCurta(d); }
+  } else if (col === 'contas') {
+    if (antes && !antes.pagoEm && d.pagoEm) { n = quem(d.pagoPor, d.pagoEm); t = (d.tipo === 'receber' ? 'recebeu ' : 'pagou ') + String(d.descricao || 'uma conta').slice(0, 60); }
+  } else if (!antes && col === 'falhas' && !d.evento) {
+    const f = byId('filamentos', d.filamentoId);
+    n = quem(d.criadoPor, d.criadoEm); t = 'registrou uma falha: ' + gramas(d.gramas) + (f ? ' de ' + f.nome : '');
+  } else if (!antes && col === 'compras') {
+    const f = byId('filamentos', d.filamentoId);
+    n = quem(d.criadoPor, d.criadoEm); t = 'registrou a compra de ' + gramas(d.pesoG) + (f ? ' de ' + f.nome : '');
+  } else if (!antes && col === 'vendas') {
+    const its = Array.isArray(d.itens) ? d.itens : [], nome = i => (byId('produtos', i.produtoId) || {}).nome || i.produtoNome || 'Produto';
+    n = quem(d.criadoPor, d.criadoEm);
+    t = 'vendeu ' + (its.length === 1 ? num(its[0].qtd) + '× ' + nome(its[0]) : its.length ? nome(its[0]) + ' + ' + (its.length - 1) + (its.length === 2 ? ' item' : ' itens') : 'um pedido');
+  }
+  return n && t ? { n, t, k } : null;
+}
+function chegouDoOutro(col, antes, d) {
+  let x = null;
+  try { x = oQueChegou(col, antes, d); } catch (e) { console.error(e); }
+  if (col === 'ordens') chegouOrdem = true;
+  if (!x && col !== 'ordens') return;
+  if (x) chegadas.push(x);
+  clearTimeout(chegadasTimer);
+  chegadasTimer = setTimeout(mostrarChegadas, 700);
+}
+const juntarFrases = l => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1]);
+function mostrarChegadas() {
+  const lista = chegadas, porQuem = new Map(), ordem = chegouOrdem;
+  chegadas = []; chegouOrdem = false;
+  lista.forEach(x => porQuem.set(x.n, [...(porQuem.get(x.n) || []), x]));
+  const frases = [...porQuem].map(([n, xs]) => {
+    const compras = xs.filter(x => x.k === 'compras'), ts = [...xs.filter(x => x.k !== 'compras').map(x => x.t), ...(compras.length > 1 ? ['registrou ' + compras.length + ' compras'] : compras.map(x => x.t))];
+    return n + ' ' + (ts.length > 3 ? ts.slice(0, 2).join(', ') + ' e mais ' + (ts.length - 2) : juntarFrases(ts));
+  });
+  // no celular ele fica em até 2 linhas, como os outros avisos (chega sem a pessoa ter feito nada: não pode cobrir os botões do alto)
+  if (frases.length) { const t = toast(frases.join('. ') + '.'); t.classList.add('chegada'); t.title = t.textContent; }
+  if (ordem && typeof avisoImpressoraDupla === 'function') { try { avisoImpressoraDupla(); } catch (e) { console.error(e); } }
 }
 /* A tela não se mexe embaixo do dedo: o que chega do outro aparelho (e a resposta do banco) espera o dedo soltar a tela ou
    o mouse sair de cima de um botão, no máximo 2 s. Só logo depois de uma ação daqui (algo gravado neste aparelho, até 1,5 s:
@@ -997,7 +1114,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 21;
+const VERSAO = 22;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1286,12 +1403,14 @@ const kpi = (rotulo, valor, detalhe = '', cls = '') => `<div class="kpi"><span>$
    coluna do nome da linha fica presa (preso-N): a marcada com nome: 1 ou a primeira que não é data, número ou tipo (em
    Compras, o filamento; em Pedidos, os itens). */
 const COL_SEM_NOME = /^(Data|Nº|Vencimento|Tipo)$/;
-const tabela = (cols, linhas) => {
+/* cls (opcional): 'cartoes' faz a lista virar cartões no celular (cada linha um cartão: as células k-t, k-v, k-s, k-x e k-b dizem onde
+   cada coisa fica; styles.css), sem tabela para arrastar de lado. No computador a tabela é a mesma. */
+const tabela = (cols, linhas, cls = '') => {
   const rot = c => String(typeof c === 'string' ? c : (c && c.t) || '').trim();
   let preso = cols.findIndex(c => c && typeof c === 'object' && c.nome);
   if (preso < 0) preso = cols.findIndex(c => !COL_SEM_NOME.test(rot(c)));
   if (preso < 0 || preso > 3) preso = 0;
-  return `<div class="scroll preso-${preso + 1}"><table><thead><tr>${cols.map(c => typeof c === 'string' ? `<th>${c}</th>` : `<th class="${c.r ? 'right' : ''}">${c.t}</th>`).join('')}</tr></thead><tbody>${linhas}</tbody></table></div>`;
+  return `<div class="scroll preso-${preso + 1}${cls ? ' ' + cls : ''}"><table><thead><tr>${cols.map(c => typeof c === 'string' ? `<th>${c}</th>` : `<th class="${c.r ? 'right' : ''}">${c.t}</th>`).join('')}</tr></thead><tbody>${linhas}</tbody></table></div>`;
 };
 /* seletorMes('2026-11', 'minhaFuncao') — lista de meses (24 para trás, 1 para frente); ao trocar chama minhaFuncao('AAAA-MM').
    Usado no lugar de <input type="month">, que não funciona em todos os navegadores. */
@@ -1310,8 +1429,9 @@ const medidor = (p, tipo = '') => `<div class="meter ${tipo}" role="img" aria-la
    menu, que fica livre; no computador, no canto de baixo à esquerda da área de trabalho, fora do menu e longe dos botões das
    linhas, que ficam à direita). Tocar no aviso só fecha o aviso: o toque nunca passa para o que está
    embaixo dele. tipo: '' (feito), 'warn' ou 'bad' (importantes: de 6 a 16 s conforme o tamanho do texto, com ✕ para fechar).
-   acao: { rotulo, fn, grupos, mudou }: botão (o Desfazer) por 8 s, um por vez; depois de uma ação feita pelo teclado, o
-   cursor vai para ele. O aviso de sucesso de uma gravação que o banco recusar some sozinho (avisarRecusados). */
+   acao: { rotulo, fn, grupos, mudou, semConferir }: botão (o Desfazer) por 8 s, um por vez de cada tipo (o Corrigir da compra, que só
+   abre uma janela, é de outro tipo: um não tira o outro); depois de uma ação feita pelo teclado, o cursor vai para ele. O aviso de
+   sucesso de uma gravação que o banco recusar some sozinho (avisarRecusados). */
 let ultimoTeclado = 0;           // último botão apertado pelo teclado (Enter ou espaço)
 /* Depois de redesenhar a tela por um botão apertado pelo teclado (um filtro, Mostrar mais): o cursor volta para o botão novo que faz
    o papel dele (sem isso ele cai no começo da tela e o próximo Tab recomeça do alto). */
@@ -1333,7 +1453,11 @@ function toast(msg, tipo = '', acao) {
   t.addEventListener('click', e => { if (!e.target.closest('button')) sair(); });   // tocar no texto só fecha o aviso
   let foco = null;
   if (acao) {
-    $$('.toast.com-acao', cx).forEach(x => x._sair());
+    // um botão por vez de cada tipo: um Desfazer novo tira o de antes; o Corrigir (semConferir: só abre uma janela, que confere tudo) não
+    // tira o Desfazer de outra ação ainda no prazo (ex.: Concluir e logo depois Comprei), nem é tirado por ele
+    const tipoAcao = acao.semConferir ? 'abre' : 'desfaz';
+    $$('.toast.com-acao', cx).forEach(x => { if ((x._tipoAcao || 'desfaz') === tipoAcao) x._sair(); });
+    t._tipoAcao = tipoAcao;
     t.classList.add('com-acao');
     const b = document.createElement('button'), desde = Date.now();
     b.type = 'button'; b.className = 'btn ghost sm'; b.textContent = acao.rotulo || 'Desfazer';
@@ -1370,7 +1494,8 @@ function gravacaoValeAinda(grupos) {
   });
 }
 function usarAcaoDoAviso(acao) {
-  if (!gravacaoValeAinda(acao.grupos || [])) { render(); toast(acao.mudou || 'Isto já mudou depois. Nada foi desfeito.', 'bad'); return; }
+  // semConferir: o botão só abre uma janela que confere tudo de novo (o Corrigir da compra), e não desfaz nada
+  if (!acao.semConferir && !gravacaoValeAinda(acao.grupos || [])) { render(); toast(acao.mudou || 'Isto já mudou depois. Nada foi desfeito.', 'bad'); return; }
   const marca = marcaDesfazer(), antes = new Set($$('#toasts .toast'));
   acao.fn();
   // o aviso do que foi desfeito acompanha todas as gravações do desfazer: se uma delas não valer, ele some (a tela já mostra
@@ -1480,6 +1605,7 @@ function fecharModal() {
   if (focoAntes && document.contains(focoAntes)) { try { focoAntes.focus(); } catch (e) { /* elemento sumiu */ } }
   focoAntes = null;
   if (renderPendente) render();
+  if (VOLTAS.length) setTimeout(voltarPendente, 0);    // a janela que voltou com o que foi digitado esperava esta fechar (voltarJanela)
 }
 function controle(f, v, attr) {
   const a = attr + (f.req ? ' required' : '') + (f.ph ? ` placeholder="${esc(f.ph)}"` : '');
@@ -1613,7 +1739,7 @@ function openForm(o) {
   }
   form.addEventListener('input', e => {
     if (e.target.type === 'file') return;
-    FORM.sujo = true;
+    FORM.sujo = true; FORM.digitou = true;
     if (o.change) { try { o.change(e.target, form); } catch (err) { console.error(err); } }
     atualizar();
   });
@@ -1662,10 +1788,23 @@ function openForm(o) {
     $$('[data-num]', form).forEach(validarNumero);
     if (!form.checkValidity()) { form.reportValidity(); return; }
     if (FORM.salvando) return;                      // evita gravar duas vezes com clique duplo
+    // a janela abriu sobre uma gravação deste aparelho ainda sem resposta (ex.: o Corrigir aberto pelo aviso do Comprei, a ordem editada
+    // logo depois do Iniciar) que o banco recusou depois, porque o outro aparelho mudou o registro antes: o que ela mostrava já não vale e
+    // o salvar seria descartado sem aviso. Ela abre de novo com o registro como está agora e o que foi digitado, para conferir
+    const pre = FORM.registro && FORM.registro.pre, rPre = pre && pre.seGrupo !== undefined ? RESULTADOS.get(pre.seGrupo) : null;
+    if (rPre && !rPre.ok) {
+      const desc = descricaoRegistro(o.registro[0], vistaDe(FORM.registro.k) || FORM.registro.snap);
+      const sem = `Outro aparelho mudou ${desc} pouco antes. Esta alteração não foi gravada: confira e repita, se ainda precisar.`, F0 = FORM;
+      if (typeof o.reabrir === 'function') voltarComDigitado(`Outro aparelho mudou ${desc} pouco antes. Esta alteração não foi gravada: a janela voltou com o que você digitou. Confira e salve de novo.`, sem);
+      else toast(sem, 'bad');
+      if (FORM === F0) { F0.sujo = false; fecharForm(); render(); }   // não deu para abrir de novo: a janela fecha, e o aviso explica
+      return;
+    }
     FORM.salvando = true;
     const meuForm = FORM;
     const d = lerCampos(form, o.fields);
     FORM_SALVANDO = meuForm.registro || null;
+    const n0 = seqGrupo;
     try {
       const r = await o.save(d, form);
       if (r === false) { meuForm.salvando = false; return; }
@@ -1675,6 +1814,9 @@ function openForm(o) {
       console.error(err);
       return toast('Não foi possível salvar: ' + (err.message || err), 'bad');
     } finally { FORM_SALVANDO = null; }
+    // a gravação desta janela pode voltar recusada porque o outro aparelho mudou o registro pouco antes: então ela abre de novo com o
+    // que foi digitado (avisarRecusados)
+    if (typeof o.reabrir === 'function') guardarDigitado(meuForm, n0);
     if (FORM !== meuForm) {                         // a janela foi fechada ou trocada enquanto salvava
       if ($('#modal.open')) renderPendente = true; else render();
       return;
@@ -1688,6 +1830,161 @@ function openForm(o) {
     const p = focoInicial(form, o.foco);
     if (p) { p.focus(); if (p.dataset && p.dataset.num && p.select) p.select(); }   // número já preenchido: digitar troca o valor
   }
+  // como a janela abriu: o que a pessoa mudar a partir daqui é o que volta, se a gravação for recusada (mexidosDoForm). A função que abriu
+  // a janela ainda pode preencher campos logo depois de openForm (o valor com os centavos): enquanto ninguém mexeu, vale como ficou
+  const F = FORM;
+  F.inicial = valoresDoForm(form);
+  queueMicrotask(() => { if (FORM === F && !F.sujo && !F.digitou) F.inicial = valoresDoForm(form); });
+}
+/* ---------- A janela volta com o que foi digitado ----------
+   Uma janela que edita um registro (openForm com reabrir: a função que abre a mesma janela de novo) e cuja gravação o banco recusa porque
+   o outro aparelho mudou o registro pouco antes não perde o que a pessoa digitou: ela abre de novo com o registro como está agora (o que
+   o outro aparelho mudou) e, por cima, só os campos que a pessoa tinha mudado nela, para conferir e salvar de novo. O aviso fica no alto da
+   janela, que abre do alto (sem outro aviso vermelho por cima dela), e diz o que o outro aparelho mudou nos campos dela; no campo que os
+   dois mudaram fica o que a pessoa digitou, e o aviso diz o que o outro pôs. Uma lista (os itens do orçamento, os materiais do produto)
+   que os dois mudaram volta como está agora, para refazer nela a mudança: trocar a lista inteira pela digitada apagaria em silêncio o
+   que o outro acrescentou. Opções da janela: o.aoVoltar(form) acerta o que ela mostra a partir dos campos (os botões marcados);
+   o.doEstado: campos que vêm do estado de agora e não voltam digitados quando o outro aparelho os mudou (o preço médio de depois do
+   Corrigir, que era sobre o preço de antes); o.podeVoltar(valores): false quando o que o outro aparelho fez não deixa a janela voltar
+   preenchida (a parte ou a devolução que ele já registrou: salvar de novo lançaria em dobro), e então vale o aviso de sempre (ou o da
+   ação); o.voltouTexto: o fim do aviso; o.semNotas: sem a lista do que mudou (o Acertar já diz o estoque de agora). O mesmo quando a
+   própria janela já sabe, ao salvar, que o registro mudou com ela aberta (voltarComDigitado). Um campo com data-volta volta pelo que ele
+   é, e não pelo nome (as gramas de cada filamento no Falhou): se o produto da ordem mudou, as gramas de um filamento nunca caem no campo
+   de outro. Com outra janela aberta quando a recusa chega, esta espera (VOLTAS) e volta sozinha quando a outra fechar. */
+function valoresDoForm(form) {
+  const v = {};
+  if (!form) return v;
+  $$('input[name], select[name], textarea[name]', form).forEach(el => {
+    if (el.closest('[data-rows]') || /^(file|button|submit|reset|radio)$/.test(el.type)) return;
+    v[el.dataset.volta || el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  });
+  $$('[data-rows]', form).forEach(box => {
+    v['linhas:' + box.dataset.rows] = $$('.row', box).map(r => Object.fromEntries($$('[data-col]', r).map(el => [el.dataset.col, el.value])));
+  });
+  return v;
+}
+const campoVolta = (form, k) => (form && form.querySelector(`[data-volta="${CSS.escape(k)}"]`)) || campoDoForm(form, k);
+/* Só o que a pessoa mudou desde que a janela abriu (um campo que ela não tocou fica com o valor novo, que pode ter vindo do outro aparelho). */
+function mexidosDoForm(F) {
+  const agora = valoresDoForm(F && F.form), ini = (F && F.inicial) || {}, m = {};
+  Object.keys(agora).forEach(k => { if (!iguais(agora[k], ini[k])) m[k] = agora[k]; });
+  return m;
+}
+function poeDigitado(form, mexidos) {
+  Object.keys(mexidos || {}).forEach(k => {
+    const v = mexidos[k];
+    if (k.startsWith('linhas:')) { setLinhas(k.slice(7), v); return; }
+    const el = campoVolta(form, k);
+    if (!el || !el.tagName) return;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    if (el.dataset && el.dataset.num) validarNumero(el);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+/* O nome de um campo e o valor dele como a pessoa vê (o texto da opção, a data, o dinheiro), para o aviso da janela que voltou; null para o
+   campo sem nome à vista (os escondidos). */
+function campoNoAviso(form, k, valor) {
+  if (k.startsWith('linhas:')) {
+    const box = form.querySelector(`[data-rows="${CSS.escape(k.slice(7))}"]`), r = box && box.parentElement && $('.rotulo', box.parentElement);
+    return { rot: r ? r.textContent.trim() : 'Lista', txt: '' };
+  }
+  const el = campoVolta(form, k);
+  if (!el || !el.tagName || el.type === 'hidden') return null;
+  const lab = el.id ? form.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null, rot = ((lab && lab.textContent) || el.getAttribute('aria-label') || '').trim();
+  if (!rot) return null;
+  let txt = String(valor ?? '');
+  if (el.tagName === 'SELECT') { const op = [...el.options].find(o => o.value === txt); txt = op ? op.textContent.trim() : txt; }
+  else if (el.type === 'checkbox') txt = valor ? 'marcado' : 'desmarcado';
+  else if (el.type === 'date') txt = txt ? dataBR(txt) : '';
+  else if (el.dataset.num && /R\$/.test(rot) && txt.trim()) txt = brl(numTexto(txt));
+  txt = txt.trim() ? (txt.length > 60 ? txt.slice(0, 57) + '…' : txt) : 'em branco';
+  return { rot: rot.replace(/\s*\(R\$\)\s*$/, ''), txt };
+}
+/* Os grupos que o salvar de uma janela gravou (os de número maior que n0) levam o que foi digitado nela. */
+function guardarDigitado(F, n0) {
+  const grupos = [...VOO, ...FILA].filter(g => g.n > n0 && g.ops.size);
+  if (!grupos.length) return;
+  const v = { reabrir: F.o.reabrir, pode: F.o.podeVoltar, texto: F.o.voltouTexto, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos };
+  grupos.forEach(g => { g.voltar = v; });
+}
+const VOLTAS = [];               // janelas que voltam com o que foi digitado, esperando a janela aberta fechar
+const podeVoltar = v => { try { return typeof v.pode !== 'function' || v.pode(v.valores || {}) !== false; } catch (e) { console.error(e); return false; } };
+/* oQue: "Outro aparelho mudou a ordem de produção de 4× Chaveiro pouco antes." Devolve 'abriu' (a janela voltou), 'espera' (outra janela
+   estava aberta: esta volta sozinha quando a outra fechar) ou false (não pode voltar: quem chamou dá o aviso de sempre). */
+function voltarJanela(v, oQue) {
+  if (v.feito) return 'espera';
+  if (!podeVoltar(v)) return false;
+  v.feito = true; v.oQue = oQue;
+  v.aviso = `${oQue} ${v.texto || 'Esta alteração não foi gravada: a janela voltou com o que você digitou. Confira e salve de novo.'}`;
+  if ($('#modal.open')) {
+    if (FORM || PERGUNTA) {      // outra janela aberta, talvez com algo digitado: ela fica, e a de antes volta sozinha quando ela fechar
+      v.toast = toast(`${oQue} Esta alteração não foi gravada. Quando você fechar esta janela, a outra volta com o que você digitou.`, 'bad');
+      VOLTAS.push(v);
+      return 'espera';
+    }
+    fecharModal();               // janela que só mostra (os detalhes de um pedido): pode sair
+  }
+  return abrirDeNovo(v) ? 'abriu' : false;
+}
+/* A janela aberta fechou: a que esperava (voltarJanela) volta agora, se nenhuma outra abriu no lugar. */
+function voltarPendente() {
+  if (!VOLTAS.length || $('#modal.open')) return;
+  const v = VOLTAS.shift();
+  if (v.toast && v.toast._sair) v.toast._sair();
+  if (!abrirDeNovo(v)) toast(`${v.oQue} Esta alteração não foi gravada.`, 'bad');
+}
+function abrirDeNovo(v) {
+  if (!podeVoltar(v)) return false;
+  try { v.reabrir(); } catch (e) { console.error(e); }
+  const F = FORM;
+  if (!F || !F.form || !$('#modal.open')) return false;           // o registro já não deixa abrir a janela (ex.: a conta foi paga)
+  const agora = valoresDoForm(F.form), poe = {}, notas = [], mudou = [], doEstado = F.o.doEstado || [], ini = v.inicial || {}, mex = v.mexidos || {};
+  const comNotas = !!F.o.registro && !F.o.semNotas;
+  let sumiu = false;
+  F.inicial = agora;
+  Object.keys(mex).forEach(k => {
+    if (!(k in agora)) { sumiu = true; return; }                     // o campo não existe mais na janela (ex.: as gramas de outro filamento)
+    const doOutro = k in ini && !iguais(agora[k], ini[k]);           // o outro aparelho também mudou este campo
+    const c = doOutro ? campoNoAviso(F.form, k, agora[k]) : null;
+    if (doOutro && (k.startsWith('linhas:') || doEstado.includes(k))) {
+      // fica como está agora: a lista inteira digitada apagaria o que o outro acrescentou; o preço digitado era sobre o preço de antes
+      if (c) notas.push(k.startsWith('linhas:') ? `${c.rot}: o outro aparelho também mudou, e a lista voltou como está agora. Refaça nela a sua mudança.`
+        : `${c.rot}: voltou com o de agora (${c.txt}), que mudou no outro aparelho. Confira.`);
+      return;
+    }
+    poe[k] = mex[k];
+    if (c && comNotas) notas.push(`${c.rot}: o outro aparelho pôs ${c.txt}; ficou o que você digitou.`);
+  });
+  // o que o outro aparelho mudou nos campos que a pessoa não mexeu (eles já mostram o valor novo)
+  if (comNotas) Object.keys(agora).forEach(k => {
+    if (k in mex || !(k in ini) || iguais(agora[k], ini[k])) return;
+    const c = campoNoAviso(F.form, k, agora[k]);
+    if (c) mudou.push(c.txt ? `${c.rot} (${c.txt})` : c.rot);
+  });
+  poeDigitado(F.form, poe);
+  if (typeof F.o.aoVoltar === 'function') { try { F.o.aoVoltar(F.form); } catch (e) { console.error(e); } }
+  F.sujo = true; F.atualizar();
+  if (mudou.length) notas.unshift(`O que mudou: ${mudou.join(', ')}.`);
+  if (sumiu) notas.push('Parte do que você digitou não voltou: aqueles campos mudaram com o que o outro aparelho fez.');
+  const g = $('.grid', F.form);
+  if (g && v.aviso) g.insertAdjacentHTML('afterbegin', `<div class="full form-voltou" role="alert">${[v.aviso, ...notas].map(t => `<p>${esc(t)}</p>`).join('')}</div>`);
+  // a janela abre do alto, com o aviso à vista (no celular ela guardava a rolagem de antes)
+  const m = $('#modal'), cx = m && $('.caixa', m);
+  if (m) m.scrollTop = 0;
+  if (cx) cx.scrollTop = 0;
+  return true;
+}
+/* Dentro do salvar de uma janela, quando ela já sabe que o outro aparelho mudou o registro com ela aberta: abre de novo com o que foi
+   digitado (reabrir: a função que abre a mesma janela; sem ela, o.reabrir da janela). voltou: o aviso de dentro dela quando ela abre; sem:
+   o aviso quando ela não pode voltar (então nada volta e a janela fecha). Quem chama devolve o que esta função devolve (undefined). */
+function voltarComDigitado(voltou, sem, reabrir) {
+  const F = FORM, fn = reabrir || (F && F.o.reabrir);
+  if (!F || typeof fn !== 'function') { toast(sem, 'bad'); return; }
+  const v = { reabrir: fn, pode: F.o.podeVoltar, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos: [], feito: true, aviso: voltou };
+  if (!podeVoltar(v)) { toast(sem, 'bad'); return; }
+  F.sujo = false;
+  fecharModal();
+  if (!abrirDeNovo(v)) toast(sem, 'bad');
 }
 /* Onde o cursor começa ao abrir uma janela: no primeiro campo de número ou de texto que a pessoa precisa preencher (o
    obrigatório ainda vazio; senão o primeiro de cima para baixo, como a quantidade do pedido), nunca numa data: digitar "2"

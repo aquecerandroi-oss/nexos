@@ -591,6 +591,80 @@ tr:hover .op-ic.leve:not(:disabled){border-color:var(--line2);color:var(--text2)
 .op-mais-linha{display:none}
 .op-so-cel{display:none}
 .op-mostrar{text-align:center;margin-top:14px}
+/* a marca de quem fez, pequena, onde o registro aparece ("iniciada por Ever, 14h10", "por Marcos") */
+.op-por{color:var(--text2);font-size:12px}
+small.cad-por{color:var(--muted)}
+/* mais de uma impressora: em cima um cartão por impressora; embaixo a próxima e o acabamento. Duas ordens na mesma impressora avisam */
+@media (min-width:861px){
+  .op-agora.imps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .op-agora.imps-2.dois > #op-prox,.op-agora.imps-2.sem-prox > #op-emacab{grid-column:1/-1}
+  .op-agora.imps-3{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .op-agora.imps-3 > .op-card.foco{grid-column:span 2}
+  .op-agora.imps-3 > .op-card:not(.foco){grid-column:span 3}
+  .op-agora.imps-3.dois > #op-prox,.op-agora.imps-3.sem-prox > #op-emacab{grid-column:1/-1}
+}
+/* nas telas largas, embaixo das impressoras o acabamento fica à esquerda (largo, com os botões à direita) e a próxima à direita: o canto
+   de baixo à esquerda, onde o aviso aparece logo depois de uma ação, fica com texto e não com botão. Sem acabamento, a próxima fica ao
+   lado das impressoras (com 3, embaixo, à direita) */
+@media (min-width:1121px){
+  .op-agora.imps-2{grid-template-columns:repeat(10,minmax(0,1fr))}
+  .op-agora.imps-2 > .op-card.foco{grid-column:span 5}
+  .op-agora.imps-2 > #op-emacab{grid-column:1/span 6;grid-row:2}
+  .op-agora.imps-2 > #op-prox{grid-column:7/-1;grid-row:2}
+  .op-agora.imps-2.sem-prox > #op-emacab{grid-column:1/-1}
+  .op-agora.imps-2.dois:not(.sem-prox){grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1fr)}
+  .op-agora.imps-2.dois:not(.sem-prox) > .op-card.foco{grid-column:auto}
+  .op-agora.imps-2.dois > #op-prox{grid-column:3;grid-row:1}
+  .op-agora.imps-2.dois.sem-prox{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .op-agora.imps-2.dois.sem-prox > .op-card.foco{grid-column:auto}
+  .op-agora.imps-3 > #op-emacab{grid-column:1/span 4;grid-row:2}
+  .op-agora.imps-3 > #op-prox{grid-column:5/-1;grid-row:2}
+  .op-agora.imps-3.sem-prox > #op-emacab{grid-column:1/-1}
+  .op-agora.imps-3.dois > #op-prox{grid-column:4/-1}
+  .op-agora.imps #op-emacab .op-ac li{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 14px}
+  .op-agora.imps #op-emacab .op-bts .btn{flex:none}
+}
+/* telas médias com 3 impressoras: duas por linha (três lado a lado ficariam estreitas demais); a terceira com a próxima ao lado e o
+   acabamento embaixo, inteiro */
+@media (min-width:861px) and (max-width:1120px){
+  .op-agora.imps-3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .op-agora.imps-3 > .op-card.foco,.op-agora.imps-3 > .op-card:not(.foco){grid-column:auto}
+  .op-agora.imps-3 > #op-emacab{grid-column:1/-1}
+  .op-agora.imps-3.dois > #op-prox,.op-agora.imps-3.sem-prox > #op-emacab{grid-column:auto}
+}
+/* cartões de impressora estreitos (3 lado a lado até 1365 px; 2 ou 3 por linha de 861 a 1120 px): os botões de baixo quebram a linha só
+   quando não cabem, em vez de cortar o texto ("6 conclui"), e o nome do filamento quebra só quando não cabe, em vez de virar "PLA…" (o ✓
+   fica na linha do peso: o cartão não cresce quando tudo cabe, e o aviso logo depois do Iniciar não passa a cobrir o Comprei do alerta) */
+@media (min-width:1121px) and (max-width:1365px){
+  .op-agora.imps-3 > .op-card.foco .op-sec{display:flex;flex-wrap:wrap} .op-agora.imps-3 > .op-card.foco .op-sec > .btn{flex:1 1 auto}
+}
+@media (min-width:1121px){
+  .op-agora.imps-3 > .op-card.foco .op-fio{display:block;white-space:normal}
+  .op-agora.imps-3 > .op-card.foco .op-fio .n{display:inline;overflow:visible;white-space:normal}
+  .op-agora.imps-3 > .op-card.foco .op-fio .op-i{display:inline-block;vertical-align:-2px;margin-left:3px}
+}
+@media (min-width:861px) and (max-width:1120px){
+  .op-agora.imps > .op-card.foco .op-sec{display:flex;flex-wrap:wrap} .op-agora.imps > .op-card.foco .op-sec > .btn{flex:1 1 auto}
+  .op-agora.imps > .op-card.foco .op-fio{display:block;white-space:normal}
+  .op-agora.imps > .op-card.foco .op-fio .n{display:inline;overflow:visible;white-space:normal}
+  .op-agora.imps > .op-card.foco .op-fio .op-i{display:inline-block;vertical-align:-2px;margin-left:3px}
+}
+.op-agora.imps .op-card + .op-card::after{display:none}
+.op-dupla{margin:0 0 8px}
+/* a janela voltou com o que foi digitado: o aviso do que mudou, no alto dela */
+.form-voltou{border:1px solid rgba(255,90,103,.5);background:rgba(255,90,103,.08);color:#ffd9dc;border-radius:10px;padding:9px 12px;font-size:13.5px;line-height:1.4}
+.form-voltou p{margin:0} .form-voltou p + p{margin-top:5px}
+/* as listas que viram cartões no celular: o que só aparece no cartão (no computador a tabela é a mesma de sempre) */
+.k-cel,.k-cel-i{display:none}
+/* Compras no computador de 861 a 1239 px: o Corrigir e o Excluir um embaixo do outro, e a observação um pouco mais estreita, para os
+   botões da linha ficarem à vista sem arrastar a tabela onde o Excluir ficava na versão 21 */
+@media (min-width:861px) and (max-width:1239px){
+  .scroll.cad-compras td:last-child .rowbtns{flex-direction:column;align-items:stretch;gap:6px}
+  .scroll.cad-compras td.muted[style]{min-width:120px!important}
+}
+/* e até 1180 px (1024×768, e de 1101 a 1130 px com observação, onde a margem da página cresce) o R$/kg sai (é o valor pago dividido pelo
+   peso, que continuam à vista): o Corrigir e o Excluir cabem sem arrastar */
+@media (min-width:861px) and (max-width:1180px){ .scroll.cad-compras :is(th,td):nth-child(6){display:none} }
 
 /* ---------- Painel: listas com o botão que resolve ---------- */
 .op-saltos{display:none}
@@ -969,8 +1043,8 @@ form.cad-n-larga{max-width:1080px}
   select.status{min-height:44px}
   #modal input:not([type=checkbox]):not([type=color]):not([type=hidden]),#modal select{min-height:46px}
   /* a tabela rola de lado e o nome da linha fica preso à esquerda (a coluna do nome, não a da data: ver tabela() no base.js) */
-  #main .panel .preso-1 tr:not(.total) > :nth-child(1),#main .panel .preso-2 tr:not(.total) > :nth-child(2),
-  #main .panel .preso-3 tr:not(.total) > :nth-child(3),#main .panel .preso-4 tr:not(.total) > :nth-child(4){
+  #main .panel .preso-1:not(.cartoes) tr:not(.total) > :nth-child(1),#main .panel .preso-2:not(.cartoes) tr:not(.total) > :nth-child(2),
+  #main .panel .preso-3:not(.cartoes) tr:not(.total) > :nth-child(3),#main .panel .preso-4:not(.cartoes) tr:not(.total) > :nth-child(4){
     position:sticky;left:-4px;z-index:1;background:#121216;min-width:min(112px,30vw)!important;max-width:34vw;box-shadow:8px 0 10px -8px rgba(0,0,0,.9)}
   /* os botões da linha ficam numa linha só, como antes (a linha não dobra de altura); um pouco mais justos, com 44 px de altura */
   #main td .rowbtns{flex-wrap:nowrap;gap:5px}
@@ -993,6 +1067,10 @@ form.cad-n-larga{max-width:1080px}
   #toasts{top:calc(6px + env(safe-area-inset-top));bottom:auto;left:62px;right:8px;max-width:none}
   .toast{animation-name:toast-desce;padding:8px 8px 10px 12px;gap:10px;font-size:14px;line-height:1.35}
   .toast .btn{min-height:46px;padding:8px 12px;font-size:14px}
+  /* com botão (Desfazer, Corrigir), o aviso não fica mais alto que o de 2 linhas: termina nos mesmos 64 px do alto */
+  .toast.com-acao{padding-top:4px;padding-bottom:6px}
+  /* o aviso do que o outro aparelho fez chega sem a pessoa ter feito nada: no máximo 2 linhas, como os outros (não cobre os botões do alto) */
+  .toast.chegada > span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
   /* menu do celular: as 16 telas cabem em 390×844 com itens de 44 px (o selo de gravação já fica na barra do alto) */
   .side{padding-top:10px}
   .brand-side{padding:0 6px 4px}
@@ -1164,6 +1242,33 @@ form.cad-n-larga{max-width:1080px}
   form.cad-nota > .actions{flex-wrap:wrap} form.cad-nota .cad-n-rodape{flex:1 1 100%;order:-1;text-align:center;margin:-2px 0 -4px}
   .cad-cor{width:44px;height:44px}
   .cad-fn-compra{grid-template-columns:minmax(0,1fr)}
+  /* As outras listas em cartões (Produtos, Pedidos, Clientes, Orçamentos, Contas, Compras, Fornecedores, Falhas e o histórico de
+     Manutenção), no mesmo jeito dos cartões da Produção e do estoque: o nome e o número principal no alto (k-t e k-v), o resto embaixo
+     (k-s; com data-l, o rótulo antes), o que só serve na tabela some (k-x) e os botões ficam à vista, quebrando a linha quando não cabem
+     (k-b): nenhum fora da tela, nada para arrastar de lado, os mesmos cliques. */
+  .scroll.cartoes{overflow:visible;margin:0;padding:0}
+  .scroll.cartoes table,.scroll.cartoes tbody{display:block}
+  .scroll.cartoes thead{display:none}
+  .scroll.cartoes tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;align-items:start;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+  .scroll.cartoes tbody tr:first-child{padding-top:2px}
+  .scroll.cartoes tbody tr:last-child{border-bottom:0;padding-bottom:0}
+  .scroll.cartoes tbody tr.total{display:none}
+  #main .scroll.cartoes td{display:block;position:static;border:0;padding:0;background:none;box-shadow:none;min-width:0!important;max-width:none;text-align:left;white-space:normal}
+  .scroll.cartoes td.k-t{grid-column:1;order:0;font-size:14.5px} .scroll.cartoes td.k-t b{overflow-wrap:anywhere} .scroll.cartoes td.k-t .nowrap{white-space:normal}
+  #main .scroll.cartoes td.k-v{grid-column:2;order:1;text-align:right;font:700 16px/1.25 var(--titulo)}
+  #main .scroll.cartoes td.k-v small{font:500 11.5px/1.3 "Segoe UI",system-ui,sans-serif}
+  .scroll.cartoes td.k-s{grid-column:1/-1;order:2;font-size:13px;color:var(--text2)}
+  .scroll.cartoes td.k-s.pos{color:var(--ok)} .scroll.cartoes td.k-s.neg{color:var(--bad)}
+  .scroll.cartoes td[data-l]::before{content:attr(data-l) " ";color:var(--muted);font:500 12px/1.3 "Segoe UI",system-ui,sans-serif}
+  .scroll.cartoes td.k-v[data-l]::before{display:block;font-size:11px}
+  #main .scroll.cartoes td.k-x{display:none}
+  .scroll.cartoes td.k-b{grid-column:1/-1;order:5;margin-top:8px}
+  #main .scroll.cartoes td.k-b .rowbtns{flex-wrap:wrap;gap:8px;justify-content:flex-start}
+  #main .scroll.cartoes td.k-b .stack{gap:8px!important}
+  .scroll.cartoes td.k-b .btn{flex:1 1 auto;min-height:44px}
+  .scroll.cartoes .k-cel{display:block} .scroll.cartoes .k-cel-i{display:inline}
+  .scroll.cartoes .comfoto{align-items:flex-start}
+  .scroll.cartoes .comfoto > div{max-width:none!important;min-width:0!important}
 }
 @keyframes sobe-rodape{from{opacity:0;transform:translateY(40px)}}
 @keyframes toast-desce{from{opacity:0;transform:translateY(-20px) scale(.96)}}

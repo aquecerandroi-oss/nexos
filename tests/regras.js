@@ -1724,7 +1724,8 @@
     'Já pedi: o Desfazer do aviso tira a marca (o banco volta ao que era); o "desfazer" da linha também',
     'Já pedi: ao trocar de tela, a linha vai para A caminho, com Chegou ("Chegou tudo" quando há mais de um)',
     'Já pedi: Chegou abre a compra já preenchida com a última; registrar tira a marca sozinho'], async () => {
-    ir('painel'); render(); await pausa(100); await assenta34();
+    // (desde a versão 22 o aviso de uma compra tem Corrigir, que não sai com um Desfazer novo: o aviso de uma compra de antes desta parte sai antes)
+    ir('painel'); render(); await pausa(100); await assenta34(); limparAvisos();
     const antes = bancoTexto(), nomes0 = linhas34(VIEWS.painel(), 'op-material').map(l => txt34($('.op-t b', l))), n0 = materiaisParaComprar().comprar.length;
     cadPedi('fil', 'e3-dour');
     await pausa(300);
@@ -1867,9 +1868,11 @@
     limparAvisos();
     $('#modal form').requestSubmit();
     await pausa(400);
+    // (desde a versão 22 a janela volta com o número digitado, e o aviso fica dentro dela)
+    const avisoOuJanela34 = () => [...avisos32(), txt34($('#modal.open .form-voltou'))];
     ok('Acertar estoque: dois ajustes ao mesmo tempo nos dois aparelhos (13 e 12): o segundo é recusado com aviso (a proteção da versão 16)', noBanco('produtos', 'e3-cabos').estoque === 13 &&
-      byId('produtos', 'e3-cabos').estoque === 13 && avisos32().some(x => /^Outro aparelho mudou o produto “Organizador E3” pouco antes\. Esta alteração não foi gravada/.test(x)) && !$$('#toasts .toast.com-acao').length,
-      [noBanco('produtos', 'e3-cabos').estoque, avisos32()]);
+      byId('produtos', 'e3-cabos').estoque === 13 && avisoOuJanela34().some(x => /^Outro aparelho mudou o produto “Organizador E3” pouco antes\. Esta alteração não foi gravada/.test(x)) && !$$('#toasts .toast.com-acao').length,
+      [noBanco('produtos', 'e3-cabos').estoque, avisoOuJanela34()]);
     cadAcertar('prod', 'e3-cabos');                                   // 13
     outroPC([{ n: 92, ops: [{ c: 'produtos', i: 'e3-cabos', t: 'mudar', p: [{ a: { estoque: -1 } }] }] }]);   // o outro vendeu 1, e chega aqui
     await carregarTudo(true);
@@ -1877,8 +1880,10 @@
     limparAvisos();
     $('#modal form').requestSubmit();
     await pausa(300);
-    ok('Acertar estoque: o estoque mudou no outro aparelho com a janela aberta (e chegou aqui): nada é gravado e o aviso explica', noBanco('produtos', 'e3-cabos').estoque === 12 && !$('#modal.open') &&
-      avisos32().some(x => /^Outro aparelho mudou o estoque de Organizador E3 enquanto esta janela estava aberta \(agora: 12 peças\)\. Nada foi gravado/.test(x)), [noBanco('produtos', 'e3-cabos').estoque, avisos32()]);
+    // desde a versão 22 a janela volta aberta com o número digitado (antes ela fechava e o número se perdia)
+    ok('Acertar estoque: o estoque mudou no outro aparelho com a janela aberta (e chegou aqui): nada é gravado e o aviso explica', noBanco('produtos', 'e3-cabos').estoque === 12 &&
+      (!$('#modal.open') || campoDoForm($('#modal form'), 'novo').value === '10') &&
+      avisoOuJanela34().some(x => /^Outro aparelho mudou o estoque de Organizador E3 enquanto esta janela estava aberta \(agora: 12 peças\)\. Nada foi gravado/.test(x)), [noBanco('produtos', 'e3-cabos').estoque, avisoOuJanela34()]);
     cadAcertar('prod', 'e3-cabos');                                   // 12
     campoDoForm($('#modal form'), 'novo').value = '15';
     $('#modal form').requestSubmit();
@@ -2889,8 +2894,10 @@
     doOutro36([{ c: 'ordens', i: 'e6-o5', t: 'mudar', p: [{ s: { obs: 'mexida no outro aparelho' } }] }], false);        // não chegou aqui
     const antes = bancoTexto();
     await enviar36();
+    // (desde a versão 22 a janela volta com o que foi digitado, e o aviso fica dentro dela)
+    const avisos36v = [...avisos32(), txt35($('#modal.open .form-voltou'))];
     ok('Uma parte: o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia): nada entra, nem as peças nem a falha, e o aviso explica',
-      bancoTexto() === antes && !linhas32(d => d.ordemId === 'e6-o5').length && avisos32().some(t => /pouco antes\. Nada foi gravado: nem as peças nem a falha\./.test(t)), avisos32());
+      bancoTexto() === antes && !linhas32(d => d.ordemId === 'e6-o5').length && avisos36v.some(t => /pouco antes\. Nada foi gravado: nem as peças nem a falha\./.test(t)), avisos36v);
     await carregarTudo(); await tela35('producao'); limparAvisos();
     opUmaParte('e6-o5');
     campo36('boas', 2);
@@ -3523,6 +3530,712 @@
     ok('Filamento novo e nota pelo teclado: o botão apertado continua com o cursor depois de a janela ser desenhada de novo (o Tab segue dali)', ok1 && ok2,
       { a1: a1 && a1.outerHTML.slice(0, 90), a2: a2 && a2.outerHTML.slice(0, 90) });
     fechar35();
+  });
+  window.confirm = confirmarDeVerdade;
+  await carregarTudo();
+
+  // 37. versão 22, etapa 6: Corrigir uma compra lançada errada (o preço médio refeito sozinho quando dá para ter certeza, senão a janela pede
+  // o preço; a diferença do peso como soma; o banco confere o preço que a janela mostrava; o boleto acompanha), a última marca de quem fez no
+  // próprio registro (na mesma gravação; sem pessoa ligada ao acesso, nenhuma), o aviso com o nome do que chega do outro aparelho pelo canal
+  // ao vivo, a janela que volta com o que foi digitado depois de uma recusa, as outras listas em cartões no celular (aqui a estrutura; o
+  // tamanho fica para t-etapa6.mjs) e mais de uma impressora (com 1, a previsão igual à da versão 21 em 300 filas sorteadas). Banco limpo;
+  // o "outro PC" grava no banco local (doOutro37); aoVivo37 faz a mudança chegar como pelo canal ao vivo. Elis é a pessoa ligada ao acesso
+  // deste aparelho (no modo demonstração, EU.id = 'demo'); Mateus, a do outro.
+  for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
+  localStorage.removeItem(DEMO_KEY);
+  await carregarTudo(); await tela35('painel'); limparAvisos();
+  window.confirm = () => true;
+  let n37 = 1700;
+  const doOutro37 = (ops, chega = true) => { outroPC([{ n: ++n37, ops }]); if (chega) ops.forEach(op => chegar35b(op.c, op.i)); };
+  const aoVivo37 = (c, i) => { const e = DBDemo._ler(), l = e.linhas[c + '/' + i]; aplicarRemoto({ tipo: 'UPSERT', colecao: c, id: i, dados: l.d, versao: l.v, atualizado_em: l.e, aoVivo: true }); };
+  const enviar37 = async () => { $('#modal form').requestSubmit(); await pausa(80); await assenta35(); await pausa(150); };
+  const campo37 = (k, v) => { const el = campoDoForm($('#modal form'), k); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const valor37 = k => { const el = $('#modal.open form') && campoDoForm($('#modal form'), k); return el ? el.value : null; };
+  const botaoAviso37 = rot => $$('#toasts .toast.com-acao button').find(b => b.textContent === rot);
+  const linhaNaTela37 = id => $$('#main tr').find(tr => tr.dataset.id === id);
+  const valorNaLinha37 = (k, v) => { const el = $('#cadNV' + k); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const ultimaDe37 = f => linhas32(d => d.filamentoId === f && /^cp-/.test(String(d.id))).map(l => l.d).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)))[0] || {};
+  const euAntes37 = EU.id;
+  put('pessoas', { id: 'pe-elis', nome: 'Elis', valorHora: 0, acesso: EU.id });
+  put('pessoas', { id: 'pe-mateus', nome: 'Mateus', valorHora: 0, acesso: 'acesso-do-mateus' });
+  put('fornecedores', { id: 'e7-fo', nome: 'Voolt E7', contato: '', obs: '' });
+  const fil37 = (id, nome, precoKg, estoqueG) => put('filamentos', { id, nome, tipo: 'PLA', cor: '#444444', precoKg, estoqueG });
+  fil37('e7-preto', 'PLA Preto E7', 104, 165); fil37('e7-branco', 'PLA Branco E7', 98, 1840); fil37('e7-azul', 'PLA Azul E7', 99, 900); fil37('e7-cinza', 'PLA Cinza E7', 97, 930);
+  const prod37 = (id, nome, estoque, mats, horas) => put('produtos', { id, nome, estoque, estoqueMinimo: 0, materiais: mats.map(([filamentoId, pesoG]) => ({ filamentoId, pesoG })), insumos: [], horas, maoObra: [], precos: { direta: 30 } });
+  prod37('e7-chave', 'Chaveiro E7', 10, [['e7-preto', 9]], 0.5); prod37('e7-vaso', 'Vaso E7', 5, [['e7-azul', 50]], 2); prod37('e7-lua', 'Lua E7', 3, [['e7-cinza', 40]], 3);
+  const ord37 = (id, produtoId, qtd, ordem, extra = {}) => put('ordens', { id, produtoId, qtd, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(300), ordem, ...extra });
+  const conta37 = (id, descricao, valor) => put('contas', { id, tipo: 'pagar', descricao, valor, vencimento: hoje(), categoria: 'Energia', fornecedorId: '', clienteId: '', origem: '', origemId: '', parte: '', recorrente: false,
+    obs: '', serie: '', diaVenc: 1, jaNoCaixa: false, pagoEm: '', valorPago: 0, lancamentoId: '', criadoEm: ha(5000) });
+  conta37('e7-luz', 'Conta de luz E7', 312.4); conta37('e7-net', 'Internet E7', 99.9); conta37('e7-agua', 'Água E7', 80);
+  await pausa(300); await assenta35();
+
+  /* ---- Corrigir uma compra lançada errada ---- */
+  await tenta(['Corrigir compra: o aviso logo depois de registrar a compra de um rolo tem Corrigir (e o preço médio novo no texto)',
+    'Corrigir compra: a janela abre com o valor pago, o peso, o fornecedor e a data já preenchidos, o cursor no valor, e sem pedir o preço médio (a compra é a última e o preço ainda é o que ela deixou)',
+    'Corrigir compra: refaz o preço médio como se a compra tivesse sido lançada certa (a conta do registrarCompra, a partir do preço e do estoque de antes dela), numa gravação só, e a compra guarda o valor e o precoDepois novos'], async () => {
+    await tela35('painel'); limparAvisos();
+    cadComprei('fil', 'e7-preto'); campo37('valor', '1045');
+    $('#modal form').requestSubmit(); await pausa(100);
+    if (pergunta33()) resposta33('Registrar assim mesmo');
+    await assenta35(); await pausa(100);
+    const f0 = noBanco('filamentos', 'e7-preto'), aviso = $$('#toasts .toast.com-acao').map(t => t.textContent).join(' | '), bt = botaoAviso37('Corrigir');
+    ok('Corrigir compra: o aviso logo depois de registrar a compra de um rolo tem Corrigir (e o preço médio novo no texto)', !!bt && aviso.includes('Preço médio: ' + brl(f0.precoKg)), { aviso, preco: f0.precoKg });
+    bt.click(); await pausa(100);
+    const c = ultimaDe37('e7-preto'), form = $('#modal form');
+    ok('Corrigir compra: a janela abre com o valor pago, o peso, o fornecedor e a data já preenchidos, o cursor no valor, e sem pedir o preço médio (a compra é a última e o preço ainda é o que ela deixou)',
+      titulo35() === 'Corrigir compra' && c.valor === 1045 && valor37('valor') === '1045,00' && valor37('pesoG') === '1000' && valor37('fornecedorId') === (c.fornecedorId || '') && valor37('data') === c.data &&
+      !campoDoForm(form, 'precoKg') && document.activeElement === campoDoForm(form, 'valor'), { t: titulo35(), v: valor37('valor'), p: valor37('pesoG'), d: valor37('data'), c });
+    const s0 = seqGrupo, esperado = arred((Math.max(0, c.estAntes) / 1000 * c.precoAntes + 104.5) / ((c.estAntes + 1000) / 1000), 2);
+    campo37('valor', '104,50');
+    await enviar37();
+    const f1 = noBanco('filamentos', 'e7-preto'), c1 = noBanco('compras', c.id) || {};
+    ok('Corrigir compra: refaz o preço médio como se a compra tivesse sido lançada certa (a conta do registrarCompra, a partir do preço e do estoque de antes dela), numa gravação só, e a compra guarda o valor e o precoDepois novos',
+      seqGrupo - s0 === 1 && esperado === 104.43 && f1.precoKg === esperado && f1.estoqueG === f0.estoqueG && c1.valor === 104.5 && c1.precoDepois === esperado && c1.precoAntes === 104 && c1.estAntes === 165 && !$('#modal.open'),
+      { grupos: seqGrupo - s0, esperado, f1, c1 });
+  });
+  // (correção da revisão: compara com o que o banco grava pelo registrarCompra lançado certo, a média que ele manda ao banco aplicada pela regra do
+  // banco; antes comparava com a conta de antes do put, que não é a que fica gravada)
+  await tenta(['Corrigir compra: o preço refeito é igual ao que o banco grava pelo registrarCompra com o valor e o peso certos, em 300 compras sorteadas'], async () => {
+    const putReal = put, difs = [];
+    let media = null;
+    try {
+      put = (col, rec, opts = {}) => { if (col === 'filamentos') media = opts.media || null; return rec; };   // nada é gravado: só as contas
+      for (let k = 0; k < 300; k++) {
+        const est = [0, 165, 930, 2100, -40, 12.5][k % 6] + (k % 7) * 37, preco = 50 + (k * 37) % 160 + (k % 3) * 0.33, g = [250, 500, 1000, 2000, 750][k % 5], g2 = [250, 500, 1000, 2000, 1500][(k + 2) % 5];
+        const certo = arred(20 + (k * 53) % 400 + (k % 4) * 0.25, 2), errado = arred(certo * [10, 0.1, 2, 0][k % 4] + 1, 2);
+        const f = { id: 'e7-sim', nome: 'Sim', precoKg: preco, estoqueG: est };
+        S.filamentos.push(f);
+        media = null;
+        registrarCompra({ id: 'e7-sim-a', filamentoId: 'e7-sim', pesoG: g2, valor: certo });
+        const viaCerta = media ? bancoAplicarPassos({ precoKg: preco, estoqueG: est }, [{ m: [media] }]).precoKg : null;
+        f.precoKg = preco; f.estoqueG = est;
+        const c = registrarCompra({ id: 'e7-sim-b', filamentoId: 'e7-sim', pesoG: g, valor: errado });
+        S.filamentos.splice(S.filamentos.indexOf(f), 1);
+        const refeito = precoRefeito(c, g2, certo);
+        if (refeito !== viaCerta) difs.push({ k, est, preco, g, g2, certo, errado, refeito, viaCerta });
+      }
+    } finally { put = putReal; }
+    ok('Corrigir compra: o preço refeito é igual ao que o banco grava pelo registrarCompra com o valor e o peso certos, em 300 compras sorteadas', !difs.length, difs.slice(0, 3));
+  });
+  await tenta(['Corrigir compra: a compra antiga (sem o preço de antes, como as da versão 15) pede o preço médio de depois da correção, já preenchido com o de hoje, e grava o preço que a pessoa conferiu',
+    'Corrigir compra: com outra compra do mesmo filamento depois dela (ou o preço mudado à mão), também pede o preço, e a linha de Compras tem Corrigir (a de um filamento excluído, não)'], async () => {
+    put('compras', { id: 'e7-c-antiga', data: addDias(hoje(), -20), filamentoId: 'e7-branco', fornecedorId: 'e7-fo', pesoG: 1000, valor: 98, precoKg: 98, obs: '', criadoEm: ha(20 * 1440) });
+    registrarCompra({ id: 'e7-c-az1', data: hoje(), filamentoId: 'e7-azul', fornecedorId: 'e7-fo', pesoG: 1000, valor: 99 }); novoGrupo();
+    registrarCompra({ id: 'e7-c-az2', data: hoje(), filamentoId: 'e7-azul', fornecedorId: 'e7-fo', pesoG: 1000, valor: 101 }); novoGrupo();
+    put('filamentos', { id: 'e7-some', nome: 'PLA Some E7', tipo: 'PLA', cor: '#999999', precoKg: 90, estoqueG: 500 });
+    registrarCompra({ id: 'e7-c-some', data: hoje(), filamentoId: 'e7-some', fornecedorId: '', pesoG: 500, valor: 45 }); novoGrupo();
+    rm('filamentos', 'e7-some');
+    await pausa(200); await assenta35(); await tela35('compras');
+    const corrigir = id => { const tr = linhaNaTela37(id); return tr && tr.querySelector('button[onclick^="cadCorrigirCompra"]'); };
+    const temBotao = !!corrigir('e7-c-antiga') && !!corrigir('e7-c-az1') && !corrigir('e7-c-some');
+    corrigir('e7-c-antiga').click(); await pausa(100);
+    const p = campoDoForm($('#modal form'), 'precoKg'), hoje0 = noBanco('filamentos', 'e7-branco').precoKg, e0 = noBanco('filamentos', 'e7-branco').estoqueG;
+    const pede = !!p && numTexto(p.value) === hoje0 && /Compra antiga: confira o preço médio por kg que deve ficar\./.test(txt35($('#modal form')));
+    campo37('valor', '120'); campo37('precoKg', '99,5');
+    await enviar37();
+    const b1 = noBanco('filamentos', 'e7-branco');
+    ok('Corrigir compra: a compra antiga (sem o preço de antes, como as da versão 15) pede o preço médio de depois da correção, já preenchido com o de hoje, e grava o preço que a pessoa conferiu',
+      pede && b1.precoKg === 99.5 && b1.estoqueG === e0 && noBanco('compras', 'e7-c-antiga').valor === 120 && noBanco('compras', 'e7-c-antiga').precoDepois === 99.5, { pede, b1, hoje0 });
+    cadCorrigirCompra('e7-c-az1');
+    const depois = !!campoDoForm($('#modal form'), 'precoKg') && /Houve outra compra ou mudança de preço depois desta/.test(txt35($('#modal form')));
+    fechar35();
+    put('filamentos', { ...byId('filamentos', 'e7-azul'), precoKg: 102 });                  // o preço mudado à mão (Editar filamento)
+    await pausa(150); await assenta35();
+    cadCorrigirCompra('e7-c-az2');
+    const mao = !!campoDoForm($('#modal form'), 'precoKg');
+    fechar35();
+    ok('Corrigir compra: com outra compra do mesmo filamento depois dela (ou o preço mudado à mão), também pede o preço, e a linha de Compras tem Corrigir (a de um filamento excluído, não)', temBotao && depois && mao, { temBotao, depois, mao });
+  });
+  await tenta(['Corrigir compra: a diferença do peso entra como soma no banco (o outro aparelho gastou filamento no meio tempo, e isso continua valendo)'], async () => {
+    registrarCompra({ id: 'e7-c-cinza', data: hoje(), filamentoId: 'e7-cinza', fornecedorId: 'e7-fo', pesoG: 1000, valor: 97 }); novoGrupo();
+    await pausa(200); await assenta35(); await tela35('compras');
+    cadCorrigirCompra('e7-c-cinza');
+    const e0 = noBanco('filamentos', 'e7-cinza').estoqueG;
+    doOutro37([{ c: 'filamentos', i: 'e7-cinza', t: 'mudar', p: [{ a: { estoqueG: -100 } }] }], false);   // gastou 100 g e ainda não chegou aqui
+    campo37('pesoG', '500'); campo37('valor', '48,50');
+    await enviar37();
+    const e1 = noBanco('filamentos', 'e7-cinza').estoqueG;
+    ok('Corrigir compra: a diferença do peso entra como soma no banco (o outro aparelho gastou filamento no meio tempo, e isso continua valendo)',
+      e1 === arred(e0 - 100 - 500, 2) && byId('filamentos', 'e7-cinza').estoqueG === e1 && noBanco('compras', 'e7-c-cinza').pesoG === 500, { e0, e1 });
+  });
+  await tenta(['Corrigir compra: o outro aparelho mudou o preço do filamento com a janela aberta (e isso ainda não tinha chegado): o banco confere o preço que a janela mostrava, nada entra, e a janela volta com o que foi digitado, agora pedindo o preço',
+    'Corrigir compra: o preço mudou com a janela aberta e já chegou aqui: ao salvar, nada entra e a janela volta com o que foi digitado, pedindo o preço'], async () => {
+    await tela35('compras'); limparAvisos();
+    const c = ultimaDe37('e7-preto');
+    cadCorrigirCompra(c.id);
+    const certo0 = !campoDoForm($('#modal form'), 'precoKg');
+    doOutro37([{ c: 'filamentos', i: 'e7-preto', t: 'mudar', p: [{ s: { precoKg: 110 } }] }], false);
+    campo37('valor', '105');
+    const antes = bancoTexto();
+    await enviar37();
+    const volta = { aberta: titulo35(), v: valor37('valor'), preco: valor37('precoKg'), nota: txt35($('#modal .form-voltou')), avisos: avisos32() };
+    ok('Corrigir compra: o outro aparelho mudou o preço do filamento com a janela aberta (e isso ainda não tinha chegado): o banco confere o preço que a janela mostrava, nada entra, e a janela volta com o que foi digitado, agora pedindo o preço',
+      certo0 && bancoTexto() === antes && volta.aberta === 'Corrigir compra' && volta.v === '105' && numTexto(volta.preco) === 110 &&
+      /^Outro aparelho mudou o filamento “PLA Preto E7” pouco antes\. Esta alteração não foi gravada: a janela voltou com o que você digitou/.test(volta.nota), volta);
+    fechar35(); limparAvisos();
+    cadCorrigirCompra(c.id);
+    campo37('valor', '106'); campo37('precoKg', '108');
+    doOutro37([{ c: 'filamentos', i: 'e7-preto', t: 'mudar', p: [{ s: { precoKg: 111 } }] }]);       // chegou com a janela aberta
+    const antes2 = bancoTexto();
+    await enviar37();
+    const volta2 = { aberta: titulo35(), v: valor37('valor'), preco: valor37('precoKg'), nota: txt35($('#modal .form-voltou')) };
+    ok('Corrigir compra: o preço mudou com a janela aberta e já chegou aqui: ao salvar, nada entra e a janela volta com o que foi digitado, pedindo o preço',
+      bancoTexto() === antes2 && volta2.aberta === 'Corrigir compra' && volta2.v === '106' && volta2.preco !== null && /^O preço médio de PLA Preto E7 mudou no outro aparelho enquanto esta janela estava aberta\. Nada foi gravado: a janela voltou/.test(volta2.nota), volta2);
+    fechar35();
+  });
+  await tenta(['Corrigir compra: o boleto em aberto da compra acompanha a correção, na mesma gravação', 'Corrigir compra: numa nota com vários itens no boleto, o boleto muda só a diferença',
+    'Corrigir compra: o boleto já pago não muda, e o aviso manda acertar em Contas'], async () => {
+    await tela35('painel'); limparAvisos();
+    cadComprei('fil', 'e7-azul'); campo37('valor', '99'); cadPagar($('#modal .cad-pag button[data-pag="boleto"]'));
+    $('#modal form').requestSubmit(); await pausa(100); if (pergunta33()) resposta33('Registrar assim mesmo'); await assenta35(); await pausa(100);
+    const c = ultimaDe37('e7-azul'), conta = noBanco('contas', codigoBoleto(c.id)) || {};
+    cadCorrigirCompra(c.id); campo37('valor', '89'); if (campoDoForm($('#modal form'), 'precoKg')) campo37('precoKg', '98');
+    const s0 = seqGrupo;
+    await enviar37();
+    if (pergunta33()) { resposta33('Registrar assim mesmo'); await assenta35(); }
+    ok('Corrigir compra: o boleto em aberto da compra acompanha a correção, na mesma gravação', conta.valor === 99 && (noBanco('contas', conta.id) || {}).valor === 89 && seqGrupo - s0 === 1 && noBanco('compras', c.id).valor === 89,
+      { conta, agora: noBanco('contas', conta.id), grupos: seqGrupo - s0 });
+    // a nota com dois rolos no boleto: o boleto leva o menor código das linhas; corrigir a compra de código maior muda o boleto pela diferença
+    limparAvisos();
+    cadNovaCompra(); cadNotaMarcar('fil', 'e7-branco'); cadNotaMarcou = { k: '', t: 0 }; cadNotaMarcar('fil', 'e7-cinza');
+    valorNaLinha37(0, '98'); valorNaLinha37(1, '97'); cadPagar($('#modal .cad-pag button[data-pag="boleto"]')); cadNotaEst.conferido = true;
+    await enviar37();
+    const cs = linhas32(d => /^cp-/.test(String(d.id)) && (d.filamentoId === 'e7-branco' || d.filamentoId === 'e7-cinza') && Date.now() - Date.parse(d.criadoEm) < 20000).map(l => l.d).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const bl = noBanco('contas', codigoBoleto(cs[0] && cs[0].id)) || {}, maior = cs[1] || {};
+    cadCorrigirCompra(maior.id); campo37('valor', String(maior.valor + 10).replace('.', ','));
+    if (campoDoForm($('#modal form'), 'precoKg')) campo37('precoKg', '100');
+    await enviar37();
+    if (pergunta33()) { resposta33('Registrar assim mesmo'); await assenta35(); }
+    ok('Corrigir compra: numa nota com vários itens no boleto, o boleto muda só a diferença', cs.length === 2 && bl.valor === 195 && arred((noBanco('contas', bl.id) || {}).valor, 2) === 205, { cs: cs.map(x => [x.id, x.valor]), bl, agora: noBanco('contas', bl.id) });
+    // o boleto pago não muda
+    pagarConta(byId('contas', conta.id)); novoGrupo(); await pausa(150); await assenta35(); limparAvisos();
+    cadCorrigirCompra(c.id); campo37('valor', '95'); if (campoDoForm($('#modal form'), 'precoKg')) campo37('precoKg', '98');
+    await enviar37();
+    if (pergunta33()) { resposta33('Registrar assim mesmo'); await assenta35(); }
+    ok('Corrigir compra: o boleto já pago não muda, e o aviso manda acertar em Contas', (noBanco('contas', conta.id) || {}).valor === 89 && noBanco('compras', c.id).valor === 95 && avisos32().some(t => /O boleto dela já foi pago: acerte o valor em Contas/.test(t)),
+      { conta: noBanco('contas', conta.id), avisos: avisos32() });
+  });
+
+  /* ---- A última marca de quem fez ---- */
+  await tenta(['Marca de quem fez: iniciar, concluir, registrar a falha, a compra e o pedido e pagar a conta guardam a pessoa deste acesso e o carimbo da ação no próprio registro, na mesma gravação da ação (nenhum grupo a mais)',
+    'Marca de quem fez: sem pessoa ligada ao acesso, nenhuma marca (nem campo vazio)',
+    'Marca de quem fez: voltar a ordem para a fila e desfazer o pagamento tiram a marca; uma marca com outro carimbo (uma aba antiga refez a ação sem marcar) não mostra nome'], async () => {
+    ord37('e7-o1', 'e7-chave', 4, 801); ord37('e7-o2', 'e7-chave', 2, 802);
+    await pausa(200); await assenta35();
+    const grupos = fn => { novoGrupo(); const s0 = seqGrupo; const r = fn(); novoGrupo(); return [seqGrupo - s0, r]; };
+    const [gi] = grupos(() => iniciarOrdem(byId('ordens', 'e7-o1')));
+    const oi = copia(byId('ordens', 'e7-o1'));
+    const [gc] = grupos(() => concluirOrdem(byId('ordens', 'e7-o1')));
+    const oc = copia(byId('ordens', 'e7-o1'));
+    const [gf, fa] = grupos(() => registrarFalha({ produtoId: 'e7-chave', filamentoId: 'e7-preto', gramas: 12, motivo: 'Entupimento' }));
+    const [gk, cp] = grupos(() => registrarCompra({ id: 'e7-c-marca', filamentoId: 'e7-preto', fornecedorId: 'e7-fo', pesoG: 1000, valor: 104 }));
+    const [gv, ve] = grupos(() => registrarVenda({ canalId: 'direta', itens: [{ produtoId: 'e7-vaso', qtd: 2, precoUnit: 30 }] }));
+    const [gp] = grupos(() => pagarConta(byId('contas', 'e7-luz')));
+    await pausa(200); await assenta35();
+    const m = (r, campo, em) => !!r && !!r[campo] && r[campo].p === 'pe-elis' && r[campo].em === em;
+    const bOi = noBanco('ordens', 'e7-o1'), bFa = noBanco('falhas', fa.id), bCp = noBanco('compras', cp.id), bVe = noBanco('vendas', ve.id), bCt = noBanco('contas', 'e7-luz');
+    ok('Marca de quem fez: iniciar, concluir, registrar a falha, a compra e o pedido e pagar a conta guardam a pessoa deste acesso e o carimbo da ação no próprio registro, na mesma gravação da ação (nenhum grupo a mais)',
+      [gi, gc, gf, gk, gv, gp].every(n => n === 1) && m(oi, 'inicioPor', oi.inicio) && m(oc, 'fimPor', oc.fimImpressaoEm) && m(bOi, 'inicioPor', bOi.inicio) && m(bOi, 'fimPor', bOi.fimImpressaoEm) &&
+      m(bFa, 'criadoPor', bFa.criadoEm) && m(bCp, 'criadoPor', bCp.criadoEm) && m(bVe, 'criadoPor', bVe.criadoEm) && m(bCt, 'pagoPor', bCt.pagoEm), { grupos: [gi, gc, gf, gk, gv, gp], oi: oi.inicioPor, bFa: bFa && bFa.criadoPor, bCt: bCt && bCt.pagoPor });
+    EU.id = 'acesso-sem-pessoa';
+    let sem = null;
+    try {
+      iniciarOrdem(byId('ordens', 'e7-o2')); novoGrupo();
+      const f2 = registrarFalha({ produtoId: 'e7-chave', filamentoId: 'e7-preto', gramas: 5, motivo: 'Outro' }); novoGrupo();
+      await pausa(200); await assenta35();
+      sem = [noBanco('ordens', 'e7-o2'), noBanco('falhas', f2.id), quemUsaId()];
+    } finally { EU.id = euAntes37; }
+    ok('Marca de quem fez: sem pessoa ligada ao acesso, nenhuma marca (nem campo vazio)', !!sem && !('inicioPor' in sem[0]) && !('criadoPor' in sem[1]) && sem[0].status === 'imprimindo' && sem[2] === '' && quemUsaId() === 'pe-elis', sem);
+    reabrirOrdem(byId('ordens', 'e7-o1'), 'fila'); novoGrupo();
+    desfazerPagamento(byId('contas', 'e7-luz')); novoGrupo();
+    await pausa(200); await assenta35();
+    const r1 = noBanco('ordens', 'e7-o1'), r2 = noBanco('contas', 'e7-luz');
+    ok('Marca de quem fez: voltar a ordem para a fila e desfazer o pagamento tiram a marca; uma marca com outro carimbo (uma aba antiga refez a ação sem marcar) não mostra nome',
+      !('inicioPor' in r1) && !('fimPor' in r1) && !('pagoPor' in r2) && nomeDaMarca({ p: 'pe-elis', em: 'a' }, 'a') === 'Elis' && nomeDaMarca({ p: 'pe-elis', em: 'a' }, 'b') === '' && nomeDaMarca(null, 'a') === '' &&
+      nomeDaMarca({ p: 'pe-sumida', em: 'a' }, 'a') === '', { r1, r2 });
+  });
+  await tenta(['Marca de quem fez na tela: "iniciada por Elis, 14h10" no bloco Na impressora, "concluída por" nas concluídas, "impressa por" no acabamento, "por Elis" na compra, na falha e no pedido, e "paga em ... por Elis" na conta',
+    'Marca de quem fez na tela: o registro sem marca (antigo, ou de quem não tem pessoa ligada) não mostra nome nenhum'], async () => {
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });
+    ord37('e7-o3', 'e7-chave', 3, 803);
+    prod37('e7-noel', 'Noel E7', 2, [['e7-branco', 20]], 1); put('produtos', { ...byId('produtos', 'e7-noel'), acabamento: true, etapasAcabamento: 'pintar' });
+    ord37('e7-o4', 'e7-noel', 1, 804);
+    await pausa(200); await assenta35();
+    iniciarOrdem(byId('ordens', 'e7-o4')); novoGrupo(); concluirOrdem(byId('ordens', 'e7-o4')); novoGrupo();     // vai para o acabamento
+    iniciarOrdem(byId('ordens', 'e7-o3')); novoGrupo();
+    pagarConta(byId('contas', 'e7-net')); novoGrupo();
+    await pausa(200); await assenta35();
+    await tela35('producao');
+    const blocoTxt = txt35($('#op-imp .op-por')), acab = txt35($('#op-emacab')), feitas = txt35($('#op-feitas'));
+    await tela35('compras'); const compra = txt35(linhaNaTela37('e7-c-marca'));
+    await tela35('falhas'); const falhas = txt35($('#op-falhas'));
+    await tela35('vendas'); const vendas = txt35($('#comPainelMes'));
+    ctaAba = 'pagas'; await tela35('contas'); const contas = txt35($('#main .panel:last-child')); ctaAba = 'pagar';
+    ok('Marca de quem fez na tela: "iniciada por Elis, 14h10" no bloco Na impressora, "concluída por" nas concluídas, "impressa por" no acabamento, "por Elis" na compra, na falha e no pedido, e "paga em ... por Elis" na conta',
+      /^iniciada por Elis, \d{1,2}h\d{2}$/.test(blocoTxt) && /impressa por Elis/.test(acab) && /concluída por Elis/.test(feitas) && /por Elis/.test(compra) && /por Elis/.test(falhas) && /por Elis/.test(vendas) && /paga em \d\d\/\d\d\/\d{4} por Elis/.test(contas),
+      { blocoTxt, acab: acab.slice(0, 160), compra, contas: contas.slice(0, 200) });
+    // uma ordem antiga (sem marca) imprimindo, e uma compra sem marca
+    concluirOrdem(byId('ordens', 'e7-o3')); novoGrupo();
+    ord37('e7-o5', 'e7-chave', 1, 805, { status: 'imprimindo', inicio: ha(30) });
+    put('compras', { id: 'e7-c-semmarca', data: hoje(), filamentoId: 'e7-preto', fornecedorId: 'e7-fo', pesoG: 1000, valor: 104, precoKg: 104, obs: '', criadoEm: ha(10) });
+    await pausa(200); await assenta35();
+    await tela35('producao'); const semBloco = !$('#op-imp .op-por') && !!$('#op-imp');
+    await tela35('compras'); const semCompra = !/por /.test(txt35(linhaNaTela37('e7-c-semmarca')).replace(/\d+,\d+\/kg/g, ''));
+    ok('Marca de quem fez na tela: o registro sem marca (antigo, ou de quem não tem pessoa ligada) não mostra nome nenhum', semBloco && semCompra && /^iniciada por Elis/.test(blocoTxt), { semBloco, semCompra });
+    concluirOrdem(byId('ordens', 'e7-o5')); novoGrupo(); await pausa(150); await assenta35();
+  });
+
+  /* ---- O aviso do que chega do outro aparelho ---- */
+  await tenta(['Aviso de chegada: o outro aparelho iniciou uma ordem (chegou pelo canal ao vivo): "Mateus iniciou 4× Chaveiro E7."',
+    'Aviso de chegada: várias mudanças do outro aparelho que chegam juntas viram um aviso só ("Mateus concluiu ... e iniciou ...")',
+    'Aviso de chegada: compra, venda, falha, conta paga e uma parte pronta do outro aparelho também avisam, com o nome',
+    'Aviso de chegada: nada para o que chega na conferência (sem ser ao vivo), para registro sem marca (antigo, ou de quem não tem pessoa ligada), para marca de outro carimbo nem para o eco do que este aparelho gravou'], async () => {
+    ord37('e7-m1', 'e7-chave', 4, 811); ord37('e7-m2', 'e7-vaso', 2, 812); ord37('e7-m3', 'e7-lua', 1, 813); ord37('e7-m4', 'e7-lua', 2, 814);
+    await pausa(200); await assenta35(); await tela35('painel'); limparAvisos();
+    const mateus = em => ({ p: 'pe-mateus', em });
+    const chega = async (ops, espera = 950) => { doOutro37(ops, false); ops.forEach(op => aoVivo37(op.c, op.i)); await pausa(espera); };
+    let em = agoraISO();
+    await chega([{ c: 'ordens', i: 'e7-m1', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: em, inicioPor: mateus(em) } }] }]);
+    const a1 = avisos32();
+    ok('Aviso de chegada: o outro aparelho iniciou uma ordem (chegou pelo canal ao vivo): "Mateus iniciou 4× Chaveiro E7."', a1.includes('Mateus iniciou 4× Chaveiro E7.'), a1);
+    limparAvisos();
+    const em2 = agoraISO(), em3 = new Date(Date.now() + 1).toISOString();
+    await chega([{ c: 'ordens', i: 'e7-m1', t: 'mudar', p: [{ s: { status: 'concluido', fimImpressao: hoje(), fimImpressaoEm: em2, fimPor: mateus(em2), fim: hoje(), fimEm: em2 } }] },
+      { c: 'ordens', i: 'e7-m2', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: em3, inicioPor: mateus(em3) } }] }]);
+    const a2 = avisos32();
+    ok('Aviso de chegada: várias mudanças do outro aparelho que chegam juntas viram um aviso só ("Mateus concluiu ... e iniciou ...")', a2.length === 1 && a2[0] === 'Mateus concluiu 4× Chaveiro E7 e iniciou 2× Vaso E7.', a2);
+    limparAvisos();
+    const eventos = [];
+    em = agoraISO();
+    await chega([{ c: 'compras', i: 'e7-c-m', t: 'novo', d: { data: hoje(), filamentoId: 'e7-azul', fornecedorId: 'e7-fo', pesoG: 1000, valor: 99, precoKg: 99, obs: '', criadoEm: em, criadoPor: mateus(em) } }]);
+    eventos.push(avisos32().join(' | ')); limparAvisos(); em = agoraISO();
+    await chega([{ c: 'vendas', i: 'e7-v-m', t: 'novo', d: { numero: 900, data: hoje(), canalId: 'direta', canalNome: 'Instagram / WhatsApp', clienteId: '', obs: '', orcamentoId: '', itens: [{ produtoId: 'e7-vaso', produtoNome: 'Vaso E7', qtd: 2, precoUnit: 30, custoUnit: 5, bruto: 60, taxa: 0, imposto: 3.6, frete: 0, custo: 10, lucro: 46.4 }], devolucoes: [], qtd: 2, bruto: 60, lucro: 46.4, criadoEm: em, criadoPor: mateus(em) } }]);
+    eventos.push(avisos32().join(' | ')); limparAvisos(); em = agoraISO();
+    await chega([{ c: 'falhas', i: 'e7-f-m', t: 'novo', d: { data: hoje(), produtoId: 'e7-vaso', filamentoId: 'e7-azul', gramas: 95, motivo: 'Entupimento', obs: '', custo: 9.4, criadoEm: em, criadoPor: mateus(em) } }]);
+    eventos.push(avisos32().join(' | ')); limparAvisos();
+    await chega([{ c: 'contas', i: 'e7-agua', t: 'mudar', p: [{ s: { pagoEm: hoje(), valorPago: 80, pagoPor: mateus(hoje()) } }] }]);
+    eventos.push(avisos32().join(' | ')); limparAvisos(); em = agoraISO();
+    await chega([{ c: 'ordens', i: 'e7-parte-m', t: 'novo', d: { produtoId: 'e7-chave', qtd: 5, status: 'concluido', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: em, ordem: 9e12, inicio: ha(60), fimImpressao: hoje(), fimImpressaoEm: em, fimPor: mateus(em), fim: hoje(), fimEm: em, consumo: [] } }]);
+    eventos.push(avisos32().join(' | ')); limparAvisos();
+    ok('Aviso de chegada: compra, venda, falha, conta paga e uma parte pronta do outro aparelho também avisam, com o nome',
+      eventos[0] === 'Mateus registrou a compra de 1 kg de PLA Azul E7.' && eventos[1] === 'Mateus vendeu 2× Vaso E7.' && eventos[2] === 'Mateus registrou uma falha: 95 g de PLA Azul E7.' &&
+      eventos[3] === 'Mateus pagou Água E7.' && eventos[4] === 'Mateus registrou uma parte pronta: 5× Chaveiro E7.', eventos);
+    // o que não avisa: a conferência (não ao vivo), sem marca, marca de outro carimbo e o eco do que este aparelho gravou
+    em = agoraISO();
+    doOutro37([{ c: 'ordens', i: 'e7-m3', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: em, inicioPor: mateus(em) } }] }]);   // chega pela conferência
+    await chega([{ c: 'ordens', i: 'e7-m4', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: agoraISO() } }] }], 200);          // sem marca
+    await chega([{ c: 'contas', i: 'e7-net', t: 'mudar', p: [{ s: { obs: 'mexida' } }] }], 200);                                      // outra mudança, nada principal
+    ord37('e7-m5', 'e7-chave', 1, 815); await pausa(150); await assenta35();
+    await chega([{ c: 'ordens', i: 'e7-m5', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: agoraISO(), inicioPor: mateus('outro-carimbo') } }] }], 200);   // outro carimbo
+    ord37('e7-m6', 'e7-chave', 1, 816); await pausa(150); await assenta35();
+    iniciarOrdem(byId('ordens', 'e7-m6')); novoGrupo(); await pausa(150); await assenta35();
+    aoVivo37('ordens', 'e7-m6');                                                                                                           // o eco do que este aparelho gravou
+    await pausa(950);
+    const nenhum = avisos32().filter(t => /^(Mateus|Elis) /.test(t));
+    em = agoraISO();
+    ord37('e7-m7', 'e7-chave', 2, 817); await pausa(150); await assenta35();
+    await chega([{ c: 'ordens', i: 'e7-m7', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: em, inicioPor: mateus(em) } }] }]);   // e este, sim
+    const depois = avisos32().filter(t => /^(Mateus|Elis) /.test(t));
+    ok('Aviso de chegada: nada para o que chega na conferência (sem ser ao vivo), para registro sem marca (antigo, ou de quem não tem pessoa ligada), para marca de outro carimbo nem para o eco do que este aparelho gravou',
+      !nenhum.length && depois.length === 1 && depois[0] === 'Mateus iniciou 2× Chaveiro E7.', { nenhum, depois });
+    limparAvisos();
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); }); await pausa(150); await assenta35();
+  });
+
+  /* ---- A janela volta com o que foi digitado ---- */
+  await tenta(['Janela que volta: a ordem editada aqui e mudada no outro aparelho pouco antes (e este não sabia): nada entra, e a janela abre de novo com o que foi digitado por cima do que o outro mudou, com o aviso',
+    'Janela que volta: salvando de novo, entra o que foi digitado aqui e continua o que o outro mudou (o campo que a pessoa não tocou não volta ao valor de antes)'], async () => {
+    ord37('e7-j1', 'e7-vaso', 2, 821, { obs: 'antes' }); await pausa(200); await assenta35(); await tela35('producao'); limparAvisos();
+    opEditarOrdem('e7-j1'); campo37('qtd', 3);
+    doOutro37([{ c: 'ordens', i: 'e7-j1', t: 'mudar', p: [{ s: { obs: 'do outro', prazo: addDias(hoje(), 3) } }] }], false);
+    const antes = bancoTexto();
+    await enviar37();
+    const r = { aberta: titulo35(), q: valor37('qtd'), obs: valor37('obs'), prazo: valor37('prazo'), nota: txt35($('#modal .form-voltou')), avisos: avisos32() };
+    ok('Janela que volta: a ordem editada aqui e mudada no outro aparelho pouco antes (e este não sabia): nada entra, e a janela abre de novo com o que foi digitado por cima do que o outro mudou, com o aviso',
+      bancoTexto() === antes && r.aberta === 'Editar ordem de produção' && r.q === '3' && r.obs === 'do outro' && r.prazo === addDias(hoje(), 3) &&
+      /^Outro aparelho mudou a ordem de produção de 2× Vaso E7 pouco antes\. Esta alteração não foi gravada: a janela voltou com o que você digitou/.test(r.nota), r);
+    await enviar37();
+    const o = noBanco('ordens', 'e7-j1');
+    ok('Janela que volta: salvando de novo, entra o que foi digitado aqui e continua o que o outro mudou (o campo que a pessoa não tocou não volta ao valor de antes)', o.qtd === 3 && o.obs === 'do outro' && o.prazo === addDias(hoje(), 3) && !$('#modal.open'), o);
+  });
+  await tenta(['Janela que volta: também a conta, o orçamento e a devolução de um pedido (janelas de editar), e o Acertar estoque recusado pelo banco (com o número digitado)'], async () => {
+    limparAvisos();
+    conta37('e7-j-ct', 'Aluguel E7', 650); put('orcamentos', { id: 'e7-j-orc', numero: 700, data: hoje(), validade: addDias(hoje(), 7), clienteId: '', clienteNome: 'Cliente E7', prazo: '', pagamento: '', itens: [{ produtoId: 'e7-vaso', descricao: 'Vaso E7', qtd: 2, precoUnit: 30 }], desconto: 0, sinalPct: 0, status: 'aberto', obs: '', ordensGeradas: false });
+    const v = registrarVenda({ canalId: 'direta', itens: [{ produtoId: 'e7-lua', qtd: 3, precoUnit: 30 }] }); novoGrupo();
+    await pausa(250); await assenta35(); await tela35('contas');
+    const res = {};
+    ctaEditar('e7-j-ct'); campo37('valor', '700');
+    doOutro37([{ c: 'contas', i: 'e7-j-ct', t: 'mudar', p: [{ s: { vencimento: addDias(hoje(), 5) } }] }], false);
+    await enviar37(); res.conta = [titulo35(), valor37('valor'), valor37('vencimento')]; fechar35();
+    comEditarOrcamento('e7-j-orc'); campo37('desconto', '5');
+    doOutro37([{ c: 'orcamentos', i: 'e7-j-orc', t: 'mudar', p: [{ s: { obs: 'mexido lá' } }] }], false);
+    await enviar37(); res.orc = [titulo35(), valor37('desconto'), valor37('obs')]; fechar35();
+    comNovaDevolucao(v.id); campo37('qtd', '2');
+    doOutro37([{ c: 'vendas', i: v.id, t: 'mudar', p: [{ s: { obs: 'mexido lá' } }] }], false);
+    await enviar37(); res.dev = [titulo35(), valor37('qtd')]; fechar35();
+    await tela35('vendas');
+    cadAcertar('prod', 'e7-vaso'); const n0 = noBanco('produtos', 'e7-vaso').estoque; campo37('novo', String(n0 + 4));
+    doOutro37([{ c: 'produtos', i: 'e7-vaso', t: 'mudar', p: [{ a: { estoque: -1 } }] }], false);
+    await enviar37(); res.acertar = [titulo35(), valor37('novo'), txt35($('#modal .cad-cab')), noBanco('produtos', 'e7-vaso').estoque === n0 - 1]; fechar35();
+    ok('Janela que volta: também a conta, o orçamento e a devolução de um pedido (janelas de editar), e o Acertar estoque recusado pelo banco (com o número digitado)',
+      res.conta[0] === 'Editar conta a pagar' && res.conta[1] === '700' && res.conta[2] === addDias(hoje(), 5) && res.orc[0] === 'Orçamento nº 700' && res.orc[1] === '5' && res.orc[2] === 'mexido lá' &&
+      /^Devolução/.test(res.dev[0]) && res.dev[1] === '2' && res.acertar[0] === 'Acertar estoque' && res.acertar[1] === String(n0 + 4) && res.acertar[2].includes('no sistema: ' + cadPlural(n0 - 1, 'peça', 'peças')) && res.acertar[3], res);
+  });
+  // (correções da revisão: o aviso da janela que voltou fica dentro dela; com outra janela aberta, a de antes volta sozinha quando ela fecha,
+  // em vez do botão Abrir de 8 s que se perdia)
+  await tenta(['Janela que volta: o Uma parte recusado pelo banco (o outro mexeu na ordem) abre de novo com as quantidades digitadas, e o aviso diz que nada entrou e que a janela voltou',
+    'Janela que volta: com outra janela aberta quando a recusa chega, ela não é fechada, e a de antes volta sozinha com o que foi digitado quando ela fecha'], async () => {
+    ord37('e7-j2', 'e7-chave', 6, 822, { status: 'imprimindo', inicio: ha(100) }); await pausa(200); await assenta35(); await tela35('producao'); limparAvisos();
+    opUmaParte('e7-j2'); campo37('boas', 2); opPartePasso('ruins', 1);
+    doOutro37([{ c: 'ordens', i: 'e7-j2', t: 'mudar', p: [{ s: { obs: 'mexida no outro' } }] }], false);
+    const antes = bancoTexto();
+    await enviar37();
+    const r = { aberta: titulo35(), b: valor37('boas'), ru: valor37('ruins'), motivo: !$('#op-parte-motivo').hidden, nota: txt35($('#modal .form-voltou')) };
+    ok('Janela que volta: o Uma parte recusado pelo banco (o outro mexeu na ordem) abre de novo com as quantidades digitadas, e o aviso diz que nada entrou e que a janela voltou',
+      bancoTexto() === antes && r.aberta === 'Uma parte: 6× Chaveiro E7' && r.b === '2' && r.ru === '1' && r.motivo && /pouco antes\. Nada foi gravado: nem as peças nem a falha\. A janela voltou com o que você digitou/.test(r.nota), r);
+    fechar35(); limparAvisos();
+    ord37('e7-j3', 'e7-vaso', 2, 823, { obs: 'antes' }); await pausa(200); await assenta35();
+    opEditarOrdem('e7-j3'); campo37('obs', 'digitado aqui');
+    doOutro37([{ c: 'ordens', i: 'e7-j3', t: 'mudar', p: [{ s: { qtd: 4 } }] }], false);
+    $('#modal form').requestSubmit();
+    cadEditarFornecedor('e7-fo');                                         // outra janela, aberta antes da resposta
+    await pausa(80); await assenta35(); await pausa(150);
+    const outra = titulo35(), espera = avisos32().some(t => /Quando você fechar esta janela, a outra volta com o que você digitou/.test(t));
+    fechar35();
+    await pausa(150);
+    ok('Janela que volta: com outra janela aberta quando a recusa chega, ela não é fechada, e a de antes volta sozinha com o que foi digitado quando ela fecha',
+      outra === 'Editar fornecedor' && espera && titulo35() === 'Editar ordem de produção' && valor37('obs') === 'digitado aqui' && valor37('qtd') === '4', { outra, espera, t: titulo35(), obs: valor37('obs') });
+    fechar35(); limparAvisos();
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); }); await pausa(150); await assenta35();
+  });
+
+  /* ---- As outras listas em cartões no celular (a estrutura; o tamanho em 390 e 360 px fica para t-etapa6.mjs) ---- */
+  await tenta(['As outras listas em cartões no celular: Produtos, Pedidos, Clientes, Orçamentos, Contas, Compras, Fornecedores, Falhas e a Manutenção usam a tabela que vira cartões, e no computador continuam tabelas, com o cabeçalho'], async () => {
+    put('clientes', { id: 'e7-cli', nome: 'Padaria E7', telefone: '', email: '', cidade: '', obs: '' });
+    put('manutItens', { id: 'e7-mi', nome: 'Bico E7', intervaloH: 100, ultimaH: horimetro() - 10 }); registrarManutencao({ itemId: 'e7-mi', data: hoje(), custo: 12 }); novoGrupo();
+    await pausa(200); await assenta35();
+    const telas = { produtos: 1, vendas: 1, clientes: 1, orcamentos: 1, contas: 1, compras: 2, falhas: 1, manutencao: 2 }, r = {};
+    for (const [t, n] of Object.entries(telas)) {
+      await tela35(t);
+      const cs = $$('#main .scroll.cartoes');
+      r[t] = cs.length >= n && cs.every(s => getComputedStyle(s.querySelector('table')).display === 'table' && getComputedStyle(s.querySelector('thead')).display !== 'none' && !!s.querySelector('tbody tr td.k-b'));
+    }
+    ok('As outras listas em cartões no celular: Produtos, Pedidos, Clientes, Orçamentos, Contas, Compras, Fornecedores, Falhas e a Manutenção usam a tabela que vira cartões, e no computador continuam tabelas, com o cabeçalho', Object.values(r).every(Boolean), r);
+  });
+
+  /* ---- Mais de uma impressora ---- */
+  await tenta(['Impressoras: o padrão é 1 (Configuração geral), e com 1 a previsão da fila é igual à da versão 21 em 300 filas sorteadas (as que imprimem e as da fila, com e sem tempo, com o início no passado e no futuro)'], async () => {
+    // a filaProducao da versão 21, copiada como era
+    const filaV21 = () => {
+      const ativos = S.ordens.filter(ORDEM_ATIVA);
+      const peso = o => (o.status === 'imprimindo' ? 0 : 1);
+      ativos.sort((a, b) => peso(a) - peso(b) || num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || '')));
+      let t = Date.now();
+      return ativos.map(o => {
+        const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
+        let ini = t;
+        if (o.status === 'imprimindo' && o.inicio) ini = Math.min(t, Date.parse(o.inicio) || t);
+        const fim = Math.max(ini + horas * 36e5, o.status === 'imprimindo' ? Date.now() : ini);
+        t = Math.max(t, fim);
+        return { o, p, horas, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo };
+      });
+    };
+    const ords0 = S.ordens, prods0 = S.produtos, agora0 = Date.now, T = Date.now(), difs = [];
+    const padrao = CONFIG_PADRAO.impressoras === 1 && numImpressoras() === 1;
+    try {
+      Date.now = () => T;
+      for (let k = 0; k < 300; k++) {
+        S.produtos = Array.from({ length: 4 }, (_, i) => ({ id: 'rp' + i, nome: 'P' + i, horas: [0, 0.5, 2, 7.3][(k + i) % 4] * (1 + (k % 3)) }));
+        S.ordens = Array.from({ length: 1 + k % 9 }, (_, i) => {
+          const imp = i < k % 3;
+          return { id: 'ro' + i, produtoId: 'rp' + ((k * 7 + i) % 5), qtd: 1 + (k + i) % 6, status: imp ? 'imprimindo' : i % 7 === 6 ? 'concluido' : 'fila', ordem: (k * 13 + i * 31) % 50,
+            criadoEm: new Date(T - i * 1000).toISOString(), inicio: imp ? new Date(T - ((k + i) % 11) * 36e5 + (i === 2 ? 3600e3 : 0)).toISOString() : '', prazo: i % 3 ? addDias(hoje(), (k + i) % 5 - 1) : '',
+            ...(k % 4 === 0 && imp ? { impressora: 1 + i % 2 } : {}) };
+        });
+        const a = JSON.stringify(filaV21().map(x => [x.o.id, +x.inicio, +x.fim, x.prazo, x.estouraPrazo])), b = JSON.stringify(filaProducao().map(x => [x.o.id, +x.inicio, +x.fim, x.prazo, x.estouraPrazo]));
+        if (a !== b) difs.push({ k, a, b });
+      }
+    } finally { Date.now = agora0; S.ordens = ords0; S.produtos = prods0; }
+    ok('Impressoras: o padrão é 1 (Configuração geral), e com 1 a previsão da fila é igual à da versão 21 em 300 filas sorteadas (as que imprimem e as da fila, com e sem tempo, com o início no passado e no futuro)', padrao && !difs.length, { padrao, difs: difs.slice(0, 2) });
+  });
+  await tenta(['Impressoras: a Configuração geral guarda o número (meta/config: vale para os dois aparelhos)',
+    'Impressoras: com 2, a previsão divide a fila entre as impressoras (a próxima que fica livre pega a próxima ordem da fila), e a ordem sem impressora (todas as de antes) conta como da impressora 1',
+    'Impressoras: com 2, o bloco Na impressora tem um cartão por impressora (no Painel e na Produção)',
+    'Impressoras: com 2, a ordem inicia sem a pergunta na impressora livre, guardando qual é, e com as duas ocupadas pergunta "As impressoras estão ocupadas"',
+    'Impressoras: com 2, "Concluir e iniciar a próxima" inicia a próxima na mesma impressora, e "Passar para a impressora 1" muda a ordem de impressora (com Desfazer)',
+    'Impressoras: com 2, o Uma parte que continua e o Falhou que imprime de novo ficam na mesma impressora'], async () => {
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });
+    await pausa(150); await assenta35();
+    await tela35('config');
+    const sel = $('#main form select[name="impressoras"]');
+    sel.value = '2'; sel.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#main form').requestSubmit(); await pausa(150); await assenta35();
+    const meta = noBanco('meta', 'config') || {};
+    ok('Impressoras: a Configuração geral guarda o número (meta/config: vale para os dois aparelhos)', meta.impressoras === 2 && S.config.impressoras === 2 && numImpressoras() === 2, meta.impressoras);
+    S.ordens.filter(o => ORDEM_ATIVA(o)).forEach(o => { rm('ordens', o.id); novoGrupo(); });
+    ord37('e7-i0', 'e7-lua', 1, 830, { status: 'imprimindo', inicio: ha(60) });              // de antes: sem impressora (a 1); faltam 2 h
+    ord37('e7-i1', 'e7-vaso', 1, 831); ord37('e7-i2', 'e7-chave', 4, 832); ord37('e7-i3', 'e7-lua', 1, 833);
+    await pausa(200); await assenta35();
+    const T = Date.now(), fila = filaProducao(), de = id => fila.find(x => x.o.id === id) || {}, perto = (x, h) => Math.abs(+x.fim - (T + h * 36e5)) < 5000;
+    ok('Impressoras: com 2, a previsão divide a fila entre as impressoras (a próxima que fica livre pega a próxima ordem da fila), e a ordem sem impressora (todas as de antes) conta como da impressora 1',
+      de('e7-i0').imp === 1 && perto(de('e7-i0'), 2) && de('e7-i1').imp === 2 && perto(de('e7-i1'), 2) && de('e7-i2').imp === 1 && perto(de('e7-i2'), 4) && de('e7-i3').imp === 2 && perto(de('e7-i3'), 5) && impressoraDe(byId('ordens', 'e7-i0')) === 1,
+      fila.map(x => [x.o.id, x.imp, Math.round((+x.fim - T) / 36e5 * 100) / 100]));
+    await tela35('painel'); const pPainel = [txt35($('#op-imp .op-rot')), txt35($('#op-imp-2 .op-rot'))];
+    await tela35('producao'); const pProd = [txt35($('#op-imp .op-rot')), txt35($('#op-imp-2 .op-rot')), txt35($('#op-imp-2 .op-nome'))];
+    ok('Impressoras: com 2, o bloco Na impressora tem um cartão por impressora (no Painel e na Produção)', pPainel.join('|') === 'Impressora 1|Impressora 2 livre' && pProd.join('|') === 'Impressora 1|Impressora 2 livre|1× Vaso E7', { pPainel, pProd });
+    limparAvisos();
+    $('#op-imp-2 .op-btn').click(); await pausa(150); await assenta35();
+    const i1 = noBanco('ordens', 'e7-i1'), semPergunta = !pergunta33();
+    opIniciar('e7-i2'); await pausa(100);
+    const pq = pergunta33();
+    if (pq) resposta33('Cancelar');
+    ok('Impressoras: com 2, a ordem inicia sem a pergunta na impressora livre, guardando qual é, e com as duas ocupadas pergunta "As impressoras estão ocupadas"',
+      semPergunta && i1.status === 'imprimindo' && i1.impressora === 2 && !!pq && pq.titulo === 'As impressoras estão ocupadas' && /^Concluir /.test(pq.botoes[0]) && pq.botoes[pq.botoes.length - 1] === 'Cancelar' && noBanco('ordens', 'e7-i2').status === 'fila', { i1, pq });
+    opConcluirEIniciar('e7-i1', 'e7-i2', true); await pausa(150); await assenta35();
+    const i2 = noBanco('ordens', 'e7-i2');
+    concluirOrdem(byId('ordens', 'e7-i0')); novoGrupo(); await pausa(150); await assenta35(); limparAvisos();
+    opPassarImpressora('e7-i2', 1); await pausa(150); await assenta35();
+    const passou = noBanco('ordens', 'e7-i2').impressora;
+    desfazer33(); await pausa(150); await assenta35();
+    ok('Impressoras: com 2, "Concluir e iniciar a próxima" inicia a próxima na mesma impressora, e "Passar para a impressora 1" muda a ordem de impressora (com Desfazer)',
+      noBanco('ordens', 'e7-i1').status === 'concluido' && i2.status === 'imprimindo' && i2.impressora === 2 && passou === 1 && noBanco('ordens', 'e7-i2').impressora === 2, { i2, passou, depois: noBanco('ordens', 'e7-i2').impressora });
+    // Uma parte (o resto continua) e Falhou (imprime de novo): na impressora 2
+    opUmaParte('e7-i2'); campo37('boas', 1);
+    await enviar37();
+    const parte = noBanco('ordens', 'e7-i2');
+    opFalhou('e7-i2'); chip33('Entupimento');
+    await enviar37();
+    const falhou = noBanco('ordens', 'e7-i2');
+    ok('Impressoras: com 2, o Uma parte que continua e o Falhou que imprime de novo ficam na mesma impressora', parte.status === 'imprimindo' && parte.qtd === 3 && parte.impressora === 2 && falhou.status === 'imprimindo' && falhou.impressora === 2 && falhou.inicio !== parte.inicio,
+      { parte, falhou });
+  });
+  await tenta(['Impressoras: duas ordens que ficaram na mesma impressora (os dois aparelhos iniciaram ao mesmo tempo) avisam, e o cartão da impressora mostra as duas com "Passar para a impressora" livre'], async () => {
+    S.config.impressoras = 3; saveMeta('config'); novoGrupo();
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });
+    ord37('e7-d0', 'e7-lua', 1, 840, { status: 'imprimindo', inicio: ha(30), impressora: 1 }); ord37('e7-d1', 'e7-vaso', 1, 841); ord37('e7-d2', 'e7-vaso', 2, 842);
+    await pausa(200); await assenta35(); await tela35('producao'); limparAvisos();
+    opIniciar('e7-d1'); await pausa(150); await assenta35();                                     // aqui: a primeira livre, a 2
+    const em = agoraISO();
+    doOutro37([{ c: 'ordens', i: 'e7-d2', t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: em, impressora: 2, inicioPor: { p: 'pe-mateus', em } } }] }], false);
+    aoVivo37('ordens', 'e7-d2'); await pausa(950);
+    const av = avisos32(), card = $('#op-imp-2'), txt = txt35(card);
+    ok('Impressoras: duas ordens que ficaram na mesma impressora (os dois aparelhos iniciaram ao mesmo tempo) avisam, e o cartão da impressora mostra as duas com "Passar para a impressora" livre',
+      noBanco('ordens', 'e7-d1').impressora === 2 && av.some(t => /^A impressora 2 ficou com 2 ordens imprimindo .*Passe uma para a impressora 3/.test(t)) && !!card && !!$('.op-dupla', card) && /Passar para a impressora 3/.test(txt), { av, txt: txt.slice(0, 300) });
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });
+    S.config.impressoras = 1; saveMeta('config'); novoGrupo();
+    await pausa(200); await assenta35(); limparAvisos();
+  });
+  // 37b. correções da revisão da etapa 6: a lista que os dois mudaram volta como está agora (o item do outro não some), o campo que os dois
+  // mudaram diz o que o outro pôs, o Corrigir que pede o preço volta com o preço de agora, Uma parte e devolução que o outro já registrou
+  // não voltam preenchidas (nada em dobro), as gramas do Falhou voltam pelo filamento, a janela aberta sobre uma gravação daqui recusada
+  // depois volta em vez de sumir, a janela que espera a outra fechar volta sozinha, o aviso fica dentro da janela (sem o vermelho por cima),
+  // o aviso com o nome também quando chega com uma gravação daqui em voo, a média do preço exata como a do banco, o Corrigir não tira o
+  // Desfazer de outra ação, os textos (impressora dupla, dica da compra antiga, manutenção com várias impressoras) e salvar o Corrigir sem
+  // mudar nada não grava.
+  fil37('e7b-fil', 'PLA Teste E7b', 100, 5000);
+  prod37('e7b-prod', 'Peça E7b', 0, [['e7b-fil', 10]], 1);
+  await pausa(200); await assenta35();
+  let o37b = 950;
+  const entra37b = (id, extra = {}) => ord37(id, 'e7b-prod', extra.qtd || 2, ++o37b, extra);
+
+  await tenta(['Janela que volta (correção): a lista que os dois mudaram (os itens do orçamento) volta como está agora, com o aviso para refazer nela a mudança, e salvando de novo o item que o outro acrescentou fica'], async () => {
+    put('orcamentos', { id: 'e7b-orc', numero: 771, data: hoje(), validade: addDias(hoje(), 7), clienteId: '', clienteNome: 'Ana E7b', prazo: '', pagamento: '', itens: [{ produtoId: 'e7-vaso', descricao: 'Vaso E7', qtd: 2, precoUnit: 30 }], desconto: 0, sinalPct: 0, status: 'aberto', obs: '', ordensGeradas: false });
+    await pausa(150); await assenta35(); await tela35('orcamentos'); limparAvisos();
+    comEditarOrcamento('e7b-orc');
+    const pr = $('#modal [data-rows="itens"] .row [data-col="precoUnit"]'); pr.value = '33'; pr.dispatchEvent(new Event('input', { bubbles: true }));
+    campo37('obs', 'digitado aqui');
+    const b = noBanco('orcamentos', 'e7b-orc');
+    doOutro37([{ c: 'orcamentos', i: 'e7b-orc', t: 'mudar', p: [{ s: { itens: [...b.itens, { produtoId: 'e7-chave', descricao: 'Chaveiro E7', qtd: 5, precoUnit: 12 }] } }] }], false);
+    await enviar37();
+    const r = { aberta: titulo35(), linhas: $$('#modal [data-rows="itens"] .row').map(x => $$('[data-col]', x).map(y => y.value).join('|')), obs: valor37('obs'), nota: txt35($('#modal .form-voltou')) };
+    if (titulo35()) await enviar37();
+    const fim = noBanco('orcamentos', 'e7b-orc');
+    ok('Janela que volta (correção): a lista que os dois mudaram (os itens do orçamento) volta como está agora, com o aviso para refazer nela a mudança, e salvando de novo o item que o outro acrescentou fica',
+      r.aberta === 'Orçamento nº 771' && r.linhas.length === 2 && r.linhas.some(l => /Chaveiro E7\|5\|12/.test(l)) && r.obs === 'digitado aqui' && /Itens: o outro aparelho também mudou, e a lista voltou como está agora\. Refaça nela a sua mudança\./.test(r.nota) &&
+      fim.itens.length === 2 && fim.itens.some(i => i.descricao === 'Chaveiro E7') && fim.obs === 'digitado aqui', { r, fim });
+  });
+  await tenta(['Janela que volta (correção): no campo que os dois mudaram fica o que foi digitado aqui e o aviso diz o que o outro aparelho pôs ("Valor: o outro aparelho pôs R$ 401,90"); diz também o que mais ele mudou',
+    'Janela que volta (correção): o aviso fica só dentro da janela, no alto (nenhum aviso vermelho por cima dela)'], async () => {
+    conta37('e7b-ct', 'Conta de gás E7b', 312.4); await pausa(150); await assenta35(); await tela35('contas'); limparAvisos();
+    ctaEditar('e7b-ct'); campo37('valor', '350');
+    doOutro37([{ c: 'contas', i: 'e7b-ct', t: 'mudar', p: [{ s: { valor: 401.9, vencimento: addDias(hoje(), 4) } }] }], false);
+    await enviar37();
+    const r = { aberta: titulo35(), v: valor37('valor'), venc: valor37('vencimento'), nota: txt35($('#modal .form-voltou')), primeira: !!$('#modal .grid > .form-voltou:first-child'), avisos: avisos32() };
+    fechar35();
+    ok('Janela que volta (correção): no campo que os dois mudaram fica o que foi digitado aqui e o aviso diz o que o outro aparelho pôs ("Valor: o outro aparelho pôs R$ 401,90"); diz também o que mais ele mudou',
+      r.aberta === 'Editar conta a pagar' && r.v === '350' && r.venc === addDias(hoje(), 4) && /Valor: o outro aparelho pôs R\$\s401,90; ficou o que você digitou\./.test(r.nota) && /O que mudou: Vencimento \(\d\d\/\d\d\/\d{4}\)\./.test(r.nota), r);
+    ok('Janela que volta (correção): o aviso fica só dentro da janela, no alto (nenhum aviso vermelho por cima dela)',
+      r.primeira && /^Outro aparelho mudou a conta “Conta de gás E7b” pouco antes\. Esta alteração não foi gravada: a janela voltou com o que você digitou\./.test(r.nota) && !r.avisos.some(t => /Esta alteração não foi gravada/.test(t)), r);
+  });
+  await tenta(['Corrigir compra (correção): na compra antiga, que pede o preço, o outro aparelho mudou o preço com a janela aberta: nada entra, e a janela volta com o valor digitado e o preço médio de agora (não o digitado sobre o preço de antes), dizendo isso'], async () => {
+    put('compras', { id: 'e7b-c-antiga', data: addDias(hoje(), -15), filamentoId: 'e7b-fil', fornecedorId: 'e7-fo', pesoG: 1000, valor: 97, precoKg: 97, obs: '', criadoEm: ha(15 * 1440) });
+    await pausa(150); await assenta35(); await tela35('compras'); limparAvisos();
+    cadCorrigirCompra('e7b-c-antiga'); campo37('valor', '95'); campo37('precoKg', '96');
+    doOutro37([{ c: 'filamentos', i: 'e7b-fil', t: 'mudar', p: [{ s: { precoKg: 125 } }] }], false);
+    const antes = bancoTexto();
+    await enviar37();
+    const r = { aberta: titulo35(), v: valor37('valor'), preco: valor37('precoKg'), nota: txt35($('#modal .form-voltou')) };
+    fechar35();
+    ok('Corrigir compra (correção): na compra antiga, que pede o preço, o outro aparelho mudou o preço com a janela aberta: nada entra, e a janela volta com o valor digitado e o preço médio de agora (não o digitado sobre o preço de antes), dizendo isso',
+      bancoTexto() === antes && r.aberta === 'Corrigir compra' && r.v === '95' && numTexto(r.preco || '') === 125 && /voltou com o de agora \(R\$\s125,00\), que mudou no outro aparelho/.test(r.nota), r);
+  });
+  await tenta(['Uma parte (correção): o outro aparelho registrou uma parte desta ordem com a janela aberta e isso já chegou: nada entra, a janela não volta preenchida e o aviso diz que o outro registrou uma parte',
+    'Uma parte (correção): a mesma coisa sem ter chegado (o banco recusa): nada entra, a janela não volta e fica uma parte só'], async () => {
+    const parteDoOutro = (id, chega) => {
+      const em = agoraISO();
+      doOutro37([{ c: 'ordens', i: id, t: 'mudar', p: [{ s: { qtd: 15 } }] },
+        { c: 'ordens', i: id + '-b', t: 'novo', d: { produtoId: 'e7b-prod', qtd: 5, status: 'concluido', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: em, ordem: 9e12, inicio: ha(100), fimImpressao: hoje(), fimImpressaoEm: em, fim: hoje(), fimEm: em, consumo: [] } },
+        { c: 'produtos', i: 'e7b-prod', t: 'mudar', p: [{ a: { estoque: 5 } }] }], chega);
+    };
+    const res = {};
+    for (const [rot, chega] of [['vivo', true], ['recusa', false]]) {
+      const id = 'e7b-p-' + rot;
+      entra37b(id, { qtd: 20, status: 'imprimindo', inicio: ha(100) }); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+      const est0 = noBanco('produtos', 'e7b-prod').estoque;
+      opUmaParte(id); campo37('boas', 5);
+      parteDoOutro(id, chega);
+      await enviar37();
+      res[rot] = { aberta: titulo35(), qtd: noBanco('ordens', id).qtd, est: noBanco('produtos', 'e7b-prod').estoque - est0, avisos: avisos32() };
+      fechar35();
+    }
+    const v = res.vivo, rc = res.recusa;
+    ok('Uma parte (correção): o outro aparelho registrou uma parte desta ordem com a janela aberta e isso já chegou: nada entra, a janela não volta preenchida e o aviso diz que o outro registrou uma parte',
+      !v.aberta && v.qtd === 15 && v.est === 5 && v.avisos.some(t => /^Outro aparelho mexeu nesta ordem enquanto esta janela estava aberta\. Nada foi gravado\. Agora a ordem tem 15 peças: talvez esta parte já tenha sido registrada lá\. Confira/.test(t)), v);
+    ok('Uma parte (correção): a mesma coisa sem ter chegado (o banco recusa): nada entra, a janela não volta e fica uma parte só',
+      !rc.aberta && rc.qtd === 15 && rc.est === 5 && rc.avisos.some(t => /^Outro aparelho mexeu na ordem de 20× Peça E7b pouco antes\. Nada foi gravado: nem as peças nem a falha\. Agora a ordem tem 15 peças: talvez esta parte já tenha sido registrada lá\. A tela já mostra como ficou/.test(t)), rc);
+  });
+  await tenta(['Devolução (correção): o outro aparelho registrou a devolução do mesmo item com a janela aberta: nada entra e a janela não volta preenchida (fica uma devolução só); a de outro item volta com o que foi digitado'], async () => {
+    const v = registrarVenda({ canalId: 'direta', itens: [{ produtoId: 'e7-lua', qtd: 3, precoUnit: 30 }, { produtoId: 'e7-vaso', qtd: 1, precoUnit: 30 }] }); novoGrupo();
+    await pausa(150); await assenta35(); await tela35('vendas'); limparAvisos();
+    const devDoOutro = (n, item) => { const b = noBanco('vendas', v.id); doOutro37([{ c: 'vendas', i: v.id, t: 'mudar', p: [{ s: { devolucoes: [...(b.devolucoes || []), { id: 'e7b-dev-' + n, data: hoje(), item, qtd: 1, motivo: 'Defeito', custoExtra: 0, criadoEm: agoraISO() }] } }] }], false); };
+    comNovaDevolucao(v.id); campo37('itemDevolvido', '0'); campo37('qtd', '1');
+    devDoOutro(1, 0);
+    await enviar37();
+    const mesma = { aberta: titulo35(), devs: (noBanco('vendas', v.id).devolucoes || []).length };
+    fechar35();
+    comNovaDevolucao(v.id); campo37('itemDevolvido', '1'); campo37('qtd', '1');
+    devDoOutro(2, 0);
+    await enviar37();
+    const outra = { aberta: titulo35(), item: valor37('itemDevolvido'), devs: (noBanco('vendas', v.id).devolucoes || []).length };
+    fechar35();
+    ok('Devolução (correção): o outro aparelho registrou a devolução do mesmo item com a janela aberta: nada entra e a janela não volta preenchida (fica uma devolução só); a de outro item volta com o que foi digitado',
+      !/^Devolução/.test(mesma.aberta) && mesma.devs === 1 && /^Devolução/.test(outra.aberta) && outra.item === '1' && outra.devs === 2, { mesma, outra });
+  });
+  await tenta(['Falhou (correção): o outro aparelho trocou o produto da ordem (outro filamento) com a janela aberta: a janela volta, e as gramas digitadas não caem no campo do outro filamento (o aviso diz que elas não voltaram)'], async () => {
+    entra37b('e7b-f1', { qtd: 4, status: 'imprimindo', inicio: ha(30) }); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opFalhou('e7b-f1'); chip33('Descolou');
+    const g0 = $('#modal [name="g0"]'); g0.value = '30'; g0.dispatchEvent(new Event('input', { bubbles: true }));
+    doOutro37([{ c: 'ordens', i: 'e7b-f1', t: 'mudar', p: [{ s: { produtoId: 'e7-vaso' } }] }]);
+    await enviar37();
+    const r = { aberta: titulo35(), campos: $$('#modal [data-perda]').map(i => [i.dataset.volta || i.name, i.value]), nota: txt35($('#modal .form-voltou')), falhas: linhas32(d => d.ordemId === 'e7b-f1').length };
+    fechar35();
+    ok('Falhou (correção): o outro aparelho trocou o produto da ordem (outro filamento) com a janela aberta: a janela volta, e as gramas digitadas não caem no campo do outro filamento (o aviso diz que elas não voltaram)',
+      r.aberta === 'Falhou: 4× Vaso E7' && r.campos.length === 1 && r.campos[0][0] === 'g-e7-azul' && r.campos[0][1] !== '30' && /Parte do que você digitou não voltou/.test(r.nota) && !r.falhas, r);
+  });
+  await tenta(['Janela aberta sobre uma gravação daqui ainda sem resposta (Editar logo depois do Iniciar), recusada depois porque o outro aparelho mudou a ordem antes: salvando depois da recusa, ela volta com o que foi digitado (antes, sumia sem aviso)',
+    'Janela aberta sobre uma gravação daqui ainda sem resposta: salvando antes da recusa, ela também volta com o que foi digitado'], async () => {
+    const gravarReal = DBDemo.gravarLote, res = {};
+    try {
+      DBDemo.gravarLote = async function (g) { await pausa(500); return gravarReal.call(this, g); };
+      for (const [rot, antesDaResposta] of [['depois', false], ['antes', true]]) {
+        const id = 'e7b-s-' + rot;
+        entra37b(id); await pausa(800); await assenta35(); await tela35('producao'); limparAvisos();
+        doOutro37([{ c: 'ordens', i: id, t: 'mudar', p: [{ s: { status: 'imprimindo', inicio: agoraISO() } }] }], false);   // o outro iniciou (não chegou)
+        opIniciar(id);
+        if (pergunta33()) resposta33(pergunta33().botoes.find(b => /assim mesmo|as duas/.test(b)) || 'Cancelar');
+        await pausa(90);                                                                                                       // o Iniciar em voo
+        opEditarOrdem(id); campo37('obs', 'digitado com o Iniciar em voo');
+        if (antesDaResposta) { $('#modal form').requestSubmit(); await pausa(1300); await assenta35(); await pausa(100); }
+        else { await pausa(1000); await assenta35(); await enviar37(); }
+        res[rot] = { aberta: titulo35(), obs: valor37('obs'), nota: txt35($('#modal .form-voltou')), banco: (noBanco('ordens', id) || {}).obs };
+        fechar35();
+      }
+    } finally { DBDemo.gravarLote = gravarReal; }
+    const certo = r => r.aberta === 'Editar ordem de produção' && r.obs === 'digitado com o Iniciar em voo' && r.banco === '' && /^Outro aparelho mudou a ordem de produção de 2× Peça E7b pouco antes\. Esta alteração não foi gravada: a janela voltou com o que você digitou/.test(r.nota);
+    ok('Janela aberta sobre uma gravação daqui ainda sem resposta (Editar logo depois do Iniciar), recusada depois porque o outro aparelho mudou a ordem antes: salvando depois da recusa, ela volta com o que foi digitado (antes, sumia sem aviso)', certo(res.depois), res.depois);
+    ok('Janela aberta sobre uma gravação daqui ainda sem resposta: salvando antes da recusa, ela também volta com o que foi digitado', certo(res.antes), res.antes);
+  });
+  await tenta(['Janela que volta (correção): com outra janela aberta quando a recusa chega, ela espera e volta sozinha quando a outra fecha (também depois de registrar uma compra nela, com o Corrigir no aviso), e o aviso diz isso'], async () => {
+    entra37b('e7b-j3', { obs: 'antes' }); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opEditarOrdem('e7b-j3'); campo37('obs', 'digitado aqui');
+    doOutro37([{ c: 'ordens', i: 'e7b-j3', t: 'mudar', p: [{ s: { qtd: 4 } }] }], false);
+    $('#modal form').requestSubmit();
+    cadComprei('fil', 'e7b-fil');                                                    // outra janela, aberta antes da resposta
+    await pausa(80); await assenta35(); await pausa(150);
+    const espera = { outra: titulo35(), aviso: avisos32().some(t => /Esta alteração não foi gravada\. Quando você fechar esta janela, a outra volta com o que você digitou\./.test(t)) };
+    campo37('pesoG', '1000'); campo37('valor', '100');
+    $('#modal form').requestSubmit(); await pausa(100); if (pergunta33()) resposta33('Registrar assim mesmo');
+    await assenta35(); await pausa(150);
+    const r = { aberta: titulo35(), obs: valor37('obs'), qtd: valor37('qtd'), corrigir: !!botaoAviso37('Corrigir'), esperaFoi: !avisos32().some(t => /Quando você fechar esta janela/.test(t)) };
+    fechar35();
+    ok('Janela que volta (correção): com outra janela aberta quando a recusa chega, ela espera e volta sozinha quando a outra fecha (também depois de registrar uma compra nela, com o Corrigir no aviso), e o aviso diz isso',
+      !!espera.outra && espera.outra !== 'Editar ordem de produção' && espera.aviso && r.aberta === 'Editar ordem de produção' && r.obs === 'digitado aqui' && r.qtd === '4' && r.corrigir && r.esperaFoi, { espera, r });
+  });
+  await tenta(['Aviso de chegada (correção): a mudança do outro aparelho que chega com uma gravação daqui em voo no mesmo registro também avisa ("Mateus concluiu ..."), com a marca de aviso de chegada (no celular, até 2 linhas)'], async () => {
+    entra37b('e7b-n1', { qtd: 4, status: 'imprimindo', inicio: ha(60) }); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    const gravarReal = DBDemo.gravarLote;
+    try {
+      DBDemo.gravarLote = async function (g) { await pausa(400); return gravarReal.call(this, g); };
+      registrarFalha({ data: hoje(), produtoId: 'e7b-prod', filamentoId: 'e7b-fil', gramas: 5, motivo: 'Outro', obs: '', ordemId: 'e7b-n1' }); novoGrupo();   // a contagem de falhas em voo
+      await pausa(120);
+      const em = agoraISO();
+      doOutro37([{ c: 'ordens', i: 'e7b-n1', t: 'mudar', p: [{ s: { status: 'concluido', fimImpressao: hoje(), fimImpressaoEm: em, fimPor: { p: 'pe-mateus', em }, fim: hoje(), fimEm: em } }] }], false);
+      aoVivo37('ordens', 'e7b-n1');
+      await pausa(600); await assenta35(); await pausa(900);
+    } finally { DBDemo.gravarLote = gravarReal; }
+    const av = avisos32().filter(t => /^(Mateus|Elis) /.test(t)), cls = $$('#toasts .toast.chegada').map(t => t.textContent);
+    ok('Aviso de chegada (correção): a mudança do outro aparelho que chega com uma gravação daqui em voo no mesmo registro também avisa ("Mateus concluiu ..."), com a marca de aviso de chegada (no celular, até 2 linhas)',
+      av.length === 1 && av[0] === 'Mateus concluiu 4× Peça E7b.' && cls.length === 1 && noBanco('ordens', 'e7b-n1').status === 'concluido', { av, cls, o: noBanco('ordens', 'e7b-n1') });
+    limparAvisos();
+  });
+  await tenta(['Média do preço (correção): exata como a do banco de verdade (132,77, 525,96 e 125,24, onde a conta em ponto flutuante dava 1 centavo a menos), no banco do modo demonstração e no preço refeito do Corrigir; a compra gravada até a versão 21 com 1 centavo a menos ainda refaz sozinha'], async () => {
+    const m = (est, preco, valor, g) => bancoAplicarPassos({ estoqueG: est, precoKg: preco }, [{ m: [{ p: 'precoKg', q: 'estoqueG', n: g, v: valor, e: 1000, k: 2 }] }]).precoKg;
+    const casos = [[1000, 131.65, 133.88, 1000], [1000, 151.51, 900.4, 1000], [1000, 151.51, 98.96, 1000]];
+    const banco = casos.map(c => m(...c)), refeito = casos.map(([e, p, v, g]) => precoRefeito({ estAntes: e, precoAntes: p, precoDepois: 0 }, g, v));
+    fil37('e7b-leg', 'PLA Legado E7b', 525.96, 2000);
+    put('compras', { id: 'e7b-c-leg', data: hoje(), filamentoId: 'e7b-leg', fornecedorId: 'e7-fo', pesoG: 1000, valor: 900.4, precoKg: 900.4, obs: '', criadoEm: agoraISO(), precoAntes: 151.51, estAntes: 1000, precoDepois: 525.95 });
+    await pausa(150); await assenta35();
+    const refaz = compraRefaz(byId('compras', 'e7b-c-leg'));
+    ok('Média do preço (correção): exata como a do banco de verdade (132,77, 525,96 e 125,24, onde a conta em ponto flutuante dava 1 centavo a menos), no banco do modo demonstração e no preço refeito do Corrigir; a compra gravada até a versão 21 com 1 centavo a menos ainda refaz sozinha',
+      iguais(banco, [132.77, 525.96, 125.24]) && iguais(refeito, [132.77, 525.96, 125.24]) && refaz, { banco, refeito, refaz });
+  });
+  await tenta(['Avisos (correção): registrar a compra (o aviso com Corrigir) logo depois de concluir uma ordem não tira o Desfazer do Concluir'], async () => {
+    entra37b('e7b-d1', { qtd: 1, status: 'imprimindo', inicio: ha(30) }); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opConcluir('e7b-d1'); await pausa(100); if (pergunta33()) resposta33(pergunta33().botoes[0]);
+    await assenta35();
+    const antes = !!botaoAviso37('Desfazer');
+    cadComprei('fil', 'e7b-fil'); campo37('pesoG', '1000'); campo37('valor', '100');
+    $('#modal form').requestSubmit(); await pausa(100); if (pergunta33()) resposta33('Registrar assim mesmo');
+    await assenta35(); await pausa(100);
+    const r = { antes, desfazer: !!botaoAviso37('Desfazer'), corrigir: !!botaoAviso37('Corrigir'), avisos: avisos32() };
+    ok('Avisos (correção): registrar a compra (o aviso com Corrigir) logo depois de concluir uma ordem não tira o Desfazer do Concluir', r.antes && r.desfazer && r.corrigir, r);
+    limparAvisos();
+  });
+  await tenta(['Impressoras (correção): o aviso de duas ordens na mesma impressora diz onde passar ("no cartão da Impressora 2"), e a dica da Configuração avisa que a manutenção soma as horas de todas'], async () => {
+    S.config.impressoras = 3; saveMeta('config'); novoGrupo();
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });
+    entra37b('e7b-i1', { qtd: 1, status: 'imprimindo', inicio: ha(10), impressora: 2 }); entra37b('e7b-i2', { qtd: 2, status: 'imprimindo', inicio: ha(5), impressora: 2 });
+    await pausa(150); await assenta35(); limparAvisos();
+    opDuplaAvisada = '';
+    avisoImpressoraDupla();
+    const t = avisos32().find(x => /^A impressora 2 ficou com 2 ordens/.test(x)) || '';
+    await tela35('config');
+    const dica = txt35(($('#main form select[name="impressoras"]') || document.body).closest('div'));
+    S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { concluirOrdem(o); novoGrupo(); });
+    S.config.impressoras = 1; saveMeta('config'); novoGrupo();
+    await pausa(150); await assenta35(); limparAvisos();
+    ok('Impressoras (correção): o aviso de duas ordens na mesma impressora diz onde passar ("no cartão da Impressora 2"), e a dica da Configuração avisa que a manutenção soma as horas de todas',
+      /Passe uma para a impressora 1 no cartão da Impressora 2\./.test(t) && !/bloco Na impressora/.test(t) && /A manutenção continua somando as horas de todas\./.test(dica), { t, dica });
+  });
+  await tenta(['Corrigir compra (correção): salvar sem mudar nada não grava nada (e o aviso diz "Nada mudou", não "corrigida"), e a dica da compra antiga é curta'], async () => {
+    await tela35('compras'); limparAvisos();
+    cadCorrigirCompra('e7b-c-antiga');
+    const dica = txt35($('#modal form')), s0 = seqGrupo, antes = bancoTexto();
+    await enviar37();
+    const r = { grupos: seqGrupo - s0, igual: bancoTexto() === antes, avisos: avisos32(), aberta: titulo35() };
+    fechar35();
+    ok('Corrigir compra (correção): salvar sem mudar nada não grava nada (e o aviso diz "Nada mudou", não "corrigida"), e a dica da compra antiga é curta',
+      !r.grupos && r.igual && !r.aberta && r.avisos.some(t => /^Nada mudou: a compra continua como estava\./.test(t)) && !r.avisos.some(t => /Compra corrigida/.test(t)) && /Compra antiga: confira o preço médio por kg que deve ficar\./.test(dica), { r, dica: dica.slice(0, 200) });
   });
   window.confirm = confirmarDeVerdade;
   await carregarTudo();

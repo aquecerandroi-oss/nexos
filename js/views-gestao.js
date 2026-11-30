@@ -388,6 +388,9 @@ const gesPaineisConfig = [
     { k: 'falhaAuto', type: 'check', full: true, label: 'Usar a taxa medida quando houver dados suficientes' },
   ] },
   { id: 'impressora', titulo: 'Energia e impressora', campos: [
+    // vale para os dois aparelhos (meta/config). Com 1, tudo como sempre foi; com 2 ou 3, até essa quantidade de ordens imprime junto
+    { k: 'impressoras', type: 'select', inteiro: true, label: 'Impressoras', options: [['1', '1 (padrão)'], ['2', '2'], ['3', '3']],
+      hint: 'Com 2 ou 3, cada ordem imprime numa impressora, até essa quantidade ao mesmo tempo, e a previsão divide a fila entre elas. A manutenção continua somando as horas de todas.' },
     { k: 'kwh', type: 'number', label: 'Energia (R$ por kWh)' },
     { k: 'potencia', type: 'number', label: 'Consumo médio da impressora (W)' },
     { k: 'valorImpressora', type: 'number', label: 'Valor da impressora (R$)' },
@@ -518,7 +521,8 @@ function gesSalvarConfig(e) {
   }
   const somaSocios = arred(num(v.socio1Pct) + num(v.socio2Pct), 2);
   if (somaSocios > 100 && !confirmar(`As partes dos sócios somam ${pct(somaSocios)}, mais que 100%. Assim a divisão no Financeiro reparte mais do que o resultado.\n\nSalvar mesmo assim?`)) return;
-  mexidos.forEach(k => { S.config[k] = tela[k]; });
+  // a lista de escolher que é número (Impressoras) guarda número
+  mexidos.forEach(k => { const f = gesCamposConfig.find(c => c.k === k); S.config[k] = f && f.inteiro ? Math.round(num(tela[k])) : tela[k]; });
   gesRascunho = null;
   saveMeta('config'); render(); toast('Configuração salva.');
 }

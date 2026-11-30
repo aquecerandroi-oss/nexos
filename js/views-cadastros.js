@@ -70,13 +70,14 @@ VIEWS.produtos = function () {
     const acabamento = p.acabamento ? `<span title="${esc(p.etapasAcabamento || 'Passa por acabamento depois de imprimir')}">${selo('Acabamento', 'info')}</span>` : '';
     /* estoque mínimo: "mín. N" embaixo do estoque e o selo quando está abaixo dele */
     const estMin = minimo > 0 ? `<small>mín. ${nf(minimo)}</small>${est < minimo ? selo('Abaixo do mínimo', 'warn') : ''}` : '';
+    // no celular, um cartão por produto (o nome e o estoque no alto; os materiais, o custo e os canais embaixo; todos os botões à vista)
     return `<tr data-busca="${esc(busca)}"${mostra ? '' : ' hidden'}>
-      <td><div class="comfoto">${foto}<div style="min-width:110px;max-width:240px"><b>${esc(p.nome)}</b>${sub ? `<small>${sub}</small>` : ''}${acabamento}</div></div></td>
-      <td><span class="nowrap">${pontos}</span><small class="nowrap">${gramas(c.pesoG)} · ${horasFmt(c.horas)}</small>${c.semFilamento ? selo('Sem filamento', 'warn') : ''}</td>
-      <td class="right num">${brl(c.custo)}</td>
-      <td>${precos}</td>
-      <td class="right num${est < 0 ? ' neg' : ''}">${nf(est)}${estMin}</td>
-      <td><div class="stack" style="gap:6px">${usar ? `<div class="rowbtns">${usar}</div>` : ''}<div class="rowbtns">${cuidar}</div></div></td>
+      <td class="k-t"><div class="comfoto">${foto}<div style="min-width:110px;max-width:240px"><b>${esc(p.nome)}</b>${sub ? `<small>${sub}</small>` : ''}${acabamento}</div></div></td>
+      <td class="k-s"><span class="nowrap">${pontos}</span><small class="nowrap">${gramas(c.pesoG)} · ${horasFmt(c.horas)}<span class="k-cel-i"> · custo ${brl(c.custo)}</span></small>${c.semFilamento ? selo('Sem filamento', 'warn') : ''}</td>
+      <td class="right num k-x">${brl(c.custo)}</td>
+      <td class="k-s">${precos}</td>
+      <td class="right num k-v${est < 0 ? ' neg' : ''}" data-l="Em estoque">${nf(est)}${estMin}</td>
+      <td class="k-b"><div class="stack" style="gap:6px">${usar ? `<div class="rowbtns">${usar}</div>` : ''}<div class="rowbtns">${cuidar}</div></div></td>
     </tr>`;
   }).join('');
   const semFilamento = S.filamentos.length ? '' :
@@ -86,7 +87,7 @@ VIEWS.produtos = function () {
       <label for="cadBuscaProd">Buscar produto</label>
       <input id="cadBuscaProd" type="search" autocomplete="off" placeholder="Nome, categoria ou SKU" value="${esc(cadBusca)}" oninput="cadFiltrarProdutos(this.value)">
     </div></div>
-    ${tabela(['Produto', 'Materiais', { t: 'Custo', r: 1 }, 'Canais', { t: 'Estoque', r: 1 }, ''], linhas)}
+    ${tabela(['Produto', 'Materiais', { t: 'Custo', r: 1 }, 'Canais', { t: 'Estoque', r: 1 }, ''], linhas, 'cartoes')}
     <div id="cadSemBusca"${visiveis ? ' hidden' : ''}>${vazio('Nenhum produto encontrado com essa busca.')}</div>
   </div>`;
 };
@@ -274,6 +275,7 @@ function cadFormProduto(orig, base) {
   openForm({
     title: orig ? 'Editar produto' : base ? 'Novo produto (cópia)' : 'Novo produto',
     registro: orig ? ['produtos', orig.id] : null,
+    reabrir: orig ? () => cadEditarProduto(orig.id) : null,     // gravação recusada (o outro aparelho mudou o estoque): volta com o digitado
     wide: true,
     fields: cadCamposProduto(base, temInsumos),
     vals,
@@ -715,22 +717,23 @@ VIEWS.compras = function () {
   const pago = soma(doMes, 'valor'), peso = soma(doMes, 'pesoG');
 
   const lista = [...S.compras].sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')) || String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
+  // no celular cada compra é um cartão (k-t, k-v, k-s, k-x e k-b: ver tabela() em base.js), com Corrigir e Excluir à vista
   const linhas = lista.map(c => {
-    const f = byId('filamentos', c.filamentoId);
+    const f = byId('filamentos', c.filamentoId), quem = nomeDaMarca(c.criadoPor, c.criadoEm), forn = byId('fornecedores', c.fornecedorId);
     const porKg = num(c.precoKg) || (num(c.pesoG) > 0 ? num(c.valor) / (num(c.pesoG) / 1000) : 0);
-    return `<tr>
-      <td class="num">${esc(dataBR(c.data))}</td>
-      <td class="nowrap">${f ? cadPonto(f.cor) + esc(f.nome) : '<span class="muted">Filamento excluído</span>'}</td>
-      <td>${nomeDe('fornecedores', c.fornecedorId)}</td>
-      <td class="right num">${gramas(c.pesoG)}</td>
-      <td class="right num">${brl(c.valor)}</td>
-      <td class="right num">${brl(porKg)}</td>
-      <td class="muted"${c.obs ? ' style="min-width:160px"' : ''}>${esc(c.obs)}</td>
-      <td><div class="rowbtns">${cadBtn('Excluir', 'cadExcluirCompra', c.id, 'danger')}</div></td>
+    return `<tr data-id="${esc(c.id)}">
+      <td class="num k-x">${esc(dataBR(c.data))}</td>
+      <td class="k-t"><span class="nowrap">${f ? cadPonto(f.cor) + esc(f.nome) : '<span class="muted">Filamento excluído</span>'}</span>${quem ? `<small class="cad-por">por ${esc(quem)}</small>` : ''}<small class="k-cel">${esc(dataBR(c.data))} · ${gramas(c.pesoG)} · ${brl(porKg)}/kg${forn ? ' · ' + esc(forn.nome) : ''}</small></td>
+      <td class="k-x">${nomeDe('fornecedores', c.fornecedorId)}</td>
+      <td class="right num k-x">${gramas(c.pesoG)}</td>
+      <td class="right num k-v">${brl(c.valor)}</td>
+      <td class="right num k-x">${brl(porKg)}</td>
+      <td class="muted ${c.obs ? 'k-s' : 'k-x'}"${c.obs ? ' style="min-width:160px"' : ''}>${esc(c.obs)}</td>
+      <td class="k-b"><div class="rowbtns">${f ? cadBtn('Corrigir', 'cadCorrigirCompra', c.id, 'ghost op-acao') : ''}${cadBtn('Excluir', 'cadExcluirCompra', c.id, 'danger')}</div></td>
     </tr>`;
   }).join('');
   const painelCompras = lista.length
-    ? tabela(['Data', 'Filamento', 'Fornecedor', { t: 'Peso', r: 1 }, { t: 'Valor pago', r: 1 }, { t: 'R$/kg', r: 1 }, 'Observação', ''], linhas)
+    ? tabela(['Data', 'Filamento', 'Fornecedor', { t: 'Peso', r: 1 }, { t: 'Valor pago', r: 1 }, { t: 'R$/kg', r: 1 }, 'Observação', ''], linhas, 'cartoes cad-compras')
     : (temFilamento
       ? vazio('Nenhuma compra registrada. Registre cada compra de filamento: o peso entra no estoque e o preço médio por kg é atualizado.', nova)
       : vazio('Para registrar compras, cadastre primeiro um filamento.', '<a class="btn" href="#filamentos">Cadastrar filamento</a>'));
@@ -739,16 +742,16 @@ VIEWS.compras = function () {
   const comPreco = resumo.filter(x => x.precoKg > 0);
   const maisBarato = comPreco.length >= 2 && arred(comPreco[0].precoKg, 2) < arred(comPreco[1].precoKg, 2) ? comPreco[0].f.id : '';
   const linhasForn = resumo.map(x => `<tr>
-      <td style="min-width:140px"${x.f.obs ? ` title="${esc(x.f.obs)}"` : ''}><b>${esc(x.f.nome)}</b>${x.f.contato ? `<small>${esc(x.f.contato)}</small>` : ''}</td>
-      <td class="right num">${nf(x.compras)}</td>
-      <td class="right num">${x.compras ? gramas(x.g) : '—'}</td>
-      <td class="right num">${x.compras ? brl(x.valor) : '—'}</td>
-      <td class="right num">${x.f.id === maisBarato ? selo('Mais barato', 'ok') + ' ' : ''}${x.precoKg > 0 ? brl(x.precoKg) : '—'}</td>
-      <td class="num">${x.ultima ? esc(dataBR(x.ultima)) : '—'}</td>
-      <td><div class="rowbtns">${cadBtn('Editar', 'cadEditarFornecedor', x.f.id)}${cadBtn('Excluir', 'cadExcluirFornecedor', x.f.id, 'danger')}</div></td>
+      <td class="k-t" style="min-width:140px"${x.f.obs ? ` title="${esc(x.f.obs)}"` : ''}><b>${esc(x.f.nome)}</b>${x.f.contato ? `<small>${esc(x.f.contato)}</small>` : ''}<small class="k-cel">${x.compras ? `${cadPlural(x.compras, 'compra', 'compras')} · ${gramas(x.g)} · ${brl(x.valor)}${x.ultima ? ' · última ' + esc(dataBR(x.ultima)) : ''}` : 'nenhuma compra'}</small></td>
+      <td class="right num k-x">${nf(x.compras)}</td>
+      <td class="right num k-x">${x.compras ? gramas(x.g) : '—'}</td>
+      <td class="right num k-x">${x.compras ? brl(x.valor) : '—'}</td>
+      <td class="right num k-v">${x.f.id === maisBarato ? selo('Mais barato', 'ok') + ' ' : ''}${x.precoKg > 0 ? brl(x.precoKg) + '<span class="k-cel-i">/kg</span>' : '—'}</td>
+      <td class="num k-x">${x.ultima ? esc(dataBR(x.ultima)) : '—'}</td>
+      <td class="k-b"><div class="rowbtns">${cadBtn('Editar', 'cadEditarFornecedor', x.f.id)}${cadBtn('Excluir', 'cadExcluirFornecedor', x.f.id, 'danger')}</div></td>
     </tr>`).join('');
   const painelFornecedores = resumo.length
-    ? tabela(['Fornecedor', { t: 'Compras', r: 1 }, { t: 'Total comprado', r: 1 }, { t: 'Total pago', r: 1 }, { t: 'Preço médio / kg', r: 1 }, 'Última compra', ''], linhasForn)
+    ? tabela(['Fornecedor', { t: 'Compras', r: 1 }, { t: 'Total comprado', r: 1 }, { t: 'Total pago', r: 1 }, { t: 'Preço médio / kg', r: 1 }, 'Última compra', ''], linhasForn, 'cartoes')
     : vazio('Nenhum fornecedor cadastrado. Cadastre de quem você compra e escolha o fornecedor em cada compra: assim dá para comparar o preço por kg e ver quem vende mais barato.', novoFornecedor);
 
   return head('Compras', 'Cada compra entra no estoque e atualiza o preço médio do filamento', nova + novoFornecedor) + `
@@ -1011,11 +1014,12 @@ function cadNovaCompra(filamentoId, opc = {}) {
           : `<b>${esc(f.nome)}</b> a <b>${brl(porKg)} por kg</b> é ${cadVezes(r)} (${brl(f.precoKg)}).`, () => { valorConferido = true; FORM.form.requestSubmit(); });
         return false;
       }
-      registrarCompra({ ...d, id });
+      registrarCompra({ ...d, id, ...(pag.boleto ? { boleto: codigoBoleto(id) } : {}) });
       if (pag.boleto) { cadContaDoBoleto(id, d.valor, pag.venc, d.fornecedorId, f.nome, d.obs); cadExplicarBoleto(cadGrupoAgora(), `esta compra (${gramas(d.pesoG)} de ${f.nome})`); }
-      // no boleto, a frase do boleto no lugar da do estoque: o aviso fica em 2 linhas no celular (no alto, sem tampar botão)
-      toast(pag.boleto ? `Compra registrada. Boleto em Contas a pagar, vence ${dataCurta(pag.venc)}.` : 'Compra registrada. Estoque e preço médio atualizados.');
-      if (opc.chegou) cadProximoChegou();
+      // no boleto, a frase do boleto no lugar da do preço: o aviso fica em 2 linhas no celular (no alto, sem tampar botão). Com Corrigir (a
+      // compra lançada errada se acerta ali mesmo), menos no Chegou tudo, que abre a próxima compra em seguida
+      const g = cadGrupoAgora(), msg = pag.boleto ? `Compra registrada. Boleto vence ${dataCurta(pag.venc)}.` : `Compra registrada. Preço médio: ${brl(f.precoKg)}.`;
+      if (opc.chegou) { toast(msg); cadProximoChegou(); } else cadAvisoCorrigir(msg, id, g ? [g] : []);
     },
   });
   FORM.notaDe = { t: 'fil', em: opc.em || '', vistosC: vistos, vistosL: codigosNaTela('lancamentos') };   // "Veio mais": os códigos de quando esta janela abriu
@@ -1049,6 +1053,97 @@ function cadExcluirCompra(id) {
   if (!confirmar(`${oQue}\n\n${preco}`)) return;
   excluir(false);
 }
+/* ---------- Corrigir uma compra lançada errada ----------
+   O Corrigir da linha de Compras (e do aviso logo depois de registrar a compra de um rolo) abre o valor pago, o peso, o fornecedor e a data
+   já preenchidos. Quando dá para ter certeza (compraRefaz, em calc.js: a última compra deste filamento, com o preço médio ainda o que ela
+   deixou), o preço médio é refeito sozinho, como se a compra tivesse sido lançada assim (a partir do preço e do estoque de antes dela);
+   nos outros casos (compra antiga, sem o preço de antes, ou já houve outra compra ou mudança de preço depois) a janela pede o preço médio de
+   depois da correção, já preenchido com o de hoje. Tudo numa gravação só: o filamento recebe a diferença do peso como soma (o outro
+   aparelho pode ter gastado filamento no meio tempo) e o preço novo, e o banco confere que o preço ainda é o que a janela mostrava (se o
+   outro aparelho mudou o preço com a janela aberta, nada entra e a janela volta com o que foi digitado); a compra guarda o peso, o valor e
+   o precoDepois novos; o boleto em aberto da compra acompanha (numa nota com vários itens, a diferença); o boleto já pago não muda (o aviso
+   manda acertar em Contas). Sem Desfazer: corrigir de novo é o caminho. */
+function cadCorrigirCompra(id) {
+  const c = byId('compras', id), f = c && byId('filamentos', c.filamentoId);
+  if (!c) { toast('Esta compra não existe mais.', 'bad'); return render(); }
+  if (!f) return toast('O filamento desta compra foi excluído: não dá para refazer o estoque e o preço médio dele.', 'bad');
+  const certo = compraRefaz(c), precoAberto = num(f.precoKg), conta = boletoDaCompra(c), quem = nomeDaMarca(c.criadoPor, c.criadoEm);
+  let valorConferido = false;
+  const preco = d => (certo ? precoRefeito(c, d.pesoG, d.valor) : arred(num(d.precoKg), 2));
+  const porque = [c.precoAntes, c.estAntes, c.precoDepois].some(v => v === undefined || v === null || v === '') ? 'Compra antiga: confira o preço médio por kg que deve ficar.'
+    : 'Houve outra compra ou mudança de preço depois desta: confira o preço médio por kg que deve ficar.';
+  openForm({
+    title: 'Corrigir compra', registro: ['compras', c.id], saveLabel: 'Salvar correção', foco: 'valor', reabrir: () => cadCorrigirCompra(id),
+    // o preço médio de depois (quando a janela pede) era sobre o preço de antes: se o outro aparelho mudou o preço, ele volta com o de agora
+    doEstado: ['precoKg'],
+    fields: [
+      { type: 'html', html: `<div class="cad-cab">${cadPonto(f.cor)}<b>${esc(f.nome)}</b><span>compra de ${esc(dataBR(c.data))}: ${gramas(c.pesoG)} por ${brl(c.valor)}${quem ? ' · por ' + esc(quem) : ''}</span></div>` },
+      { k: 'valor', label: 'Valor total pago (R$)', type: 'number', req: true, hint: 'Inclua o frete' },
+      { k: 'pesoG', label: 'Peso comprado (g)', type: 'number', req: true, hint: 'Em gramas: 1 kg = 1000' },
+      ...(certo ? [] : [{ k: 'precoKg', label: 'Preço médio por kg depois da correção (R$)', type: 'number', req: true, full: true, hint: porque }]),
+      { k: 'fornecedorId', label: 'Fornecedor', type: 'select', options: [['', '— sem fornecedor —'], ...cadPorNome(S.fornecedores).map(x => [x.id, x.nome])] },
+      { k: 'data', label: 'Data da compra', type: 'date', req: true },
+    ],
+    vals: { valor: c.valor, pesoG: c.pesoG, precoKg: f.precoKg, fornecedorId: c.fornecedorId, data: c.data },
+    preview: (d, form) => {
+      const fa = byId('filamentos', c.filamentoId) || f, g = num(d.pesoG), semValor = !!(form && campoDoForm(form, 'valor') && !campoDoForm(form, 'valor').value.trim());
+      if (!(g > 0) || semValor) return '<p class="hint" style="margin-top:10px">Informe o valor e o peso para ver como ficam o estoque e o preço médio.</p>';
+      const est = num(fa.estoqueG), dif = arred(g - num(c.pesoG), 2), novo = preco(d), porKg = num(d.valor) / (g / 1000);
+      const boleto = !conta || arred(num(d.valor) - num(c.valor), 2) === 0 ? '' : conta.pagoEm ? `<div><span>O boleto desta compra já foi pago</span><b class="aviso">acerte em Contas</b></div>`
+        : `<div><span>Boleto em Contas a pagar</span><b><small>${brl(conta.valor)} →</small> ${brl(arred(num(conta.valor) + num(d.valor) - num(c.valor), 2))}</b></div>`;
+      return (c.precoAntes > 0 ? cadAvisoValor(porKg, num(c.precoAntes), brl, 'por kg') : '') + `<div class="calc">
+        <div><span>Preço por kg desta compra</span><b>${brl(porKg)}</b></div>
+        <div><span>Estoque (hoje: ${gramas(est)})</span><b>${dif ? `<small>${gramas(est)} →</small> ${gramas(arred(est + dif, 2))}` : 'não muda'}</b></div>
+        <div class="tot"><span>Preço médio por kg (hoje: ${brl(fa.precoKg)})</span><b>${brl(novo)}</b></div>${boleto}</div>` +
+        (certo ? `<p class="hint">Refeito como se a compra tivesse sido lançada assim: antes dela, o preço médio era ${brl(c.precoAntes)} com ${gramas(c.estAntes)} em estoque.</p>` : '');
+    },
+    save: (d, form) => {
+      const a = byId('compras', id), fa = a && byId('filamentos', a.filamentoId);
+      if (!a || !fa) { toast('Esta compra (ou o filamento dela) foi excluída no outro aparelho. Nada foi gravado.', 'bad'); return; }
+      if (!(d.pesoG > 0)) { toast('Informe o peso comprado, em gramas.', 'bad'); return false; }
+      if (!(d.valor >= 0)) { toast('O valor pago não pode ser negativo.', 'bad'); return false; }
+      if (!certo && !(d.precoKg >= 0)) { toast('Informe o preço médio de depois da correção.', 'bad'); return false; }
+      // nada mudou na janela: nada é gravado (e o aviso não diz "corrigida")
+      const fornOk = x => (byId('fornecedores', x) ? x : '');
+      if (arred(d.valor, 2) === arred(num(a.valor), 2) && arred(d.pesoG, 2) === arred(num(a.pesoG), 2) && fornOk(d.fornecedorId) === fornOk(a.fornecedorId) &&
+        (d.data || a.data) === a.data && (certo || arred(d.precoKg, 2) === arred(precoAberto, 2))) { toast('Nada mudou: a compra continua como estava.'); return; }
+      // o preço do filamento mudou com a janela aberta (o outro aparelho comprou ou corrigiu): a conta da janela já não vale
+      if (arred(fa.precoKg, 2) !== arred(precoAberto, 2) || (certo && !compraRefaz(a))) {
+        return voltarComDigitado(`O preço médio de ${fa.nome} mudou no outro aparelho enquanto esta janela estava aberta. Nada foi gravado: a janela voltou com o que você digitou. Confira e salve de novo.`,
+          `O preço médio de ${fa.nome} mudou no outro aparelho enquanto esta janela estava aberta. Nada foi gravado.`);
+      }
+      // o valor corrigido ainda fora do comum (contra o preço médio de antes da compra): pergunta antes, como no Comprei
+      const porKg = d.valor / (d.pesoG / 1000), r = num(a.precoAntes) > 0 ? precoForaDoComum(porKg, num(a.precoAntes)) : null, conferido = valorConferido;
+      valorConferido = false;
+      if (r !== null && !conferido) {
+        cadConferirValor(`<b>${esc(fa.nome)}</b> a <b>${brl(porKg)} por kg</b> é ${cadVezes(r)} de antes desta compra (${brl(a.precoAntes)}).`, () => { valorConferido = true; FORM.form.requestSubmit(); });
+        return false;
+      }
+      const novo = preco(d), dif = arred(d.pesoG - num(a.pesoG), 2), difValor = arred(d.valor - num(a.valor), 2), b = boletoDaCompra(a);
+      // uma gravação só: o filamento (a diferença do peso somada no banco e o preço novo, que só entra se o preço lá ainda for o que a janela
+      // mostrava), a compra e o boleto em aberto
+      put('filamentos', { ...fa, precoKg: novo, estoqueG: arred(num(fa.estoqueG) + dif, 2) }, { confere: { precoKg: precoAberto } });
+      put('compras', { ...a, pesoG: d.pesoG, valor: d.valor, precoKg: d.valor / (d.pesoG / 1000), fornecedorId: byId('fornecedores', d.fornecedorId) ? d.fornecedorId : '', data: d.data || a.data, precoDepois: novo });
+      let bol = '';
+      if (b && difValor) {
+        if (b.pagoEm) bol = ' O boleto dela já foi pago: acerte o valor em Contas, se precisar.';
+        else {
+          const v = arred(num(b.valor) + difValor, 2);
+          if (v > 0) { put('contas', { ...b, valor: v }); bol = ` O boleto foi para ${brl(v)}.`; } else { excluirConta(b); bol = ' O boleto dela saiu de Contas a pagar.'; }
+        }
+      }
+      cadFicaNoLugar('fil', fa.id);
+      $$('#toasts .toast.com-acao').forEach(t => { const bt = $('button', t); if (bt && bt.textContent === 'Corrigir') t._sair(); });   // o Corrigir de antes já foi usado
+      toast(`Compra corrigida. Preço médio de ${fa.nome}: ${brl(novo)}.${bol}`, b && b.pagoEm && difValor ? 'warn' : '');
+    },
+  });
+  FORM.form.classList.add('cad-corrigir');
+  const v = campoDoForm(FORM.form, 'valor');
+  if (v) { v.value = cadDin(c.valor); validarNumero(v); if (document.activeElement === v) v.select(); }   // dinheiro com os centavos: 104,50
+  tocarSeleciona(FORM.form);
+}
+/* O aviso logo depois de registrar a compra de um rolo, com Corrigir (abre a correção dela, que confere tudo de novo). */
+const cadAvisoCorrigir = (msg, id, grupos) => toast(msg, '', { rotulo: 'Corrigir', fn: () => cadCorrigirCompra(id), grupos: grupos || [], semConferir: true });
 function cadEditarFornecedor(id) {
   const f = id ? byId('fornecedores', id) : null;
   if (id && !f) return toast('Este fornecedor não existe mais.', 'bad');
@@ -1667,10 +1762,11 @@ function cadNotaSalvar() {
   // à vista, cada linha entra (ou volta) sozinha, na ordem da nota; a linha sem código (insumo sem valor pago: nada vai para o
   // Financeiro) vai na gravação da linha com código de antes dela (ou da primeira, se vier antes de todas): a mesma nota salva nos dois
   // aparelhos não soma esse estoque duas vezes. No boleto, as linhas e a conta são uma gravação só (entra tudo ou nada)
-  const marca = marcaDesfazer(), primeiraComCodigo = cods.findIndex(Boolean);
+  const marca = marcaDesfazer(), primeiraComCodigo = cods.findIndex(Boolean), blId = boleto ? codigoBoleto(cods.filter(Boolean).sort()[0]) : '';
   cs.forEach((x, k) => {
     if (!boleto && k && (primeiraComCodigo < 0 || (cods[k] && k !== primeiraComCodigo))) novoGrupo();
-    if (x.fil) registrarCompra({ id: cods[k], data, filamentoId: x.it.id, fornecedorId: forn, pesoG: x.it.q, valor: x.v, obs: e.obs });
+    // no boleto, cada compra guarda o código dele (o Corrigir de uma linha acerta o valor do boleto da nota pela diferença)
+    if (x.fil) registrarCompra({ id: cods[k], data, filamentoId: x.it.id, fornecedorId: forn, pesoG: x.it.q, valor: x.v, obs: e.obs, ...(blId ? { boleto: blId } : {}) });
     else reporInsumo(byId('insumos', x.it.id), x.it.q, x.v, data, cods[k]);
     if (grupoAtual) {                                                   // as linhas de cada gravação (o aviso do que não entrou conta assim)
       grupoAtual.notaLinhas = (grupoAtual.notaLinhas || 0) + 1;
@@ -1684,10 +1780,14 @@ function cadNotaSalvar() {
   grupos.forEach(g => { g.explicar = explicar; });
   const um = cs.length === 1 ? cs[0] : null;
   // no boleto, a frase do boleto no lugar da do estoque: o aviso fica em 2 linhas no celular (no alto, sem tampar botão). Ele acompanha
-  // todas as gravações da nota: se uma delas for recusada, ele some (fica só o aviso do que não entrou)
-  const t = toast((um ? `${um.r.nome}: agora tem ${um.fil ? gramas(um.e1) : nf(um.e1, 2) + ' ' + (um.r.unidade || 'un')}.` : `Compra registrada: ${cadPlural(cs.length, 'item', 'itens')}, ${brl(total)}.${boleto ? '' : ' Estoque e preço médio atualizados.'}`) +
-    (boleto ? ` Boleto em Contas a pagar, vence ${dataCurta(e.venc)}.` : ''));
-  if (t && grupos.length) t._grupos = grupos;
+  // todas as gravações da nota: se uma delas for recusada, ele some (fica só o aviso do que não entrou). A compra de um rolo só tem
+  // Corrigir no aviso, como o Comprei
+  if (um && um.fil && cods[0]) cadAvisoCorrigir(`${um.r.nome}: agora tem ${gramas(um.e1)}.` + (boleto ? ` Boleto vence ${dataCurta(e.venc)}.` : ''), cods[0], grupos);
+  else {
+    const t = toast((um ? `${um.r.nome}: agora tem ${um.fil ? gramas(um.e1) : nf(um.e1, 2) + ' ' + (um.r.unidade || 'un')}.` : `Compra registrada: ${cadPlural(cs.length, 'item', 'itens')}, ${brl(total)}.${boleto ? '' : ' Estoque e preço médio atualizados.'}`) +
+      (boleto ? ` Boleto em Contas a pagar, vence ${dataCurta(e.venc)}.` : ''));
+    if (t && grupos.length) t._grupos = grupos;
+  }
   cadNotaEst = null;
 }
 
@@ -1962,7 +2062,8 @@ function cadAcertar(t, id) {
   const pergunta = t === 'fil' ? 'Quanto tem de verdade, em gramas?' : t === 'ins' ? `Quanto tem de verdade (${esc(r.unidade || 'un')})?` : 'Quantas peças prontas tem de verdade?';
   const fichas = t === 'fil' ? `<div class="cad-fichas">${CAD_ROLOS.map(([v, l]) => `<button type="button" class="cad-ficha" onclick="setCampo('novo', ${v})">${l}</button>`).join('')}<button type="button" class="cad-ficha fraca" onclick="cadPesar()">pesei com o carretel</button></div><div id="cadBalanca" hidden></div>` : '';
   openForm({
-    title: 'Acertar estoque', registro: [col, id], saveLabel: 'Salvar', foco: 'novo',
+    title: 'Acertar estoque', registro: [col, id], saveLabel: 'Salvar', foco: 'novo', reabrir: () => cadAcertar(t, id),
+    semNotas: true,                    // a janela que volta já diz o estoque de agora ("no sistema" e o aviso)
     fields: [
       { type: 'html', html: `<div class="cad-cab">${ponto}<b>${esc(r.nome)}</b><span>no sistema: ${esc(txt(atual))}${m && m.fila ? ' · a fila usa ' + esc(txt(m.fila)) : ''}</span></div>` },
       { type: 'html', html: `<label class="cad-conta-rot" for="cadNovo">${pergunta}</label><div class="cad-conta"><button type="button" class="btn ghost" aria-label="Menos" onclick="cadPasso(-1)">−</button><input id="cadNovo" name="novo" type="text" inputmode="${t === 'prod' ? 'numeric' : 'decimal'}" autocomplete="off" data-num="1"${t === 'prod' ? ' data-int="1"' : ''} required value="${esc(paraCampo(atual))}"><button type="button" class="btn ghost" aria-label="Mais" onclick="cadPasso(1)">+</button></div>${fichas}` },
@@ -1980,7 +2081,11 @@ function cadAcertar(t, id) {
       const novo = t === 'prod' ? Math.round(v) : arred(v, casas);
       // o estoque mudou com a janela aberta (o outro aparelho acertou, vendeu, comprou...): nada é gravado (e o banco confere de
       // novo, como na versão 16, o que ainda não chegou aqui)
-      if (num(a[campo]) !== atual) { toast(`Outro aparelho mudou o estoque de ${a.nome} enquanto esta janela estava aberta (agora: ${txt(num(a[campo]))}). Nada foi gravado: confira e acerte de novo, se ainda precisar.`, 'bad'); return; }
+      if (num(a[campo]) !== atual) {
+        // a janela volta com o número digitado (e o "no sistema" de agora), para conferir e salvar de novo
+        const oQue = `Outro aparelho mudou o estoque de ${a.nome} enquanto esta janela estava aberta (agora: ${txt(num(a[campo]))}). Nada foi gravado`;
+        return voltarComDigitado(`${oQue}: a janela voltou com o que você digitou. Confira e salve de novo.`, `${oQue}: confira e acerte de novo, se ainda precisar.`);
+      }
       if (novo === atual) { toast(`Nada mudou: ${a.nome} continua com ${txt(novo)}.`); return; }
       const marca = marcaDesfazer();
       put(col, { ...a, [campo]: novo });

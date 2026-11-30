@@ -125,9 +125,14 @@ function novaOrdem(d) {
   if (d.orcamentoId) o.orcamentoId = String(d.orcamentoId);
   return put('ordens', o);
 }
-function iniciarOrdem(o) {
+/* Inicia a ordem (com a marca de quem iniciou). Com mais de uma impressora, ela guarda em qual (imp, ou a primeira livre: ver
+   impressorasLivres); com uma só, nada de impressora na ordem, como sempre foi. */
+function iniciarOrdem(o, imp) {
   if (!ORDEM_ATIVA(o)) return;
   o.status = 'imprimindo'; o.inicio = agoraISO();
+  if (numImpressoras() > 1) o.impressora = imp >= 1 && imp <= numImpressoras() ? Math.round(imp) : (impressorasLivres([o.id])[0] || 1);
+  else delete o.impressora;
+  poeMarca(o, 'inicioPor', o.inicio);
   put('ordens', o);
 }
 /* Tira do estoque o filamento e os insumos de uma ordem e guarda o que foi usado (acontece quando a impressão termina). */
@@ -162,6 +167,7 @@ function concluirOrdem(o, direto = false) {
   if (o.status !== 'acabamento') {
     baixarMateriais(o, p);
     o.fimImpressao = hoje(); o.fimImpressaoEm = agoraISO();
+    poeMarca(o, 'fimPor', o.fimImpressaoEm);                         // quem concluiu a impressão
     o.passouAcabamento = !!(p && p.acabamento && !direto);
     if (o.passouAcabamento) { o.status = 'acabamento'; put('ordens', o); return; }
   }
@@ -187,9 +193,12 @@ function reabrirOrdem(o, status = 'fila') {
     if (o.status === 'concluido' && p) { p.estoque = num(p.estoque) - num(o.qtd); put('produtos', p); }
     o.consumo = []; o.insumosUsados = []; o.horasTotal = 0; o.custoUnit = 0;
     o.fim = ''; o.fimEm = ''; o.fimImpressao = ''; o.fimImpressaoEm = ''; o.passouAcabamento = false;
+    delete o.fimPor;
   }
   o.status = status === 'imprimindo' ? 'imprimindo' : 'fila';
   o.inicio = o.status === 'imprimindo' ? (o.inicio || agoraISO()) : '';
+  // voltou para a fila: saiu da impressora (a marca de quem iniciou e a impressora saem junto)
+  if (o.status === 'fila') { delete o.inicioPor; delete o.impressora; }
   put('ordens', o);
 }
 /* Edita uma ordem. Se ela já tinha baixado material (concluída ou em acabamento) e o produto ou a quantidade mudaram,
@@ -200,7 +209,7 @@ function editarOrdem(o, d) {
   const estado = o.status;
   const mudou = ORDEM_IMPRESSA(o) && (d.produtoId !== o.produtoId || q !== num(o.qtd));
   if (mudou && !byId('produtos', d.produtoId)) return false;
-  const fim = o.fim, fimEm = o.fimEm, fimImp = o.fimImpressao, fimImpEm = o.fimImpressaoEm, passou = o.passouAcabamento;
+  const fim = o.fim, fimEm = o.fimEm, fimImp = o.fimImpressao, fimImpEm = o.fimImpressaoEm, passou = o.passouAcabamento, fimPor = o.fimPor;
   if (mudou) reabrirOrdem(o, 'fila');
   Object.assign(o, { produtoId: d.produtoId, qtd: q, data: d.data || o.data, prazo: d.prazo || '', clienteId: d.clienteId || '', obs: d.obs || '' });
   if (mudou) {
@@ -208,6 +217,9 @@ function editarOrdem(o, d) {
     // ordem da versão 13 não tinha a data da impressão: vale a da conclusão, para o consumo não mudar de mês
     o.fimImpressao = fimImp || fim || o.fimImpressao; o.fimImpressaoEm = fimImpEm || fimEm || o.fimImpressaoEm;
     if (o.status === 'concluido') { o.fim = fim || o.fim; o.fimEm = fimEm || o.fimEm; if (estado === 'concluido') o.passouAcabamento = !!passou; }
+    // refazer a baixa não é concluir de novo: fica a marca de quem concluiu a impressão (ela vale para o carimbo de antes)
+    if (fimPor && o.fimImpressaoEm === fimImpEm) o.fimPor = fimPor;
+    else if (!o.fimPor || o.fimPor.em !== o.fimImpressaoEm) delete o.fimPor;
   }
   put('ordens', o);
 }
@@ -220,15 +232,17 @@ function excluirOrdem(o) {
 function refazerOrdem(o, motivo) {
   if (o.status !== 'acabamento') return false;
   (o.consumo || []).forEach(x => {
-    const f = byId('filamentos', x.filamentoId), g = num(x.g);
+    const f = byId('filamentos', x.filamentoId), g = num(x.g), em = agoraISO(), falha = { id: uid(), data: hoje(), produtoId: o.produtoId, filamentoId: x.filamentoId, gramas: g,
+      motivo: motivo || 'Estragou no acabamento', obs: 'Peças estragaram no acabamento', custo: f ? g / 1000 * num(f.precoKg) : 0, semBaixa: true, criadoEm: em };
     if (g <= 0) return;
-    put('falhas', { id: uid(), data: hoje(), produtoId: o.produtoId, filamentoId: x.filamentoId, gramas: g, motivo: motivo || 'Estragou no acabamento',
-      obs: 'Peças estragaram no acabamento', custo: f ? g / 1000 * num(f.precoKg) : 0, semBaixa: true, criadoEm: agoraISO() });
+    poeMarca(falha, 'criadoPor', em);
+    put('falhas', falha);
   });
   // embalagem e outros insumos ainda não tinham sido usados nas peças que estragaram: voltam para o estoque
   (o.insumosUsados || []).forEach(x => { const i = byId('insumos', x.insumoId); if (i) { i.estoque = arred(num(i.estoque) + num(x.qtd), 3); put('insumos', i); } });
   o.horasPerdidas = num(o.horasPerdidas) + num(o.horasTotal);
   Object.assign(o, { consumo: [], insumosUsados: [], horasTotal: 0, custoUnit: 0, fimImpressao: '', fimImpressaoEm: '', passouAcabamento: false, status: 'fila', inicio: '' });
+  delete o.inicioPor; delete o.fimPor; delete o.impressora;
   put('ordens', o);
   return true;
 }
@@ -258,14 +272,17 @@ function concluirParte(o, d) {
   let nova = null;
   if (d.resto === 'nao') { o.qtd = b; concluirOrdem(o); }
   else {
+    const imp = o.impressora;                                         // o resto continua na mesma impressora
     if (b > 0) {
       nova = novaOrdem({ produtoId: o.produtoId, qtd: b, data: o.data, prazo: o.prazo, clienteId: o.clienteId, obs: o.obs, orcamentoId: o.orcamentoId });
       nova.inicio = o.inicio || '';
+      if (o.inicioPor && nova.inicio) nova.inicioPor = o.inicioPor;   // as boas foram iniciadas junto com a ordem
+      if (imp !== undefined) nova.impressora = imp;
       concluirOrdem(nova);
     }
     o.qtd = q - b;
     reabrirOrdem(o, 'fila');
-    if (d.resto === 'agora') iniciarOrdem(o);
+    if (d.resto === 'agora') iniciarOrdem(o, imp);
   }
   return { nova, falhas };
 }
@@ -285,12 +302,27 @@ function statusPrazo(o) {
   const h = hoje();
   return o.prazo < h ? 'atrasada' : o.prazo === h ? 'hoje' : 'ok';
 }
-/* Fila da impressora com previsão. Considera a impressora rodando sem parar, uma ordem por vez:
-   primeiro o que está imprimindo, depois a fila na ordem definida. */
+/* ---------- Mais de uma impressora (Configuração geral: Impressoras 1, 2 ou 3; o padrão é 1) ----------
+   Com 1, tudo como sempre foi: a previsão de uma impressora, uma ordem imprimindo por vez e a pergunta "A impressora está ocupada"; a
+   ordem não guarda impressora. Com 2 ou mais, até N ordens imprimem ao mesmo tempo, cada uma guarda em qual impressora está
+   (ordens.impressora, no Iniciar) e a previsão divide a fila entre elas: a próxima que fica livre pega a próxima ordem da fila. A ordem
+   sem impressora (todas as de antes da versão 22) ou com uma impressora que não existe mais conta como da impressora 1. */
+const numImpressoras = () => Math.min(3, Math.max(1, Math.round(num(S.config.impressoras)) || 1));
+const impressoraDe = o => { const n = numImpressoras(), k = Math.round(num(o && o.impressora)); return n > 1 && k >= 1 && k <= n ? k : 1; };
+/* As impressoras sem ordem imprimindo agora, da 1 para a N (exceto: códigos de ordens que não contam). Com uma só: [1] ou []. */
+function impressorasLivres(exceto = []) {
+  const ocupadas = new Set(S.ordens.filter(o => o.status === 'imprimindo' && !exceto.includes(o.id)).map(impressoraDe));
+  return Array.from({ length: numImpressoras() }, (_, i) => i + 1).filter(k => !ocupadas.has(k));
+}
+/* Fila da impressora com previsão. Com uma impressora (o padrão), ela rodando sem parar, uma ordem por vez: primeiro o que está
+   imprimindo, depois a fila na ordem definida. Com mais de uma, cada ordem que imprime ocupa a sua impressora até a hora prevista, e
+   cada ordem da fila, na ordem definida, vai para a impressora que fica livre primeiro (no empate, a de número menor). imp: a impressora
+   (só com mais de uma). */
 function filaProducao() {
   const ativos = S.ordens.filter(ORDEM_ATIVA);
   const peso = o => (o.status === 'imprimindo' ? 0 : 1);
   ativos.sort((a, b) => peso(a) - peso(b) || num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || '')));
+  if (numImpressoras() > 1) return filaVariasImpressoras(ativos);
   let t = Date.now();
   return ativos.map(o => {
     const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
@@ -300,6 +332,41 @@ function filaProducao() {
     t = Math.max(t, fim);
     return { o, p, horas, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo };
   });
+}
+function filaVariasImpressoras(ativos) {
+  const agora = Date.now(), n = numImpressoras(), livreEm = Array.from({ length: n + 1 }, () => agora);
+  const item = (o, p, horas, ini, fim, imp) => ({ o, p, horas, imp, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo });
+  return ativos.map(o => {
+    const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
+    if (o.status === 'imprimindo') {
+      const k = impressoraDe(o), ini = o.inicio ? Math.min(agora, Date.parse(o.inicio) || agora) : agora, fim = Math.max(ini + horas * 36e5, agora);
+      livreEm[k] = Math.max(livreEm[k], fim);
+      return item(o, p, horas, ini, fim, k);
+    }
+    let k = 1;
+    for (let i = 2; i <= n; i++) if (livreEm[i] < livreEm[k]) k = i;
+    const ini = livreEm[k], fim = ini + horas * 36e5;
+    livreEm[k] = fim;
+    return item(o, p, horas, ini, fim, k);
+  });
+}
+/* Quando uma ordem nova (horas de impressão) ficaria pronta: no fim da fila ou, passando na frente (frente), logo depois do que imprime.
+   Com uma impressora, a conta de sempre (depois de tudo); com mais, na que fica livre primeiro. { ini, fim } em milissegundos. */
+function previsaoOrdemNova(horas, frente) {
+  const fila = filaProducao(), base = frente ? fila.filter(x => x.o.status === 'imprimindo') : fila, agora = Date.now();
+  if (numImpressoras() < 2) { const ini = Math.max(agora, ...base.map(x => +x.fim)); return { ini, fim: ini + horas * 36e5 }; }
+  const livreEm = Array.from({ length: numImpressoras() + 1 }, () => agora);
+  base.forEach(x => { const k = x.imp || impressoraDe(x.o); livreEm[k] = Math.max(livreEm[k], +x.fim); });
+  const ini = Math.min(...livreEm.slice(1));
+  return { ini, fim: ini + horas * 36e5 };
+}
+/* Com mais de uma impressora: as que ficaram com mais de uma ordem imprimindo (ex.: dois aparelhos iniciaram ao mesmo tempo, cada um na
+   primeira livre que via). [{ k, ordens }] */
+function impressorasComDuas() {
+  if (numImpressoras() < 2) return [];
+  const m = new Map();
+  S.ordens.filter(o => o.status === 'imprimindo').forEach(o => { const k = impressoraDe(o); m.set(k, [...(m.get(k) || []), o]); });
+  return [...m].filter(([, os]) => os.length > 1).map(([k, ordens]) => ({ k, ordens }));
 }
 /* O que a fila ainda vai gastar (só leitura: nenhuma conta de custo ou de estoque muda). Cada ordem que está imprimindo ou na
    fila, na ordem da fila, tira do estoque o peso cadastrado no produto: a de trás já vê o que as da frente vão usar.
@@ -429,6 +496,7 @@ function registrarVenda(d) {
     devolucoes: [], criadoEm: agoraISO(),
   };
   if (d.shopeeOrderSn) v.shopeeOrderSn = String(d.shopeeOrderSn);
+  poeMarca(v, 'criadoPor', v.criadoEm);                              // quem registrou o pedido
   recalcularVenda(v);
   return put('vendas', v);
 }
@@ -626,12 +694,16 @@ function registrarCompra(d) {
     // no banco, a média é refeita com o estoque de lá (outro aparelho pode ter gasto ou comprado neste instante)
     put('filamentos', f, { media: { p: 'precoKg', q: 'estoqueG', n: g, v: valor, e: 1000, k: 2 } });
   }
-  return put('compras', {
+  const compra = {
     // id vindo de fora (código fixo): a mesma compra feita nos dois aparelhos entra uma vez só
     id: d.id && ID_OK.test(String(d.id)) ? String(d.id) : uid(), data: d.data || hoje(), filamentoId: d.filamentoId || '', fornecedorId: d.fornecedorId || '',
     pesoG: g, valor, precoKg: g > 0 ? valor / (g / 1000) : 0, obs: d.obs || '', criadoEm: agoraISO(),
     ...(f && g > 0 ? { ...antes, precoDepois: num(f.precoKg) } : {}),
-  });
+    // registrada no boleto: o código da conta a pagar (o Corrigir acerta o valor dela junto)
+    ...(d.boleto && ID_OK.test(String(d.boleto)) ? { boleto: String(d.boleto) } : {}),
+  };
+  poeMarca(compra, 'criadoPor', compra.criadoEm);                    // quem registrou
+  return put('compras', compra);
 }
 /* Frete de uma nota com vários itens (a janela Registrar compra): repartido pelo valor de cada item, como no exemplo (e como o frete dos
    pedidos); sem valor nenhum, em partes iguais. A soma dá o frete inteiro: os centavos que sobram (ou passam) do arredondamento ficam
@@ -656,6 +728,37 @@ function comFreteDividido(valores, frete, chaves = []) {
     if (!tirou) break;
   }
   return vs.map((v, k) => arred(v + cents[k] / 100, 2));
+}
+/* ---------- Corrigir uma compra lançada errada ----------
+   Excluir a compra não refaz o preço médio (nem há Desfazer em compra): o Corrigir é o caminho. Dá para refazer a conta sozinho, com
+   certeza, quando a compra guardou o preço médio e o estoque de antes dela (precoAntes e estAntes, desde a versão 19), é a última compra
+   deste filamento e o preço médio de hoje ainda é o que ela deixou (precoDepois): então o preço médio é recalculado como se ela tivesse
+   sido lançada certa, com a conta de sempre (a de registrarCompra). Nos outros casos (compra antiga, sem o preço de antes; outra compra ou
+   mudança de preço depois dela), a pessoa confere o preço médio de depois da correção. */
+function compraRefaz(c) {
+  const f = c && byId('filamentos', c.filamentoId), tem = v => v !== undefined && v !== null && v !== '' && isFinite(Number(v));
+  if (!f || !tem(c.precoAntes) || !tem(c.estAntes) || !tem(c.precoDepois)) return false;
+  if (S.compras.some(x => x.id !== c.id && x.filamentoId === c.filamentoId && String(x.criadoEm || '') > String(c.criadoEm || ''))) return false;
+  // 1 centavo de folga: as compras gravadas até a versão 21 guardaram o precoDepois com a conta em ponto flutuante deste aparelho, que às
+  // vezes dava 1 centavo a menos que a do banco (132,76 no lugar de 132,77). Não é outra compra nem mudança de preço
+  return Math.abs(arred(f.precoKg, 2) - arred(c.precoDepois, 2)) < 0.015;
+}
+/* O preço médio refeito: o de antes da compra com o estoque de antes, mais esta compra com o peso e o valor corrigidos. A mesma conta (e o
+   mesmo arredondamento) do banco para a compra lançada certa: bancoMedia, de banco-local.js. */
+const precoRefeito = (c, pesoG, valor) => { const g = num(pesoG); return g > 0 ? bancoMedia(Math.max(0, num(c.estAntes)), 1000, num(c.precoAntes), num(valor), g, 2) : num(c.precoDepois); };
+/* O boleto da compra (a conta a pagar que nasceu com ela), ou null. Desde a versão 22 a compra registrada no boleto guarda o código dele
+   (boleto). As de antes: a compra de um item tem o boleto com o código dela (codigoBoleto); na nota com vários itens, o boleto leva o menor
+   código das linhas, o de outra compra da mesma nota (o mesmo dia e fornecedor, gravada no mesmo toque, de código menor; o boleto da nota
+   lista as linhas na observação). */
+function boletoDaCompra(c) {
+  if (!c) return null;
+  if (c.boleto) { const k = byId('contas', String(c.boleto)); return k && k.tipo === 'pagar' ? k : null; }
+  const so = byId('contas', codigoBoleto(c.id));
+  if (so && so.tipo === 'pagar') return so;
+  const t = Date.parse(c.criadoEm || ''), perto = x => isFinite(t) && Math.abs(Date.parse((x && x.criadoEm) || '') - t) < 1500, f = byId('filamentos', c.filamentoId);
+  if (!f) return null;
+  return S.compras.filter(x => x.id < c.id && x.data === c.data && (x.fornecedorId || '') === (c.fornecedorId || '') && !x.boleto && perto(x)).map(x => byId('contas', codigoBoleto(x.id)))
+    .find(k => k && k.tipo === 'pagar' && perto(k) && / itens\)$/.test(String(k.descricao || '')) && String(k.obs || '').split('; ').some(l => l.startsWith(f.nome + ':'))) || null;
 }
 /* Tira o peso do estoque; o preço médio do filamento não é recalculado. */
 function excluirCompra(c) {
@@ -797,11 +900,13 @@ function registrarFalha(d) {
   const o = d.ordemId ? byId('ordens', d.ordemId) : null;
   if (o && !d.evento && !d.contada) { o.falhas = falhasDaOrdem(o) + 1; putContagem('ordens', o); }
   if (f && g > 0) { f.estoqueG = arred(num(f.estoqueG) - g, 2); put('filamentos', f); }
-  return put('falhas', {
+  const falha = {
     id: d.id && ID_OK.test(String(d.id)) ? String(d.id) : uid(), data: d.data || hoje(), produtoId: d.produtoId || '', filamentoId: d.filamentoId || '', gramas: g,
     motivo: d.motivo || '', obs: d.obs || '', custo: f ? g / 1000 * num(f.precoKg) : 0, criadoEm: agoraISO(), ...(d.ordemId ? { ordemId: String(d.ordemId) } : {}),
     ...(d.ordemId && d.evento && ID_OK.test(String(d.evento)) ? { evento: String(d.evento) } : {}),
-  });
+  };
+  poeMarca(falha, 'criadoPor', falha.criadoEm);                      // quem registrou
+  return put('falhas', falha);
 }
 function excluirFalha(x) {
   const f = byId('filamentos', x.filamentoId);
@@ -874,6 +979,7 @@ function pagarConta(c, d = {}) {
   if (c.pagoEm) return null;
   const valorOriginal = num(c.valor);
   c.pagoEm = d.data || hoje();
+  poeMarca(c, 'pagoPor', c.pagoEm);                                  // quem pagou (ou recebeu)
   c.valorPago = num(d.valor) > 0 ? arred(d.valor, 2) : valorOriginal;
   const resto = arred(valorOriginal - c.valorPago, 2);
   if (d.parcial && resto > 0) {
@@ -908,6 +1014,7 @@ const lancamentosDaConta = c => S.lancamentos.filter(l => l.contaId === c.id || 
 function desfazerPagamento(c) {
   lancamentosDaConta(c).forEach(l => rm('lancamentos', l.id));
   c.pagoEm = ''; c.valorPago = 0; c.lancamentoId = '';
+  delete c.pagoPor;
   put('contas', c);
 }
 function excluirConta(c) {

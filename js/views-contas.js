@@ -64,17 +64,18 @@ function ctaDetalhes(c) {
 }
 /* Uma linha da lista: vencimento e situação, descrição com os detalhes, valor e os botões. */
 function ctaLinha(c) {
-  const paga = !!c.pagoEm, receber = c.tipo === 'receber', valor = ctaValor(c);
-  const quando = paga ? `<small>${receber ? 'recebida' : 'paga'} em ${esc(dataBR(c.pagoEm))}</small>` : '';
+  const paga = !!c.pagoEm, receber = c.tipo === 'receber', valor = ctaValor(c), quem = paga ? nomeDaMarca(c.pagoPor, c.pagoEm) : '';
+  const quando = paga ? `<small>${receber ? 'recebida' : 'paga'} em ${esc(dataBR(c.pagoEm))}${quem ? ' por ' + esc(quem) : ''}</small>` : '';
   const previsto = paga && arred(valor, 2) !== arred(c.valor, 2) ? `<small>previsto ${brl(c.valor)}</small>` : '';
   const botoes = paga
     ? ctaBotao('Desfazer', 'ctaDesfazer', c.id) + ctaBotao('Excluir', 'ctaExcluir', c.id, 'danger')
     : ctaBotao(receber ? 'Receber' : 'Pagar', 'ctaPagar', c.id, '') + ctaBotao('Editar', 'ctaEditar', c.id) + ctaBotao('Excluir', 'ctaExcluir', c.id, 'danger');
+  // no celular, um cartão por conta: a descrição e o valor no alto; o vencimento e a situação embaixo; os botões à vista
   return `<tr>
-      <td class="num">${c.vencimento ? esc(dataBR(c.vencimento)) : '—'} ${ctaSelo(c)}${quando}</td>
-      <td style="min-width:200px"${c.obs ? ` title="${esc(c.obs)}"` : ''}><b>${esc(c.descricao || 'Conta')}</b>${ctaDetalhes(c)}</td>
-      <td class="right num${paga && receber ? ' pos' : ''}">${brl(valor)}${previsto}</td>
-      <td><div class="rowbtns">${botoes}</div></td></tr>`;
+      <td class="num k-s">${c.vencimento ? esc(dataBR(c.vencimento)) : '—'} ${ctaSelo(c)}${quando}</td>
+      <td class="k-t" style="min-width:200px"${c.obs ? ` title="${esc(c.obs)}"` : ''}><b>${esc(c.descricao || 'Conta')}</b>${ctaDetalhes(c)}</td>
+      <td class="right num k-v${paga && receber ? ' pos' : ''}">${brl(valor)}${previsto}</td>
+      <td class="k-b"><div class="rowbtns">${botoes}</div></td></tr>`;
 }
 
 /* ---------- Tela ---------- */
@@ -103,7 +104,7 @@ VIEWS.contas = function () {
     const mostra = pagas.slice(0, ctaQtdPagas);
     titulo = 'Pagas e recebidas';
     corpo = pagas.length
-      ? tabela(cols, mostra.map(ctaLinha).join('')) + (pagas.length > mostra.length
+      ? tabela(cols, mostra.map(ctaLinha).join(''), 'cartoes') + (pagas.length > mostra.length
         ? `<div class="inline" style="margin-top:10px"><span class="hint" style="margin:0">Mostrando as ${nf(mostra.length)} mais recentes de ${nf(pagas.length)} contas pagas e recebidas.</span>
             <button type="button" class="btn ghost sm" onclick="ctaMaisPagas()">Mostrar mais</button></div>` : '')
       : vazio('Nenhuma conta paga ou recebida ainda. Quando você marcar uma conta como paga ou recebida, ela aparece aqui.');
@@ -112,7 +113,7 @@ VIEWS.contas = function () {
     const total = lista.length > 1
       ? `<tr class="total"><td colspan="2">Total em aberto</td><td class="right num">${brl(soma(lista, 'valor'))}</td><td></td></tr>` : '';
     titulo = aba === 'pagar' ? 'Contas a pagar em aberto' : 'Contas a receber em aberto';
-    corpo = lista.length ? tabela(cols, lista.map(ctaLinha).join('') + total)
+    corpo = lista.length ? tabela(cols, lista.map(ctaLinha).join('') + total, 'cartoes')
       : aba === 'pagar'
         ? vazio('Nenhuma conta a pagar em aberto. Cadastre aqui boletos, aluguel e outras contas com vencimento, para não esquecer de pagar.', novaPagar(''))
         : vazio('Nenhuma conta a receber em aberto. Aqui ficam os valores que os clientes ainda vão pagar, como o restante de uma encomenda.', novaReceber(''));
@@ -150,6 +151,7 @@ function ctaEditar(id, tipo) {
   openForm({
     title: c ? (pagar ? 'Editar conta a pagar' : 'Editar conta a receber') : (pagar ? 'Nova conta a pagar' : 'Nova conta a receber'),
     registro: c ? ['contas', c.id] : null,
+    reabrir: c ? () => ctaEditar(c.id) : null,         // gravação recusada (o outro aparelho mudou a conta): volta com o digitado
     fields: [
       ...(origem ? [{ type: 'html', html: `<p class="hint">Ligada a: ${esc(origem.texto)}.</p>` }] : []),
       { k: 'descricao', label: 'Descrição', req: true, full: true, ph: pagar ? 'Ex.: Aluguel de dezembro' : 'Ex.: Restante da encomenda de chaveiros' },
@@ -207,6 +209,7 @@ function ctaPagar(id) {
   openForm({
     title: receber ? 'Receber conta' : 'Pagar conta',
     registro: ['contas', c.id],                       // se a conta mudar em outro aparelho com a janela aberta, não paga em cima
+    reabrir: () => ctaPagar(id),                      // e a janela volta com o que foi digitado
     saveLabel: receber ? 'Marcar como recebida' : 'Marcar como paga',
     fields: [
       { type: 'html', html: resumo },

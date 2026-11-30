@@ -24,6 +24,34 @@ function bancoArred(x, casas) {
   const r = Number(Math.round(Number(a + 'e' + casas)) + 'e-' + casas);
   return isFinite(r) ? s * r || 0 : s * Math.round(a * 10 ** casas) / 10 ** casas || 0;
 }
+/* O valor exato de um número como o banco o recebe no JSON (o texto mais curto dele, o mesmo do JSON.stringify): { n, e } = n / 10^e. */
+function bancoDecimal(x) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(x));
+  if (!m) return null;
+  let dig = m[2] + (m[3] || ''), e = (m[3] || '').length - Number(m[4] || 0);
+  if (e < 0) { dig += '0'.repeat(-e); e = 0; }
+  return { n: BigInt(m[1] + dig), e };
+}
+/* A média do preço (passo "m"), exata como a do banco, que faz a conta em numeric: (est / escala × preço + valor) / ((est + qtd) /
+   escala), arredondada com metade para longe do zero sobre o valor exato. Em ponto flutuante, 265,53 / 2 = 132,765 dava 132,76 aqui e
+   132,77 lá (em cerca de 5% das compras de 1 kg sobre 1 kg): a tela, o precoDepois da compra e a conta do Corrigir ficavam 1 centavo
+   diferentes do banco. Sem BigInt (navegador muito antigo), a conta de antes. */
+function bancoMedia(est, escala, preco, valor, qtd, casas) {
+  const ds = typeof BigInt === 'function' ? [est, escala, preco, valor, qtd].map(bancoDecimal) : [null];
+  if (ds.some(x => !x)) return bancoArred((est / escala * preco + valor) / ((est + qtd) / escala), casas);
+  const [E, S, P, V, Q] = ds, zero = BigInt(0), dois = BigInt(2), p10 = k => BigInt(10) ** BigInt(k);
+  // (est·preço + valor·escala) / (est + qtd): o mesmo valor, com o numerador e o denominador em números inteiros
+  const eNum = Math.max(E.e + P.e, V.e + S.e), eDen = Math.max(E.e, Q.e);
+  const nume = E.n * P.n * p10(eNum - E.e - P.e) + V.n * S.n * p10(eNum - V.e - S.e), deno = E.n * p10(eDen - E.e) + Q.n * p10(eDen - Q.e);
+  let a = nume * p10(eDen + casas), b = deno * p10(eNum);
+  if (b === zero) return 0;
+  if (b < zero) { a = -a; b = -b; }
+  const neg = a < zero, aa = neg ? -a : a;
+  let q = aa / b;
+  if ((aa % b) * dois >= b) q += BigInt(1);
+  const s = q.toString().padStart(casas + 1, '0');
+  return Number((neg && q !== zero ? '-' : '') + (casas ? s.slice(0, -casas) + '.' + s.slice(-casas) : s));
+}
 function bancoAplicarPassos(d, passos) {
   d = bancoObjeto(d) ? d : {};
   (Array.isArray(passos) ? passos : []).forEach(p => {
@@ -32,7 +60,7 @@ function bancoAplicarPassos(d, passos) {
       if (!bancoObjeto(m) || !m.p || m.p === 'id' || !m.q) return;
       const est = Math.max(0, bancoNum(d[m.q]) ?? 0), qtd = bancoNum(m.n), valor = bancoNum(m.v) ?? 0;
       const escala = bancoNum(m.e) ?? 1, casas = Math.min(8, Math.max(0, Math.trunc(bancoNum(m.k) ?? 2)));
-      if (qtd > 0 && escala > 0) d[m.p] = bancoArred((est / escala * (bancoNum(d[m.p]) ?? 0) + valor) / ((est + qtd) / escala), casas);
+      if (qtd > 0 && escala > 0) d[m.p] = bancoMedia(est, escala, bancoNum(d[m.p]) ?? 0, valor, qtd, casas);
     });
     if (bancoObjeto(p.s)) Object.keys(p.s).forEach(k => { if (k !== 'id') d[k] = bancoCopia(p.s[k]); });
     if (Array.isArray(p.x)) p.x.forEach(k => { if (String(k) !== 'id') delete d[String(k)]; });

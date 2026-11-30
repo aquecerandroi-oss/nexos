@@ -169,19 +169,21 @@ function comVendasMes() {
     const atrasado = receber > 0 && comContasLigadas(v).some(c => !c.pagoEm && situacaoConta(c) === 'vencida');
     const situacao = [num(v.devolvido) > 0 ? selo('Devolução', 'warn') : '',
       receber > 0 ? selo('A receber ' + brl(receber), atrasado ? 'bad' : 'info') : ''].filter(Boolean).join(' ');
+    const quem = nomeDaMarca(v.criadoPor, v.criadoEm), cli = byId('clientes', v.clienteId);
+    // no celular, um cartão por pedido: o que foi vendido e o total no alto; o número, a data, o canal, o cliente e o lucro embaixo
     return `<tr>
-      <td class="num">${num(v.numero) > 0 ? `<b>${esc(v.numero)}</b>` : '—'}</td>
-      <td class="num">${esc(dataBR(v.data))}</td>
-      <td${comColNome}>${esc(resumoItensVenda(v))}<small>${comPlural(v.qtd, 'peça', 'peças')}${v.obs ? ' · ' + esc(v.obs) : ''}</small></td>
-      <td>${esc(v.canalNome || 'Sem canal')}</td>
-      <td>${nomeDe('clientes', v.clienteId)}</td>
-      <td class="right num">${brl(v.bruto)}</td>
-      <td class="right num">${brl(v.taxa)}</td>
-      <td class="right num">${brl(v.frete)}</td>
-      <td class="right num">${brl(v.imposto)}</td>
-      <td class="right num ${comSinal(v.lucro)}">${brl(v.lucro)}</td>
-      <td>${situacao || '<span class="muted">—</span>'}</td>
-      <td><div class="rowbtns">${comBotao('Detalhes', 'comDetalhesVenda', v.id)}${comBotao('Excluir', 'comExcluirVenda', v.id, 'danger')}</div></td></tr>`;
+      <td class="num k-x">${num(v.numero) > 0 ? `<b>${esc(v.numero)}</b>` : '—'}</td>
+      <td class="num k-x">${esc(dataBR(v.data))}</td>
+      <td class="k-t"${comColNome}>${esc(resumoItensVenda(v))}<small>${comPlural(v.qtd, 'peça', 'peças')}${v.obs ? ' · ' + esc(v.obs) : ''}${quem ? ' · por ' + esc(quem) : ''}</small><small class="k-cel">${num(v.numero) > 0 ? 'nº ' + esc(v.numero) + ' · ' : ''}${esc(dataBR(v.data))} · ${esc(v.canalNome || 'Sem canal')}${cli ? ' · ' + esc(cli.nome) : ''}</small></td>
+      <td class="k-x">${esc(v.canalNome || 'Sem canal')}</td>
+      <td class="k-x">${nomeDe('clientes', v.clienteId)}</td>
+      <td class="right num k-v">${brl(v.bruto)}</td>
+      <td class="right num k-x">${brl(v.taxa)}</td>
+      <td class="right num k-x">${brl(v.frete)}</td>
+      <td class="right num k-x">${brl(v.imposto)}</td>
+      <td class="right num k-s ${comSinal(v.lucro)}" data-l="Lucro">${brl(v.lucro)}</td>
+      <td class="${situacao ? 'k-s' : 'k-x'}">${situacao || '<span class="muted">—</span>'}</td>
+      <td class="k-b"><div class="rowbtns">${comBotao('Detalhes', 'comDetalhesVenda', v.id)}${comBotao('Excluir', 'comExcluirVenda', v.id, 'danger')}</div></td></tr>`;
   }).join('');
   const total = `<tr class="total"><td colspan="5">Total do mês</td>
       <td class="right num">${brl(r.bruto)}</td>
@@ -192,7 +194,7 @@ function comVendasMes() {
       <td>${receberMes > 0 ? selo('A receber ' + brl(receberMes), 'info') : ''}</td><td></td></tr>`;
   return `<h2>Pedidos de ${mes} <small>${comPlural(r.n, 'pedido', 'pedidos')}</small></h2>` +
     tabela(['Nº', 'Data', 'Itens', 'Canal', 'Cliente', { t: 'Total', r: 1 }, { t: 'Taxas', r: 1 }, { t: 'Frete', r: 1 },
-      { t: 'Imposto', r: 1 }, { t: 'Lucro', r: 1 }, 'Situação', ''], linhas + total);
+      { t: 'Imposto', r: 1 }, { t: 'Lucro', r: 1 }, 'Situação', ''], linhas + total, 'cartoes');
 }
 
 /* ---------- Novo pedido ---------- */
@@ -410,8 +412,9 @@ function comDetalhesVenda(id) {
   if (!v) { toast('Este pedido não existe mais.', 'bad'); return; }
   const its = itensVenda(v), devs = Array.isArray(v.devolucoes) ? v.devolucoes : [];
   const cli = byId('clientes', v.clienteId), orc = byId('orcamentos', v.orcamentoId);
+  const quem = nomeDaMarca(v.criadoPor, v.criadoEm);
   const info = [esc(dataBR(v.data)), esc(v.canalNome || 'Sem canal'), cli ? esc(cli.nome) : 'Sem cliente',
-    orc ? 'Orçamento nº ' + esc(orc.numero) : '', v.shopeeOrderSn ? 'Shopee ' + esc(v.shopeeOrderSn) : ''].filter(Boolean).join(' · ');
+    orc ? 'Orçamento nº ' + esc(orc.numero) : '', v.shopeeOrderSn ? 'Shopee ' + esc(v.shopeeOrderSn) : '', quem ? 'registrado por ' + esc(quem) : ''].filter(Boolean).join(' · ');
   const devolvido = soma(its, 'devolvido');
   const tabItens = tabela(['Produto', { t: 'Vendidas', r: 1 }, { t: 'Devolvidas', r: 1 }, { t: 'Preço un.', r: 1 }, { t: 'Total', r: 1 }, { t: 'Lucro', r: 1 }],
     its.map(i => `<tr>
@@ -479,9 +482,14 @@ function comNovaDevolucao(id) {
   if (!opcoes.length) { toast('Todas as peças deste pedido já foram devolvidas.'); return; }
   const mes = /^\d{4}-(0[1-9]|1[0-2])/.test(String(v.data || '')) ? nomeMesLongo(String(v.data).slice(0, 7)) : '';
   const posicao = valor => (valor === '' ? -1 : Math.round(num(valor)));      // posição do item no pedido (-1: nenhum)
+  const devs0 = new Set((Array.isArray(v.devolucoes) ? v.devolucoes : []).map(x => x.id));
   openForm({
     title: 'Devolução — ' + comTituloPedido(v),
     registro: ['vendas', v.id],                       // pedido mudado em outro aparelho com a janela aberta: não grava em cima
+    reabrir: () => comNovaDevolucao(id),              // e a janela volta com o que foi digitado
+    // menos quando o outro aparelho registrou, no meio tempo, uma devolução do mesmo item (talvez a mesma): salvar de novo devolveria em
+    // dobro. Então nada volta, e o aviso de sempre diz que a tela já mostra como ficou
+    podeVoltar: valores => { const a = byId('vendas', id); return !!a && !(Array.isArray(a.devolucoes) ? a.devolucoes : []).some(x => !devs0.has(x.id) && posicao(String(x.item)) === posicao(String(valores.itemDevolvido ?? ''))); },
     fields: [
       // o nome não pode ser "item": form.elements.item é uma função do navegador, não o campo
       { k: 'itemDevolvido', label: 'Item devolvido', type: 'select', full: true, options: opcoes.length > 1 ? [['', '— escolha o item —'], ...opcoes] : opcoes },
@@ -576,15 +584,16 @@ VIEWS.orcamentos = function () {
     const itens = o.itens || [], status = comStatusOrc(o), t = totalOrcamento(o), contaSinal = comContaSinal(o);
     const vencido = status === 'aberto' && !!o.validade && o.validade < dia;
     const produz = status === 'aprovado' && !o.ordensGeradas && itens.some(i => byId('produtos', i.produtoId));
+    // no celular, um cartão por orçamento: o número e o cliente com o total no alto; os itens, a validade e a situação embaixo
     return `<tr>
-      <td class="num"><b>${esc(o.numero)}</b></td>
-      <td class="num">${esc(dataBR(o.data))}</td>
-      <td>${esc(comClienteOrc(o)) || '—'}</td>
-      <td>${comPlural(itens.length, 'item', 'itens')}${itens[0] ? `<small>${esc(comDescItem(itens[0]))}</small>` : ''}</td>
-      <td class="right num">${brl(t.total)}${t.sinal > 0 ? `<small>sinal ${brl(t.sinal)}</small>` : ''}</td>
-      <td class="num">${o.validade ? esc(dataBR(o.validade)) : '—'}${vencido ? ' ' + selo('Vencido', 'warn') : ''}</td>
-      <td>${comSeloOrc(o)}${o.ordensGeradas ? '<small>Ordens de produção criadas</small>' : ''}${comOrcVendido(o) ? '<small>Venda registrada</small>' : ''}${contaSinal ? `<small>Sinal ${contaSinal.pagoEm ? 'recebido' : 'a receber'}</small>` : ''}</td>
-      <td><div class="rowbtns">
+      <td class="num k-x"><b>${esc(o.numero)}</b></td>
+      <td class="num k-x">${esc(dataBR(o.data))}</td>
+      <td class="k-t"><span class="k-cel-i"><b>Nº ${esc(o.numero)}</b> · </span>${esc(comClienteOrc(o)) || '—'}<small class="k-cel">${esc(dataBR(o.data))}</small></td>
+      <td class="k-s">${comPlural(itens.length, 'item', 'itens')}${itens[0] ? `<small>${esc(comDescItem(itens[0]))}</small>` : ''}</td>
+      <td class="right num k-v">${brl(t.total)}${t.sinal > 0 ? `<small>sinal ${brl(t.sinal)}</small>` : ''}</td>
+      <td class="num k-s" data-l="Válido até">${o.validade ? esc(dataBR(o.validade)) : '—'}${vencido ? ' ' + selo('Vencido', 'warn') : ''}</td>
+      <td class="k-s">${comSeloOrc(o)}${o.ordensGeradas ? '<small>Ordens de produção criadas</small>' : ''}${comOrcVendido(o) ? '<small>Venda registrada</small>' : ''}${contaSinal ? `<small>Sinal ${contaSinal.pagoEm ? 'recebido' : 'a receber'}</small>` : ''}</td>
+      <td class="k-b"><div class="rowbtns">
         ${comBotao('PDF', 'comOrcamentoPDF', o.id)}
         ${comBotao('WhatsApp', 'comOrcamentoTexto', o.id)}
         ${comBotao('Editar', 'comEditarOrcamento', o.id)}
@@ -594,7 +603,7 @@ VIEWS.orcamentos = function () {
         ${comBotao('Excluir', 'comExcluirOrcamento', o.id, 'danger')}
       </div></td></tr>`;
   }).join('');
-  return topo + `<div class="panel">${tabela(['Nº', 'Data', 'Cliente', 'Itens', { t: 'Total', r: 1 }, 'Validade', 'Situação', ''], linhas)}</div>`;
+  return topo + `<div class="panel">${tabela(['Nº', 'Data', 'Cliente', 'Itens', { t: 'Total', r: 1 }, 'Validade', 'Situação', ''], linhas, 'cartoes')}</div>`;
 };
 /* Itens que valem no orçamento: só os que têm descrição ou produto do catálogo. Sem quantidade vale 1. */
 function comItensOrc(itens) {
@@ -660,6 +669,7 @@ function comEditarOrcamento(id) {
   openForm({
     title: o ? 'Orçamento nº ' + o.numero : 'Novo orçamento',
     registro: o ? ['orcamentos', o.id] : null,
+    reabrir: o ? () => comEditarOrcamento(o.id) : null,         // gravação recusada (o outro aparelho mudou o orçamento): volta com o digitado
     wide: true,
     foco: 'clienteId',          // o cursor começa no Cliente: digitar já escolhe o cliente cadastrado (o nome avulso é só para quem não é)
     fields: [
@@ -1070,14 +1080,15 @@ VIEWS.clientes = function () {
   const linhas = lista.map(({ c, h }) => {
     const busca = comNorm([c.nome, c.telefone, String(c.telefone || '').replace(/\D/g, ''), c.email, c.cidade].join(' '));
     const contato = c.telefone ? esc(c.telefone) + (c.email ? `<small>${esc(c.email)}</small>` : '') : c.email ? esc(c.email) : '—';
+    // no celular, um cartão por cliente: o nome e o total comprado no alto; o contato, os pedidos e o que deve embaixo
     return `<tr data-busca="${esc(busca)}">
-      <td><b>${esc(c.nome)}</b>${c.cidade ? `<small>${esc(c.cidade)}</small>` : ''}</td>
-      <td>${contato}</td>
-      <td class="right num">${nf(h.vendas.length)}</td>
-      <td class="right num">${brl(h.total)}</td>
-      ${temReceber ? `<td class="right num">${h.aReceber > 0 ? brl(h.aReceber) : '—'}</td>` : ''}
-      <td class="num">${h.ultima ? esc(dataBR(h.ultima)) : '—'}</td>
-      <td><div class="rowbtns">
+      <td class="k-t"><b>${esc(c.nome)}</b>${c.cidade ? `<small>${esc(c.cidade)}</small>` : ''}<small class="k-cel">${comPlural(h.vendas.length, 'pedido', 'pedidos')}${h.ultima ? ' · último ' + esc(dataBR(h.ultima)) : ''}</small></td>
+      <td class="${contato === '—' ? 'k-x' : 'k-s'}">${contato}</td>
+      <td class="right num k-x">${nf(h.vendas.length)}</td>
+      <td class="right num k-v">${brl(h.total)}</td>
+      ${temReceber ? `<td class="right num ${h.aReceber > 0 ? 'k-s' : 'k-x'}" data-l="A receber">${h.aReceber > 0 ? brl(h.aReceber) : '—'}</td>` : ''}
+      <td class="num k-x">${h.ultima ? esc(dataBR(h.ultima)) : '—'}</td>
+      <td class="k-b"><div class="rowbtns">
         ${comBotao('Histórico', 'comHistoricoCliente', c.id)}
         ${comBotao('Editar', 'comEditarCliente', c.id)}
         ${comBotao('Excluir', 'comExcluirCliente', c.id, 'danger')}
@@ -1089,7 +1100,7 @@ VIEWS.clientes = function () {
       <div class="espaco" style="max-width:420px"><label for="comBuscaIn">Buscar cliente</label><input id="comBuscaIn" type="search" value="${esc(comBusca)}" placeholder="Nome, telefone, e-mail ou cidade" autocomplete="off" oninput="comFiltrarClientes(this.value)"></div>
     </div>
     <div class="panel" id="comClientes">
-      ${tabela(cols, linhas)}
+      ${tabela(cols, linhas, 'cartoes')}
       <div class="empty" id="comSemCliente" hidden>Nenhum cliente encontrado com essa busca.</div>
     </div>`;
 };
@@ -1114,6 +1125,7 @@ function comEditarCliente(id) {
   openForm({
     title: c ? 'Editar cliente' : 'Novo cliente',
     registro: c ? ['clientes', c.id] : null,
+    reabrir: c ? () => comEditarCliente(c.id) : null,
     fields: [
       { k: 'nome', label: 'Nome', req: true, full: true },
       { k: 'telefone', label: 'Telefone / WhatsApp', type: 'tel', ph: '(11) 99999-9999' },
