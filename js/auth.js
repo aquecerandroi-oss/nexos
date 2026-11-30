@@ -155,6 +155,32 @@ async function sair() {
   if (erro) { try { localStorage.removeItem(sb.auth.storageKey); } catch (e) { console.warn(e); } }
   location.reload();
 }
+/* Sair de todos os aparelhos: encerra no servidor todas as sessões desta conta (os PCs, o celular e este aparelho), para quando um
+   aparelho se perdeu ou alguém pode ter visto a senha. Nos outros aparelhos a saída vale quando o acesso em uso vencer (até 1 h). */
+function sairDeTodos() {
+  perguntar('Sair de todos os aparelhos?', 'Os PCs, o celular e este aparelho vão pedir o e-mail e a senha de novo (nos outros, em até 1 hora). Use se perdeu um aparelho ou se alguém pode ter visto a sua senha.', [
+    { rotulo: 'Sair de todos', cls: '', fn: sairDeTodosAgora },
+    { rotulo: 'Cancelar', foco: true }]);
+}
+let sairTodosEsperaMs = 5000;   // depois disso sem resposta, avisa que ainda está saindo (os testes encurtam)
+async function sairDeTodosAgora() {
+  if (temPendencias() && !confirmar('Ainda há dados sendo salvos. Sair mesmo assim?')) return;
+  // Quem decide é a resposta do servidor: o pedido não para no meio, então com a internet lenta ele pode encerrar as sessões
+  // depois de muitos segundos. Por isso a demora só avisa que continua tentando (sem dizer que falhou) e authSaindo segue
+  // ligado: quando a resposta chega, sem erro a página recarrega e cai na entrada; com erro, avisa e fica tudo como estava.
+  authSaindo = true;
+  let aviso = null;
+  const demora = setTimeout(() => { aviso = toast('O servidor ainda não respondeu. Continuo tentando sair de todos os aparelhos; se a tela não voltar para a entrada, confira a internet e tente de novo.', 'warn'); }, sairTodosEsperaMs);
+  let erro = null;
+  try {
+    const r = await sb.auth.signOut({ scope: 'global' });
+    erro = r && r.error;
+  } catch (e) { erro = e || new Error('erro desconhecido'); }
+  clearTimeout(demora);
+  if (aviso) aviso._sair();   // a resposta chegou: o "continuo tentando" sai da tela
+  if (erro) { authSaindo = false; return toast('Não foi possível sair dos outros aparelhos (' + (erro.message || erro) + '). Confira a internet e tente de novo.', 'bad'); }
+  location.reload();
+}
 async function boot() {
   if (DEMO) { EU = { id: 'demo', email: 'demonstração', papel: 'dono' }; return iniciarApp(); }
   if (!window.supabase) {
@@ -287,13 +313,31 @@ async function removerMembro(id, email) {
   toast(email + ' foi removido da equipe.');
   carregarEquipe();
 }
+/* Trocar a senha pede a senha atual: quem só tem a sessão aberta (um PC destravado, um celular emprestado) não troca a senha
+   nem tranca o dono para fora pela tela. A senha atual é conferida num cliente à parte (um só por página), que não guarda sessão
+   e sai logo em seguida; o pedido de troca também leva current_password, que o Supabase confere no servidor quando "Require
+   current password when changing password" está ligado no painel. Trocar a senha encerra as outras sessões da conta: os outros
+   aparelhos pedem a senha nova quando o acesso em uso vencer (até 1 h). */
+let clienteConfere = null;
+async function confereSenhaAtual(senha) {
+  if (!clienteConfere) clienteConfere = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'nexos-confere-senha' } });
+  const { error } = await clienteConfere.auth.signInWithPassword({ email: EU.email, password: senha });
+  if (!error) { try { await clienteConfere.auth.signOut({ scope: 'local' }); } catch (e) { console.warn(e); } }
+  return error;
+}
 async function trocarSenha(e) {
   e.preventDefault();
-  const f = e.target, nova = f.nova.value;
+  const f = e.target, atual = f.atual.value, nova = f.nova.value, botao = $('button:not([type=button])', f);
   if (nova !== f.nova2.value) return toast('As senhas não são iguais.', 'bad');
-  const { error } = await sb.auth.updateUser({ password: nova });
-  if (error) return toast('Não foi possível trocar a senha: ' + error.message, 'bad');
-  f.reset(); toast('Senha alterada.');
+  if (nova === atual) return toast('A senha nova é igual à atual.', 'bad');
+  if (botao) botao.disabled = true;
+  try {
+    const eAtual = await confereSenhaAtual(atual);
+    if (eAtual) return toast(/invalid|credentials/i.test(eAtual.message || '') ? 'A senha atual não confere. Esqueceu? Use "Sair deste aparelho" e, na entrada, "Esqueci a senha".' : 'Não foi possível conferir a senha atual: ' + eAtual.message, 'bad');
+    const { error } = await sb.auth.updateUser({ password: nova, current_password: atual });
+    if (error) return toast('Não foi possível trocar a senha: ' + error.message, 'bad');
+    f.reset(); toast('Senha alterada. Os outros aparelhos com esta conta vão pedir a senha nova em até 1 hora; este continua conectado.');
+  } finally { if (botao) botao.disabled = false; }
 }
 
 /* ---------- Tela: Perfil e equipe ---------- */
@@ -316,13 +360,14 @@ VIEWS.perfil = function () {
       <div class="actions"><button class="btn">Salvar empresa</button></div>
     </form>
     <div class="panel"><h2>Equipe</h2><div id="equipe">${equipeHTML()}</div></div>
-    ${DEMO ? '' : `<form class="panel" onsubmit="trocarSenha(event)"><h2>Minha conta</h2>
+    ${DEMO ? '' : `<form class="panel conta" onsubmit="trocarSenha(event)"><h2>Minha conta</h2>
       <p class="muted" style="margin-bottom:12px">Você entrou como <b>${esc(EU.email)}</b>.</p>
       <div class="grid3">
+        <div class="full"><label for="sAtual">Senha atual</label><input id="sAtual" name="atual" type="password" autocomplete="current-password" required maxlength="72"></div>
         <div><label for="sNova">Nova senha</label><input id="sNova" name="nova" type="password" autocomplete="new-password" required minlength="8" maxlength="72"></div>
         <div><label for="sNova2">Repita a nova senha</label><input id="sNova2" name="nova2" type="password" autocomplete="new-password" required minlength="8" maxlength="72"></div>
       </div>
-      <div class="actions"><button type="button" class="btn ghost" onclick="sair()">Sair do sistema</button><button class="btn">Trocar senha</button></div>
+      <div class="actions"><button type="button" class="btn ghost" onclick="sair()">Sair deste aparelho</button><button type="button" class="btn ghost" onclick="sairDeTodos()">Sair de todos os aparelhos</button><button class="btn">Trocar senha</button></div>
     </form>`}
     <div class="panel"><h2>Backup</h2>
       <p class="muted" style="margin-bottom:12px">Os dados ficam salvos na nuvem. O backup é uma cópia extra em arquivo, guardada com você. Fotos e modelos 3D enviados não entram no backup: guarde esses arquivos também no seu computador.</p>

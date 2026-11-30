@@ -20,3 +20,17 @@ supabase/.branches/
 *.stl
 *.3mf
 *.gcode
+*.gco
+*.obj
+*.step
+*.stp
+# Na raiz: arquivos que o próprio sistema baixa (orçamento em PDF, planilhas, listas) e capturas soltas
+/*.pdf
+/*.csv
+/*.xls
+/*.xlsx
+/*.json
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp

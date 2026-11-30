@@ -1114,7 +1114,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 22;
+const VERSAO = 23;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1165,7 +1165,7 @@ const urlCache = new Map();   // path -> { url, exp }
 const nomeSeguro = n => String(n || 'arquivo').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._-]+/g, '-').slice(-80);
 function reduzirImagem(file, max = 1200, q = 0.85) {
   return new Promise(resolve => {
-    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return resolve(file);
+    if (!FOTO_TIPOS.includes(file.type)) return resolve(file);   // a mesma lista que enviarArquivo confere (logo abaixo)
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
       const k = Math.min(1, max / Math.max(img.width, img.height));
@@ -1179,10 +1179,15 @@ function reduzirImagem(file, max = 1200, q = 0.85) {
     img.src = url;
   });
 }
+/* Foto: só imagens que o navegador redesenha e regrava como JPG em reduzirImagem (SVG, HEIC e outros tipos ficam de fora). Se a
+   imagem não abrir (um arquivo renomeado, por exemplo), nada sobe. */
+const FOTO_TIPOS = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'];
 async function enviarArquivo(file, pasta, ehImagem) {
   const LIMITE = 50 * 1024 * 1024;
   if (file.size > LIMITE) throw new Error('Arquivo maior que 50 MB.');
+  if (ehImagem && !FOTO_TIPOS.includes(file.type)) throw new Error('Use uma foto JPG, PNG, WebP, GIF, AVIF ou BMP.');
   const blob = ehImagem ? await reduzirImagem(file) : file;
+  if (ehImagem && blob === file) throw new Error('Não consegui ler esta foto. Use outra (JPG, PNG ou WebP).');
   const nome = ehImagem && blob !== file ? nomeSeguro(file.name).replace(/\.[^.]+$/, '') + '.jpg' : nomeSeguro(file.name);
   const path = `${pasta}/${uid()}-${nome}`;
   await DB.enviarArquivo(path, blob, blob.type || file.type);

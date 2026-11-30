@@ -4237,6 +4237,181 @@
     ok('Corrigir compra (correção): salvar sem mudar nada não grava nada (e o aviso diz "Nada mudou", não "corrigida"), e a dica da compra antiga é curta',
       !r.grupos && r.igual && !r.aberta && r.avisos.some(t => /^Nada mudou: a compra continua como estava\./.test(t)) && !r.avisos.some(t => /Compra corrigida/.test(t)) && /Compra antiga: confira o preço médio por kg que deve ficar\./.test(dica), { r, dica: dica.slice(0, 200) });
   });
+  // 38. segurança (checkup de 30/11/2026, versão 23): a unidade do insumo vai escapada nas saídas que montavam HTML com ela crua
+  // (Registrar compra no computador e nas fichas do celular, os dois ramos da prévia da linha e coluna Sobra); a foto só aceita imagem
+  // que o navegador redesenha e regrava (as boas sobem como JPG; nada sobe se ela não abrir); a Shopee só abre os endereços oficiais
+  // em https (a função e o Conectar que a usa); trocar a senha confere a senha atual antes, num cliente à parte sem guardar sessão, e
+  // manda current_password; e Sair de todos os aparelhos pergunta antes, encerra as sessões (scope global) e, com o servidor lento,
+  // avisa que continua tentando em vez de dizer que falhou.
+  await tenta(['Segurança: a unidade do insumo vai escapada no HTML da quantidade (lista do Registrar compra e coluna Sobra)',
+    'Segurança: a janela Registrar compra com um insumo de unidade maliciosa não executa nada nem cria a tag (a unidade aparece como texto)',
+    'Segurança: as fichas do O que chegou e a prévia da linha também mostram a unidade maliciosa como texto',
+    'Segurança: a prévia da linha sem conta (quantidade apagada: "tem", "a fila usa" e "faltam") também mostra a unidade maliciosa como texto'], async () => {
+    const mal = '<img src=x onerror=window.__xss38=1><b class=xss38>';
+    const m = { t: 'ins', id: 'ins-xss38', nome: 'Insumo 38', un: mal, tem: 3, fila: 2, falta: 0, sobra: 1, minimo: 1, nivel: 'ok', pedido: false, cor: '' };
+    const hs = [cadNotaMatHTML(m), cadSobraMat(m)];
+    ok('Segurança: a unidade do insumo vai escapada no HTML da quantidade (lista do Registrar compra e coluna Sobra)',
+      hs.every(h => !h.includes('<img') && !h.includes('<b class=xss38') && h.includes('&lt;img')), hs);
+    window.__xss38 = undefined;
+    put('insumos', { id: 'ins-xss38', nome: 'Insumo XSS 38', unidade: mal, custo: 2, estoque: 0, minimo: 5 });   // acabou: entra nas fichas
+    await pausa(150); await assenta35(); limparAvisos();
+    cadNovaCompra();
+    await pausa(400);
+    const pal = cadNotaPaletaHTML();
+    const r = { aberta: !!$('#modal.open'), tag: !!document.querySelector('.xss38'), img: $$('#modal img').filter(i => i.getAttribute('src') === 'x').length,
+      nome: $('#modal').innerHTML.includes('Insumo XSS 38'), texto: $('#modal').textContent.includes(mal), exec: window.__xss38 };
+    // a ficha do insumo (cadNotaPaletaHTML) e, depois de pôr o insumo na nota, a prévia da linha (#cadNI0: "tem ... · a fila usa ...")
+    const posto = !!cadNotaPor('ins', 'ins-xss38'); cadNotaPintar(); cadNotaPrevia(); await pausa(300);
+    const linha = $('#modal #cadNI0');
+    const f = { palNome: pal.includes('Insumo XSS 38'), palCru: pal.includes('<b class=xss38'), palEsc: pal.includes('&lt;img'), posto, linha: !!linha,
+      previaTexto: !!linha && linha.textContent.includes(mal), previaEsc: !!linha && linha.innerHTML.includes('&lt;img'),
+      tag: !!document.querySelector('.xss38'), exec: window.__xss38 };
+    // o outro ramo da prévia (#cadNI0 sem conta): a quantidade apagada mostra "tem ..."; com um produto que usa o insumo numa ordem
+    // da fila, também "a fila usa ..." e "faltam ..."
+    put('produtos', { id: 'prod-xss38', nome: 'Peça XSS 38', materiais: [], insumos: [{ insumoId: 'ins-xss38', qtd: 2 }], horas: 1, estoque: 0, precos: { direta: 10 } });
+    const o38 = novaOrdem({ produtoId: 'prod-xss38', qtd: 3 });
+    await pausa(150); await assenta35();
+    window.__xss38 = undefined;
+    const q0 = $('#modal #cadNQ0'); if (q0) { q0.value = ''; q0.dispatchEvent(new Event('input', { bubbles: true })); }
+    cadNotaPrevia(); await pausa(300);
+    const l2 = $('#modal #cadNI0');
+    const g = { txt: l2 && l2.textContent, q: cadNotaEst.itens[0] && cadNotaEst.itens[0].q, partes: !!l2 && /^tem .* · a fila usa .* · faltam /.test(l2.textContent),
+      nMal: l2 ? l2.textContent.split(mal).length - 1 : 0, tag: !!document.querySelector('.xss38'), exec: window.__xss38 };
+    fechar35();
+    ok('Segurança: a janela Registrar compra com um insumo de unidade maliciosa não executa nada nem cria a tag (a unidade aparece como texto)',
+      r.aberta && !r.tag && !r.img && r.nome && r.texto && r.exec === undefined, r);
+    ok('Segurança: as fichas do O que chegou e a prévia da linha também mostram a unidade maliciosa como texto',
+      f.palNome && !f.palCru && f.palEsc && f.posto && f.linha && f.previaTexto && f.previaEsc && !f.tag && f.exec === undefined, f);
+    ok('Segurança: a prévia da linha sem conta (quantidade apagada: "tem", "a fila usa" e "faltam") também mostra a unidade maliciosa como texto',
+      g.q === 0 && g.partes && g.nMal === 3 && !g.tag && g.exec === undefined, g);
+    const ord38 = o38 && byId('ordens', o38.id); if (ord38) excluirOrdem(ord38);
+    rm('produtos', 'prod-xss38'); rm('insumos', 'ins-xss38'); await pausa(100); await assenta35();
+  });
+
+  await tenta(['Segurança: a foto do produto só aceita imagem que o navegador redesenha (SVG recusado; arquivo renomeado que não abre não sobe)'], async () => {
+    // espia o envio: nada recusado chega a DB.enviarArquivo, e PNG, JPG, WebP, GIF e BMP de verdade sobem como .jpg (image/jpeg, FF D8 FF)
+    const subidos = [], dbEnviar = DB.enviarArquivo;
+    DB.enviarArquivo = async (p, b, t) => { subidos.push({ p, t, tipo: b.type, cab: [...new Uint8Array(await b.slice(0, 3).arrayBuffer())].join(',') }); return dbEnviar.call(DB, p, b, t); };
+    try {
+      const tipo = async (t, conteudo = 'x') => { try { await enviarArquivo(new File([conteudo], 'foto', { type: t }), 'produtos', true); return 'enviou'; } catch (e) { return e.message; } };
+      const svgTxt = '<svg xmlns="http://www.w3.org/2000/svg"><script>window.__xss38b=1</script></svg>';
+      const svg = await tipo('image/svg+xml', svgTxt), pngFalso = await tipo('image/png', svgTxt), gifFalso = await tipo('image/gif');
+      const recusadosSubiram = subidos.splice(0).length;
+      const tela = t => new Promise(r => { const c = document.createElement('canvas'); c.width = 3; c.height = 2; c.getContext('2d').fillRect(0, 0, 3, 2); c.toBlob(r, t); });
+      const bmp = new Uint8Array(58), v = new DataView(bmp.buffer);
+      bmp[0] = 66; bmp[1] = 77; v.setUint32(2, 58, true); v.setUint32(10, 54, true); v.setUint32(14, 40, true); v.setInt32(18, 1, true); v.setInt32(22, 1, true); v.setUint16(26, 1, true); v.setUint16(28, 24, true); v.setUint32(34, 4, true);
+      const validas = { png: await tela('image/png'), jpeg: await tela('image/jpeg'), webp: await tela('image/webp'),
+        gif: Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), c => c.charCodeAt(0)), bmp };
+      const boas = {};
+      for (const [k, dados] of Object.entries(validas)) {
+        try {
+          const x = await enviarArquivo(new File([dados], 'foto.' + k, { type: 'image/' + k }), 'produtos', true), s = subidos.splice(0);
+          boas[k] = (s.length === 1 && s[0].p === x.path && /\.jpg$/.test(x.path) && s[0].tipo === 'image/jpeg' && s[0].t === 'image/jpeg' && s[0].cab === '255,216,255') || s;
+          removerArquivos([x.path]);
+        } catch (e) { subidos.splice(0); boas[k] = e.message; }
+      }
+      const fonte = await (await fetch('js/views-cadastros.js?t=' + Date.now())).text();
+      ok('Segurança: a foto do produto só aceita imagem que o navegador redesenha (SVG recusado; arquivo renomeado que não abre não sobe)',
+        svg === 'Use uma foto JPG, PNG, WebP, GIF, AVIF ou BMP.' && pngFalso === 'Não consegui ler esta foto. Use outra (JPG, PNG ou WebP).'
+        && gifFalso === 'Não consegui ler esta foto. Use outra (JPG, PNG ou WebP).' && !recusadosSubiram && Object.values(boas).every(b => b === true)
+        && JSON.stringify(FOTO_TIPOS) === '["image/jpeg","image/png","image/webp","image/gif","image/avif","image/bmp"]'
+        && fonte.includes("accept: 'image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp' }"), { svg, pngFalso, gifFalso, recusadosSubiram, boas });
+    } finally { DB.enviarArquivo = dbEnviar; }
+  });
+
+  await tenta(['Segurança: a conexão com a Shopee só abre os endereços oficiais da função de borda, em https'], async () => {
+    const c = { boa: shpEnderecoOk('https://open.shopee.com.br/auth?auth_type=seller&partner_id=1'), teste: shpEnderecoOk('https://open.sandbox.test-stable.shopee.com/auth?x=1'),
+      http: shpEnderecoOk('http://open.shopee.com.br/auth'), parecido: shpEnderecoOk('https://open.shopee.com.br.golpe.example/auth'),
+      js: shpEnderecoOk('javascript:alert(1)'), vazio: shpEnderecoOk(''), lixo: shpEnderecoOk('não é endereço'), nulo: shpEnderecoOk(null),
+      antigo: shpEnderecoOk('https://openplatform.shopee.com.br/api/v2/shop/auth_partner?x=1'), parceiro: shpEnderecoOk('https://partner.shopeemobile.com/api/v2/shop/auth_partner') };
+    ok('Segurança: a conexão com a Shopee só abre os endereços oficiais da função de borda, em https',
+      c.boa.startsWith('https://open.shopee.com.br/auth') && c.teste.startsWith('https://open.sandbox.test-stable.shopee.com/') && c.antigo.startsWith('https://openplatform.shopee.com.br/')
+      && !c.parceiro && !c.http && !c.parecido && !c.js && !c.vazio && !c.lixo && !c.nulo, c);
+  });
+
+  await tenta(['Segurança: Conectar a loja da Shopee confere o endereço antes de abrir (fora da lista: avisa e fica na página)'], async () => {
+    // 1º um endereço desta mesma página com outro # (se o shpConectar deixar de conferir, só o # muda e o teste não sai daqui);
+    // 2º, só se o 1º passou, um endereço parecido com o oficial (em .invalid, que nunca resolve)
+    const chamarReal = shpChamar, antes = location.href;
+    const conecta = async url => { shpChamar = async () => ({ url, estado: 'e38' }); limparAvisos(); await shpConectar(); await pausa(30);
+      return { url, avisos: avisos32(), saiu: location.href !== antes }; };
+    try {
+      const proprio = await conecta(antes.split('#')[0] + '#shp38');
+      // o 2º só roda se o shpEnderecoOk recusar o endereço parecido (se ele aceitar, a verificação falha aqui sem sair da página)
+      const urlParecida = 'https://open.shopee.com.br.golpe.invalid/auth?x=1';
+      const parecido = proprio.saiu || shpEnderecoOk(urlParecida) ? null : await conecta(urlParecida);
+      ok('Segurança: Conectar a loja da Shopee confere o endereço antes de abrir (fora da lista: avisa e fica na página)',
+        [proprio, parecido].every(x => x && !x.saiu && x.avisos.some(t => /^A Shopee devolveu um endereço inesperado\. Nada foi aberto\./.test(t))), { proprio, parecido });
+    } finally { shpChamar = chamarReal; if (location.href !== antes) { history.replaceState(null, '', antes); render(); } limparAvisos(); }
+  });
+
+  await tenta(['Segurança: a tela Minha conta pede a senha atual e tem Sair deste aparelho e Sair de todos os aparelhos',
+    'Segurança: trocar a senha confere a senha atual antes (errada: não troca e avisa; igual à nova: avisa; certa: troca levando current_password)',
+    'Segurança: Sair de todos os aparelhos pergunta antes (Sair de todos, Cancelar) e encerra as sessões no servidor com scope global',
+    'Segurança: Sair de todos com o servidor lento avisa que continua tentando (sem dizer que falhou) e espera a resposta: com erro, avisa e libera a saída'], async () => {
+    const auth = await (await fetch('js/auth.js?t=' + Date.now())).text();
+    ok('Segurança: a tela Minha conta pede a senha atual e tem Sair deste aparelho e Sair de todos os aparelhos',
+      auth.includes('name="atual" type="password" autocomplete="current-password" required') && auth.includes('onclick="sairDeTodos()">Sair de todos os aparelhos</button>')
+      && auth.includes('onclick="sair()">Sair deste aparelho</button>'), 0);
+    await assenta35();
+    const form = document.createElement('form');
+    form.innerHTML = '<input name="atual"><input name="nova"><input name="nova2"><button type="button">x</button><button>Trocar senha</button>';
+    const botaoTrocar = form.querySelector('button:not([type=button])');
+    const supaReal = window.supabase, sbReal = sb, chamadas = [];
+    let opcoes = null;
+    clienteConfere = null;
+    // o cliente à parte da conferência: guarda as opções com que foi criado e se o botão Trocar senha estava travado na hora
+    window.supabase = { ...supaReal, createClient: (u, k, o) => { opcoes = o; return { auth: {
+      signInWithPassword: async ({ password }) => { chamadas.push(['conferiu', password, !!(o && o.auth && o.auth.persistSession === false), botaoTrocar.disabled]); return { error: password === 'certa-123' ? null : { message: 'Invalid login credentials' } }; },
+      signOut: async a => { chamadas.push(['saiu-temporario', a && a.scope]); return {}; } } }; } };
+    sb = { auth: {
+      updateUser: async a => { chamadas.push(['trocou', a.password, a.current_password]); return { error: null }; },
+      signOut: async a => { chamadas.push(['sair-todos', a && a.scope]); return { error: { message: 'sem rede (teste)' } }; } } };
+    try {
+      const enviar = async (a, n, n2) => { form.atual.value = a; form.nova.value = n; form.nova2.value = n2; limparAvisos(); await trocarSenha({ preventDefault() {}, target: form }); await pausa(30); return avisos32(); };
+      const errada = await enviar('errada', 'nova-senha-1', 'nova-senha-1'), cErrada = chamadas.splice(0);
+      const igual = await enviar('certa-123', 'certa-123', 'certa-123'), cIgual = chamadas.splice(0);
+      const certa = await enviar('certa-123', 'nova-senha-1', 'nova-senha-1'), cCerta = chamadas.splice(0);
+      const op = (opcoes && opcoes.auth) || {};
+      ok('Segurança: trocar a senha confere a senha atual antes (errada: não troca e avisa; igual à nova: avisa; certa: troca levando current_password)',
+        errada.some(t => /A senha atual não confere/.test(t)) && !cErrada.some(x => x[0] === 'trocou') && cErrada.some(x => x[0] === 'conferiu' && x[2] && x[3])
+        && igual.some(t => /igual à atual/.test(t)) && !cIgual.length
+        && certa.some(t => /^Senha alterada/.test(t)) && JSON.stringify(cCerta.find(x => x[0] === 'trocou')) === '["trocou","nova-senha-1","certa-123"]'
+        && cCerta.some(x => x[0] === 'saiu-temporario' && x[1] === 'local')
+        && op.persistSession === false && op.autoRefreshToken === false && op.storageKey === 'nexos-confere-senha' && !botaoTrocar.disabled,
+        { errada, cErrada, igual, cIgual, certa, cCerta, opcoes: op, travadoNoFim: botaoTrocar.disabled });
+      // o aviso de demora fica curto (40 ms): com a resposta na hora, ele não pode aparecer depois do erro
+      limparAvisos(); sairTodosEsperaMs = 40; sairDeTodos(); await pausa(60);
+      const botoes = $$('#modal .pergunta-botoes button').map(b => b.textContent.trim());
+      responder(1); await pausa(60);                                 // Cancelar: nada acontece
+      const cancelou = chamadas.splice(0);
+      sairDeTodos(); await pausa(60); responder(0); await pausa(250);   // Sair de todos: o servidor de teste não responde, então avisa e não recarrega
+      const saiu = chamadas.splice(0), av = avisos32();
+      ok('Segurança: Sair de todos os aparelhos pergunta antes (Sair de todos, Cancelar) e encerra as sessões no servidor com scope global',
+        JSON.stringify(botoes) === '["Sair de todos","Cancelar"]' && !cancelou.length && JSON.stringify(saiu) === '[["sair-todos","global"]]'
+        && av.some(t => /Não foi possível sair dos outros aparelhos/.test(t)) && !av.some(t => /ainda não respondeu/.test(t)) && authSaindo === false,
+        { botoes, cancelou, saiu, av });
+      // servidor lento: passa do tempo de espera (encurtado aqui), avisa que continua tentando sem dizer que falhou, segue saindo
+      // (authSaindo ligado) e espera a resposta de verdade; esta chega com erro, então avisa e libera a saída comum
+      limparAvisos(); sairTodosEsperaMs = 40;
+      sb.auth.signOut = a => new Promise(res => setTimeout(() => { chamadas.push(['sair-todos-lento', a && a.scope]); res({ error: { message: 'demorou e falhou (teste)' } }); }, 250));
+      sairDeTodos(); await pausa(60);
+      // só durante o clique, esperas de 1 s ou mais viram 100 ms: se a corrida antiga de 5 s voltar, ela vence a resposta de 250 ms
+      // e a verificação pega o "falhou" antes da hora
+      const esperaReal = window.setTimeout;
+      window.setTimeout = (fn, ms, ...resto) => esperaReal(fn, ms >= 1000 ? 100 : ms, ...resto);
+      try { responder(0); } finally { window.setTimeout = esperaReal; }
+      await pausa(130);
+      const durante = { av: avisos32(), saindo: authSaindo };
+      await pausa(300);
+      const depois = { av: avisos32(), saindo: authSaindo, ch: chamadas.splice(0) };
+      ok('Segurança: Sair de todos com o servidor lento avisa que continua tentando (sem dizer que falhou) e espera a resposta: com erro, avisa e libera a saída',
+        durante.saindo === true && durante.av.some(t => /ainda não respondeu/.test(t)) && !durante.av.some(t => /Não foi possível/.test(t))
+        && depois.saindo === false && depois.av.some(t => /Não foi possível sair dos outros aparelhos \(demorou e falhou/.test(t))
+        && !depois.av.some(t => /ainda não respondeu/.test(t)) && JSON.stringify(depois.ch) === '[["sair-todos-lento","global"]]', { durante, depois });
+    } finally { window.supabase = supaReal; sb = sbReal; clienteConfere = null; sairTodosEsperaMs = 5000; authSaindo = false; limparAvisos(); }
+  });
+
   window.confirm = confirmarDeVerdade;
   await carregarTudo();
 

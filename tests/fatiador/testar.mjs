@@ -149,6 +149,71 @@ async function principal() {
       ok(`${nome}: erro amigável`, r && r.ok === false && re.test(r.erro), r);
     }
 
+    // .3mf malicioso: milhares de "<plate " sem ">" terminam rápido (o regex para no próximo "<") e sem lançar
+    {
+      const t0 = Date.now();
+      let r;
+      try { r = await ctx.lerArquivoFatiado(arquivo('tags_sem_fim.3mf')); } catch (e) { r = { lancou: String(e) }; }
+      const ms = Date.now() - t0;
+      ok('tags_sem_fim.3mf: lê em menos de 2 s (40 mil tags sem fim; antes, custo ao quadrado, uns 20 s)', ms < 2000, ms + ' ms');
+      ok('tags_sem_fim.3mf: não lança e responde ok ou com erro amigável', r && typeof r.ok === 'boolean' && !r.lancou, r);
+    }
+    // .3mf malicioso: um nome de atributo de 120 mil letras sem "=" também termina rápido (cada nome é lido numa tentativa só)
+    {
+      const t0 = Date.now();
+      let r;
+      try { r = await ctx.lerArquivoFatiado(arquivo('atributo_sem_fim.3mf')); } catch (e) { r = { lancou: String(e) }; }
+      const ms = Date.now() - t0;
+      ok('atributo_sem_fim.3mf: lê em menos de 2 s (um nome de 120 mil letras sem "="; antes, custo ao quadrado, uns 10 s)', ms < 2000, ms + ' ms');
+      ok('atributo_sem_fim.3mf: não lança e responde ok ou com erro amigável', r && typeof r.ok === 'boolean' && !r.lancou, r);
+    }
+    // .3mf malicioso: 40 mil "<metadata " sem ">" dentro de uma placa fechada também terminam rápido (o fatTags para no próximo "<")
+    const medir = async nome => {
+      const t0 = Date.now();
+      let r;
+      try { r = await ctx.lerArquivoFatiado(arquivo(nome)); } catch (e) { r = { lancou: String(e) }; }
+      return { r, ms: Date.now() - t0 };
+    };
+    {
+      const { ms } = await medir('metadata_sem_fim.3mf');
+      ok('metadata_sem_fim.3mf: lê em menos de 2 s (40 mil "<metadata " sem ">" numa placa fechada; antes, custo ao quadrado, uns 26 s)', ms < 2000, ms + ' ms');
+    }
+    // limites: placas ou filamentos demais (um arquivo de poucos KB declarava 60 mil e a tela desenhava todos) são recusados rápido,
+    // por cada caminho (slice_info, só G-codes de placa, G-code solto e G-code do Cura), e 257 já é demais
+    for (const nome of ['filamentos_demais.3mf', 'placas_demais.3mf', 'placas_vazias.3mf', 'filamentos_demais.gcode', 'placas_gcode_demais.3mf',
+      'filamentos_demais_cura.gcode', 'placas_257.3mf', 'filamentos_257.3mf']) {
+      const { r, ms } = await medir(nome);
+      ok(`${nome}: recusado com o aviso de placas ou filamentos demais, em menos de 2 s`, r && r.ok === false && /placas ou filamentos demais/.test(r.erro) && ms < 2000, [ms + ' ms', r]);
+    }
+    // no limite, entra: 256 placas e 256 filamentos numa placa; e um projeto grande de verdade (configurações de 0,5 e 1 MB) lê com o nome
+    {
+      const a = (await medir('placas_256.3mf')).r, b = (await medir('filamentos_256.3mf')).r, c = (await medir('config_grande_ok.3mf')).r;
+      ok('placas_256.3mf e filamentos_256.3mf: no limite, as 256 placas e os 256 filamentos entram',
+        a && a.ok === true && a.placas.length === 256 && b && b.ok === true && b.placas.length === 1 && b.placas[0].filamentos.length === 256,
+        [a && (a.ok ? a.placas.length : a), b && (b.ok ? b.placas[0].filamentos.length : b)]);
+      ok('config_grande_ok.3mf: slice_info de uns 500 KB e model_settings de uns 1 MB leem, com o nome da placa',
+        c && c.ok === true && c.placas.length === 1 && c.placas[0].nome === 'Placa com nome', c && c.ok ? c.placas.map(p => p.nome) : c);
+    }
+    {
+      const { r, ms } = await medir('config_grande.3mf');
+      ok('config_grande.3mf: a configuração de mais de 8 MB é recusada com aviso, em menos de 2 s', r && r.ok === false && /passa de 8 MB/.test(r.erro) && ms < 2000, [ms + ' ms', r]);
+    }
+    // bomba de ZIP: 200 entradas no mesmo lugar do arquivo valem uma vez só (antes, 200 × 60 MB descompactados). A contagem prova a
+    // correção (sem limite de tempo, para não falhar à toa com o computador ocupado)
+    {
+      const { r, ms } = await medir('zip_repetido.3mf');
+      ok('zip_repetido.3mf: as entradas repetidas valem uma vez (1 placa lida, sem aviso de limite)',
+        r && r.ok === true && r.placas.length === 1 && !r.avisos.some(a => /256 MB/.test(a)), [ms + ' ms', r && r.ok ? { placas: r.placas.length, avisos: r.avisos } : r]);
+    }
+    // G-codes das placas: passou de 256 MB descompactados, as placas seguintes não são lidas (8 cópias de 40 MB: lê 7 e avisa uma
+    // vez, sem dizer que a placa pulada "não tem tempo nem peso")
+    {
+      const { r, ms } = await medir('gcodes_demais.3mf');
+      ok('gcodes_demais.3mf: depois de 256 MB descompactados, as placas seguintes não são lidas (7 placas lidas e só o aviso do limite)',
+        r && r.ok === true && r.placas.length === 7 && r.avisos.some(a => /passam de 256 MB/.test(a)) && !r.avisos.some(a => /não tem tempo nem peso/.test(a)),
+        [ms + ' ms', r && r.ok ? { placas: r.placas.length, avisos: r.avisos } : r]);
+    }
+
     // nunca lança exceção, nem com entrada estranha
     const estranhos = [['null', null], ['undefined', undefined], ['um texto', 'texto'], ['um número', 42], ['objeto vazio', {}],
       ['objeto com slice quebrado', { size: 10, slice() { throw new Error('quebrou'); } }]];

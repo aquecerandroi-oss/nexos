@@ -3,7 +3,8 @@
 -- Acesso: só quem está em public.membros lê ou grava. A primeira conta vira dona; as demais entram por convite.
 -- Fora deste arquivo (painel do Supabase, Authentication): o sistema só usa e-mail e senha e nunca usa o cadastro
 -- público do Supabase. Toda conta nasce pela função de borda "cadastro". Por isso "Allow new users to sign up"
--- deve ficar DESLIGADO e "Confirm email" LIGADO.
+-- deve ficar DESLIGADO e "Confirm email" LIGADO. Desde o checkup de segurança de 30/11/2026, também LIGADOS: "Require
+-- current password when changing password" (a tela Minha conta manda current_password) e "Prevent use of leaked passwords".
 
 create schema if not exists private;
 
@@ -720,3 +721,16 @@ grant execute on function private.num(jsonb), private.arred(numeric, int), priva
   private.aplicar_passos(jsonb, jsonb), private.confere_esperado(jsonb, jsonb), private.linha_atual(text, text),
   private.linhas_atuais(jsonb) to authenticated;
 revoke execute on function private.numera_registro(), private.marca_exclusao(), private.toca_registro() from public, anon, authenticated;
+
+-- Segurança (30/11/2026): objetos criados daqui em diante não nascem abertos. No Supabase, toda tabela, sequência e
+-- função nova do schema public recebe permissão para anon (quem só tem a chave publicável do site); aqui cada objeto já
+-- leva o seu revoke, mas um esquecido ficaria aberto. Funções novas também deixam de nascer executáveis por PUBLIC
+-- (isso só se desfaz sem "in schema"). Quem precisa de uma função ou tabela nova recebe o grant explícito, como acima.
+alter default privileges for role postgres in schema public revoke all on tables from anon;
+alter default privileges for role postgres in schema public revoke all on sequences from anon;
+alter default privileges for role postgres in schema public revoke execute on functions from anon;
+alter default privileges for role postgres revoke execute on functions from public;
+-- A chave de recuperação da conta dona e a marca de instalação também com RLS (sem política: só o dono do banco e as
+-- funções security definer leem, como em private.shopee e private.cadastro_tentativas).
+alter table private.primeiro_acesso enable row level security;
+alter table private.instalacao enable row level security;

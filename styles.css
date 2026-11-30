@@ -239,6 +239,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--red);flex:none}
 .grid .full{grid-column:1/-1}
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 14px}
 .grid3 .full{grid-column:1/-1}
+form.conta .grid3{max-width:640px}   /* Minha conta: senha atual numa linha e as duas novas lado a lado, sem esticar na tela larga */
 .hint{font-size:11.5px;color:var(--muted);margin-top:4px}
 .hint.aviso{color:var(--warn)} .hint.neg{color:var(--bad)}
 .com-col-nome{min-width:150px}
@@ -591,7 +592,7 @@ tr:hover .op-ic.leve:not(:disabled){border-color:var(--line2);color:var(--text2)
 .op-mais-linha{display:none}
 .op-so-cel{display:none}
 .op-mostrar{text-align:center;margin-top:14px}
-/* a marca de quem fez, pequena, onde o registro aparece ("iniciada por Ever, 14h10", "por Marcos") */
+/* a marca de quem fez, pequena, onde o registro aparece ("iniciada por Ana, 14h10", "por Mateus") */
 .op-por{color:var(--text2);font-size:12px}
 small.cad-por{color:var(--muted)}
 /* mais de uma impressora: em cima um cartão por impressora; embaixo a próxima e o acabamento. Duas ordens na mesma impressora avisam */
@@ -989,6 +990,7 @@ form.cad-n-larga{max-width:1080px}
 }
 @media (max-width:1100px){ main{padding:24px 22px 64px} }
 @media (max-width:860px){
+  .conta > .actions > .btn{flex:1 1 100%}   /* Minha conta: os 3 botões largos, um embaixo do outro (não em escada) */
   #app{flex-direction:column}
   .topbar{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:20;background:rgba(0,0,0,.82);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:8px 12px}
   .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,rgba(255,59,78,.7),transparent)}

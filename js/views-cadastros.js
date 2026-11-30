@@ -176,7 +176,7 @@ function cadCamposProduto(base, temInsumos) {
   return [
     { k: 'nome', label: 'Nome do produto', req: true, full: true },
     { k: 'categoria', label: 'Categoria', full: true, ph: 'Ex.: Decoração' },   // linha inteira: foto e modelo ficam lado a lado logo abaixo
-    { k: 'foto', type: 'file', label: 'Foto do produto', imagem: true, pasta: 'produtos', accept: 'image/*' },
+    { k: 'foto', type: 'file', label: 'Foto do produto', imagem: true, pasta: 'produtos', accept: 'image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp' },
     { k: 'arquivo', type: 'file', label: 'Modelo 3D (STL, 3MF…)', pasta: 'modelos', accept: '.stl,.3mf,.obj,.step,.stp,.gcode,.gco,.zip',
       /* arquivo do fatiador (.3mf, .gcode): o peso e o tempo são lidos enquanto ele é enviado */
       ...(leFatiado ? { hint: 'Com o arquivo .3mf ou .gcode do fatiador, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
@@ -1437,7 +1437,7 @@ function cadNotaLinhaHTML(it, k) {
    acabando" e "+ filamento novo" ficam sempre no mesmo lugar (antes eles sumiam no meio da lista ao pôr um item, e a lista pulava
    embaixo do mouse); a lista é desenhada uma vez, e depois só a marca e os números mudam (cadNotaListaNoLugar). */
 const cadNotaMats = () => { const { todos } = materiaisParaComprar(); return [...todos.filter(m => m.t === 'fil'), ...todos.filter(m => m.t === 'ins')]; };
-const cadNotaMatHTML = m => `${cadPontoMat(m)}<span class="espaco">${esc(m.nome)}</span><b class="num">${cadQtdTxt(m, m.tem)}</b>`;
+const cadNotaMatHTML = m => `${cadPontoMat(m)}<span class="espaco">${esc(m.nome)}</span><b class="num">${esc(cadQtdTxt(m, m.tem))}</b>`;
 /* Os que estão acabando e ainda não estão na nota (o "+ os N"). */
 const cadNotaUrgFora = mats => { const dentro = new Set(cadNotaEst.itens.map(i => i.t + ':' + i.id)); return mats.filter(m => m.t === 'fil' && m.nivel !== 'ok' && !dentro.has('fil:' + m.id)); };
 const cadNotaUrgTxt = n => (n > 1 ? `+ os ${nf(n)} que estão acabando` : n === 1 ? '+ o que está acabando' : 'Já estão todos na nota');
@@ -1472,7 +1472,7 @@ function cadNotaPaletaHTML() {
   const e = cadNotaEst, marcar = e.modo === 'escolher', dentro = new Set(e.itens.map(i => i.t + ':' + i.id));
   if (e.itens.length && !marcar) return '<button type="button" class="cad-ficha fraca cad-n-maiscoisa" onclick="cadNotaEscolher()">+ Veio mais alguma coisa na mesma nota</button>';
   const { todos } = materiaisParaComprar(), fils = todos.filter(m => m.t === 'fil'), ins = todos.filter(m => m.t === 'ins');
-  const ficha = m => { const on = marcar && dentro.has(m.t + ':' + m.id); return `<button type="button" class="cad-n-ficha n-${m.nivel}${on ? ' on' : ''}" data-t="${m.t}" data-id="${esc(m.id)}" data-i="${m.t}"${marcar ? ` aria-pressed="${on}"` : ''} onclick="${marcar ? 'cadNotaMarcar' : 'cadNotaAdd'}(this.dataset.t, this.dataset.id)">${cadPontoMat(m)}<span>${esc(m.nome)} <small>${cadQtdTxt(m, m.tem)}</small></span></button>`; };
+  const ficha = m => { const on = marcar && dentro.has(m.t + ':' + m.id); return `<button type="button" class="cad-n-ficha n-${m.nivel}${on ? ' on' : ''}" data-t="${m.t}" data-id="${esc(m.id)}" data-i="${m.t}"${marcar ? ` aria-pressed="${on}"` : ''} onclick="${marcar ? 'cadNotaMarcar' : 'cadNotaAdd'}(this.dataset.t, this.dataset.id)">${cadPontoMat(m)}<span>${esc(m.nome)} <small>${esc(cadQtdTxt(m, m.tem))}</small></span></button>`; };
   return `<div class="cad-n-pal" data-modo="${marcar ? 'escolher' : ''}"><label for="cadNotaQ">${marcar ? 'Marque tudo o que chegou' : 'O que chegou?'}</label><input id="cadNotaQ" type="search" autocomplete="off" placeholder="Toque abaixo ou escreva o nome" oninput="event.stopPropagation(); cadNotaBusca()" onkeydown="cadNotaTeclaBusca(event)">` +
     `<div class="rotulo">Filamentos</div><div class="cad-n-fichas" data-pal>${fils.map(ficha).join('')}${marcar ? '' : '<button type="button" class="cad-n-ficha fraca" onclick="cadNotaFilamentoNovo()">+ filamento novo</button>'}</div>` +
     (ins.length ? `<div class="rotulo">Insumos</div><div class="cad-n-fichas" data-pal>${ins.map(ficha).join('')}</div>` : '') + '</div>';
@@ -1673,8 +1673,8 @@ function cadNotaPrevia() {
       const el = $('#cadNI' + k), x = cs.find(y => y.it === it), r = byId(cadColDe(it.t), it.id);
       if (!el || !r) return;
       const m = situacaoMaterial(it.t, r);
-      el.innerHTML = x ? `${cadQtdTxt(m, x.e0)} → <b>${cadQtdTxt(m, x.e1)}</b> · ${x.fil ? 'média' : 'custo'} ${pm(x, x.p0)} → <b>${pm(x, x.p1)}</b>${x.fora !== null ? ' · <span class="neg">confira o valor</span>' : ''}`
-        : `tem ${cadQtdTxt(m, m.tem)}${m.fila ? ' · a fila usa ' + cadQtdTxt(m, m.fila) : ''}${m.falta ? ` · <span class="neg">faltam ${cadQtdTxt(m, m.falta)}</span>` : ''}`;
+      el.innerHTML = x ? `${esc(cadQtdTxt(m, x.e0))} → <b>${esc(cadQtdTxt(m, x.e1))}</b> · ${x.fil ? 'média' : 'custo'} ${pm(x, x.p0)} → <b>${pm(x, x.p1)}</b>${x.fora !== null ? ' · <span class="neg">confira o valor</span>' : ''}`
+        : `tem ${esc(cadQtdTxt(m, m.tem))}${m.fila ? ' · a fila usa ' + esc(cadQtdTxt(m, m.fila)) : ''}${m.falta ? ` · <span class="neg">faltam ${esc(cadQtdTxt(m, m.falta))}</span>` : ''}`;
     });
     const total = arred(soma(cs, 'v'), 2), kg = soma(cs.filter(x => x.fil), x => x.it.q), fr = Math.max(0, arred(num(e.frete), 2));
     const avisos = cs.filter(x => x.fora !== null).map(x => `<div class="cad-conf" role="alert"><b>Confira o valor.</b> ${esc(x.r.nome)}: ${cadForaTxt(x.fora, x.fil ? brl(x.unit) + ' por kg' : cadCusto(x.unit) + ' por ' + esc(x.r.unidade || 'un'), pm(x, x.p0))}.</div>`).join('') +
@@ -2265,7 +2265,7 @@ const cadSeloMat = m => (m.nivel === 'falta' ? selo('faltam ' + cadQtdTxt(m, m.f
   : m.nivel === 'vai' ? selo('vai acabar', 'info') : '');
 /* A coluna Sobra: no computador, o que sobra depois da fila e o selo (a caminho, quando foi pedido); no celular, a barra, o selo e o que
    a fila usa, numa linha do cartão. */
-const cadSobraMat = m => `<span class="cad-so-pc">${!m.falta && m.fila ? `<span class="num">${cadQtdTxt(m, m.sobra)}</span> ` : ''}${m.pedido ? selo('a caminho', 'info') : cadSeloMat(m)}</span>` +
+const cadSobraMat = m => `<span class="cad-so-pc">${!m.falta && m.fila ? `<span class="num">${esc(cadQtdTxt(m, m.sobra))}</span> ` : ''}${m.pedido ? selo('a caminho', 'info') : cadSeloMat(m)}</span>` +
   `<span class="cad-so-cel cad-sobra-cel">${cadNivelMat(m)}${cadSeloMat(m)} <span class="muted txt-sm">${m.fila ? 'a fila usa ' + esc(cadQtdTxt(m, m.fila)) + (m.falta ? '' : ', sobram ' + esc(cadQtdTxt(m, m.sobra))) : 'a fila não usa'}</span></span>`;
 /* Os botões da linha: Comprei ou Repor (Chegou, quando foi pedido; o primeiro do que falta em vermelho), Acertar e o ⋯ (Já pedi ou Não
    veio, Editar e Excluir). Esperam 1 s quando o outro aparelho mudou a lista (op-acao): a ordem muda com o estoque. */

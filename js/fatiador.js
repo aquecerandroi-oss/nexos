@@ -10,8 +10,11 @@
   const FAT_CABECA = 1024 * 1024;            // lido do começo do G-code (Bambu e Orca põem tempo e cores ali)
   const FAT_CAUDA = 1024 * 1024;             // lido do fim (Prusa, Orca e Cura põem os totais ali)
   const FAT_MAX_ENTRADA = 64 * 1024 * 1024;  // maior parte do .3mf que aceitamos descompactar
+  const FAT_MAX_GCODES = 256 * 1024 * 1024;  // soma do que os G-codes das placas descompactam num .3mf (um ZIP malicioso repete a mesma parte em centenas de placas)
   const FAT_FIM_ZIP = 65557;                 // o fim do ZIP (22 bytes + comentário de até 65535) fica nesta faixa
   const FAT_DIAMETRO = 1.75, FAT_DENSIDADE = 1.24;  // fio padrão (PLA) para estimar o peso pelo comprimento
+  const FAT_MAX_ITENS = 256;                 // placas num arquivo e filamentos numa placa: nenhum fatiador chega perto (um .3mf de 10 KB pode declarar 60 mil e prender a tela)
+  const FAT_MAX_CONFIG = 8 * 1024 * 1024;    // slice_info e model_settings de verdade têm poucos KB; 60 MB forjados prendiam a aba uns 4 s
 
   const FAT_MSG = {
     semArquivo: 'Nenhum arquivo foi escolhido.',
@@ -21,6 +24,8 @@
     modelo: 'Este é o modelo 3D, ainda sem fatiar. Fatie no Bambu Studio ou no OrcaSlicer e envie o G-code ou o arquivo fatiado da placa (.gcode.3mf).',
     bgcode: 'Este é um G-code binário (.bgcode) do PrusaSlicer, que ainda não sei ler. No PrusaSlicer, desligue o G-code binário nas configurações da impressora e exporte de novo.',
     danificado: 'O arquivo está danificado ou incompleto. Exporte de novo no fatiador.',
+    demais: 'Este arquivo traz placas ou filamentos demais para ser de um fatiador. Exporte de novo no fatiador.',
+    configGrande: 'A configuração dentro deste .3mf passa de 8 MB, grande demais para ser de um fatiador. Exporte de novo no fatiador.',
     navegador: 'Atualize o navegador para ler arquivos .3mf (este não sabe descompactar). Enquanto isso, envie o G-code.',
     protegido: 'Este .3mf está protegido por senha e não dá para ler. Envie o G-code.',
     compactacao: 'Este .3mf usa uma compactação que não sei ler. Exporte de novo no fatiador ou envie o G-code.',
@@ -97,16 +102,22 @@
     if (eInfo) for (const p of fatLerSliceInfo(await fatTextoEntrada(arq, eInfo))) if (!infos.has(p.indice)) infos.set(p.indice, p);
     const nomes = await fatNomesPlacas(arq, achar('Metadata/model_settings.config'));
     const indices = [...new Set([...infos.keys(), ...gcodes.keys()])].sort((a, b) => a - b);
+    if (indices.length > FAT_MAX_ITENS) throw fatFalha(FAT_MSG.demais);
     const avisos = [], placas = [];
     let gcodeGrande = false;
+    const gasto = { bytes: 0 };   // o que os G-codes das placas já descompactaram
     for (const i of indices) {
       const info = infos.get(i), eG = gcodes.get(i);
       let horas = info ? info.horas : NaN, filamentos = info ? info.filamentos : [];
       if (info && info.estimado) fatAviso(avisos, FAT_MSG.estimado);
       // faltou número no slice_info: lê o cabeçalho do G-code que vem dentro
-      if ((!(horas > 0) || !filamentos.length) && eG) {
+      let pulada = false;   // o G-code da placa ficou sem ler por um limite: o aviso do limite já diz por quê
+      if ((!(horas > 0) || !filamentos.length) && eG && gasto.bytes >= FAT_MAX_GCODES) {
+        fatAviso(avisos, 'Os G-codes deste .3mf passam de 256 MB somados; o resto das placas não foi lido.');
+        pulada = true;
+      } else if ((!(horas > 0) || !filamentos.length) && eG) {
         try {
-          const g = fatLerTextoGcode(await fatTextoEntradaGcode(arq, eG));
+          const g = fatLerTextoGcode(await fatTextoEntradaGcode(arq, eG, gasto));
           if (g) {
             if (!(horas > 0)) horas = g.horas;
             if (!filamentos.length) filamentos = g.filamentos;
@@ -116,10 +127,11 @@
           if (!e || e.fatCodigo !== 'grande') throw e;
           gcodeGrande = true;
           fatAviso(avisos, `O G-code da placa ${i} passa de 64 MB e não foi lido.`);
+          pulada = true;
         }
       }
       if (!(horas > 0) && !filamentos.length) {
-        fatAviso(avisos, `A placa ${i} não tem tempo nem peso no arquivo e ficou de fora.`);
+        if (!pulada) fatAviso(avisos, `A placa ${i} não tem tempo nem peso no arquivo e ficou de fora.`);
         continue;
       }
       placas.push(fatMontarPlaca(i, nomes.get(i) || 'Placa ' + i, horas, filamentos, avisos, ' da placa ' + i));
@@ -131,13 +143,13 @@
   /* Lê as placas do slice_info.config. */
   function fatLerSliceInfo(xml) {
     const placas = [];
-    fatBlocos(xml, 'plate').forEach((corpo, n) => {
+    fatBlocos(xml, 'plate', FAT_MAX_ITENS).forEach((corpo, n) => {
       const meta = fatMetadados(corpo);
       const idx = parseInt(meta.index, 10);
       const seg = fatNumero(meta.prediction), peso = fatNumero(meta.weight);
       const filamentos = [];
       let estimado = false;
-      for (const a of fatTags(corpo, 'filament')) {
+      for (const a of fatTags(corpo, 'filament', FAT_MAX_ITENS)) {
         let g = fatNumero(a.used_g);
         const mt = fatNumero(a.used_m);
         if (!(g > 0) && !(mt > 0)) continue;
@@ -156,7 +168,7 @@
     const nomes = new Map();
     if (!e) return nomes;
     try {
-      for (const corpo of fatBlocos(await fatTextoEntrada(arq, e), 'plate')) {
+      for (const corpo of fatBlocos(await fatTextoEntrada(arq, e), 'plate', FAT_MAX_ITENS)) {
         const meta = fatMetadados(corpo);
         const i = parseInt(meta.plater_id, 10), nome = String(meta.plater_name || '').trim();
         if (i > 0 && nome && !nomes.has(i)) nomes.set(i, nome);
@@ -214,6 +226,7 @@
     let estimado = false;
     const juntar = (id, g, mt) => {
       if (!(g > 0) && !(mt > 0)) return;    // filamento que não foi usado
+      if (lista.length >= FAT_MAX_ITENS) throw fatFalha(FAT_MSG.demais);
       if (!(g > 0)) {
         g = fatGramas(mt, diam[id] > 0 ? diam[id] : FAT_DIAMETRO, dens[id] > 0 ? dens[id] : FAT_DENSIDADE);
         estimado = true;
@@ -254,14 +267,15 @@
   function fatFilamentosCura(texto, lista, avisos) {
     const area = d => Math.PI * (d / 2) * (d / 2);
     const porVolume = (v, diamMm) => ({ tipo: '', cor: '', gramas: fatArred(v * FAT_DENSIDADE / 1000), metros: fatArred(v / area(diamMm) / 1000) });
+    const poe = f => { if (lista.length >= FAT_MAX_ITENS) throw fatFalha(FAT_MSG.demais); lista.push(f); };
     const linha = fatLinha(texto, /^;Filament used:(.*)$/m);
     if (linha != null) {
       let porMetros = false;
       linha.split(',').forEach(item => {
         const t = item.trim(), v = parseFloat(t);
         if (!(v > 0)) return;
-        if (/mm3$/i.test(t)) lista.push(porVolume(v, FAT_DIAMETRO));
-        else { lista.push({ tipo: '', cor: '', gramas: fatArred(fatGramas(v, FAT_DIAMETRO, FAT_DENSIDADE)), metros: fatArred(v) }); porMetros = true; }
+        if (/mm3$/i.test(t)) poe(porVolume(v, FAT_DIAMETRO));
+        else { poe({ tipo: '', cor: '', gramas: fatArred(fatGramas(v, FAT_DIAMETRO, FAT_DENSIDADE)), metros: fatArred(v) }); porMetros = true; }
       });
       if (lista.length) fatAviso(avisos, porMetros ? FAT_MSG.curaMetros : FAT_MSG.curaVolume);
       return;
@@ -269,7 +283,7 @@
     // Ultimaker (Griffin): volume em mm³ por extrusora; fio de 2,85 mm. UltiGCode: ;MATERIAL: e ;MATERIAL2:
     const re = /^;(?:EXTRUDER_TRAIN\.\d+\.MATERIAL\.VOLUME_USED|MATERIAL2?):[ \t]*(\d+(?:\.\d+)?)[ \t]*$/gm;
     let m;
-    while ((m = re.exec(texto))) if (Number(m[1]) > 0) lista.push(porVolume(Number(m[1]), 2.85));
+    while ((m = re.exec(texto))) if (Number(m[1]) > 0) poe(porVolume(Number(m[1]), 2.85));
     if (lista.length) fatAviso(avisos, FAT_MSG.curaVolume);
   }
 
@@ -313,7 +327,7 @@
         if (r) { qtd = r.qtd; tamDir = r.tamDir; iniDir = r.iniDir; fimDir = r.pos; }
       }
     }
-    const mapa = new Map();
+    const mapa = new Map(), offsets = new Set();
     if (tamDir === 0) return mapa;    // ZIP vazio
     if (tamDir > FAT_MAX_ENTRADA || tamDir > fimDir) throw fatFalha(FAT_MSG.danificado);
     // se o diretório não está onde o EOCD diz, o ZIP tem algo antes: acha o deslocamento
@@ -351,7 +365,10 @@
         }
       }
       const chave = nome.toLowerCase();
-      if (nome && !nome.endsWith('/') && !mapa.has(chave)) mapa.set(chave, { nome, flags, metodo, crc, tamComp, tamOrig, offset: offset + desl });
+      if (nome && !nome.endsWith('/') && !mapa.has(chave) && !offsets.has(offset)) {
+        offsets.add(offset);
+        mapa.set(chave, { nome, flags, metodo, crc, tamComp, tamOrig, offset: offset + desl });
+      }
       q = prox;
     }
     if (!mapa.size && qtd > 0) throw fatFalha(FAT_MSG.danificado);
@@ -423,19 +440,26 @@
     }
   }
 
+  /* Texto de uma parte de configuração (slice_info.config, model_settings.config), até FAT_MAX_CONFIG. */
   async function fatTextoEntrada(arq, e) {
     const pedacos = [];
-    await fatLerEntrada(arq, e, p => pedacos.push(p));
+    let total = 0;
+    await fatLerEntrada(arq, e, p => {
+      total += p.length;
+      if (total > FAT_MAX_CONFIG) throw fatFalha(FAT_MSG.configGrande);
+      pedacos.push(p);
+    });
     return new TextDecoder('utf-8').decode(fatJuntar(pedacos));
   }
 
   /* G-code de dentro do .3mf: guarda só o começo e o fim enquanto descompacta. */
-  async function fatTextoEntradaGcode(arq, e) {
+  async function fatTextoEntradaGcode(arq, e, gasto) {
     const limCab = FAT_CABECA + 1, limCau = FAT_CAUDA + 1;   // 1 byte a mais em cada ponta, como no G-code solto
     const cab = [], cau = [];
     let nCab = 0, nCau = 0, total = 0;
     await fatLerEntrada(arq, e, p => {
       total += p.length;
+      if (gasto) gasto.bytes += p.length;
       if (nCab < limCab) { const q = p.subarray(0, limCab - nCab); cab.push(q); nCab += q.length; }
       cau.push(p);
       nCau += p.length;
@@ -449,8 +473,8 @@
 
   /* ---------- XML (leitor por regex: funciona no navegador e no Node) ---------- */
   /* Corpo de cada <tag>...</tag>; estes arquivos não aninham tags de mesmo nome. */
-  function fatBlocos(xml, tag) {
-    const abre = new RegExp('<' + tag + '\\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>', 'gi');
+  function fatBlocos(xml, tag, max = Infinity) {
+    const abre = new RegExp('<' + tag + '\\b((?:[^<>"\']|"[^"<]*"|\'[^\'<]*\')*)>', 'gi');
     const fecha = new RegExp('</' + tag + '\\s*>', 'gi');
     const r = [];
     let m;
@@ -459,6 +483,7 @@
       fecha.lastIndex = abre.lastIndex;
       const f = fecha.exec(xml);
       if (!f) break;
+      if (r.length >= max) throw fatFalha(FAT_MSG.demais);
       r.push(xml.slice(abre.lastIndex, f.index));
       abre.lastIndex = fecha.lastIndex;
     }
@@ -466,11 +491,11 @@
   }
 
   /* Atributos de cada <tag ...> (com ou sem barra no fim). */
-  function fatTags(xml, tag) {
-    const re = new RegExp('<' + tag + '\\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>', 'gi');
+  function fatTags(xml, tag, max = Infinity) {
+    const re = new RegExp('<' + tag + '\\b((?:[^<>"\']|"[^"<]*"|\'[^\'<]*\')*)>', 'gi');
     const r = [];
     let m;
-    while ((m = re.exec(xml))) r.push(fatAtributos(m[1]));
+    while ((m = re.exec(xml))) { if (r.length >= max) throw fatFalha(FAT_MSG.demais); r.push(fatAtributos(m[1])); }
     return r;
   }
 
@@ -482,9 +507,10 @@
   }
 
   function fatAtributos(s) {
-    const r = Object.create(null), re = /([A-Za-z_:][-\w:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    // o "=valor" é opcional e o nome sem valor é pulado: cada nome é lido numa tentativa só (um nome enorme sem "=" não trava a aba)
+    const r = Object.create(null), re = /([A-Za-z_:][-\w:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g;
     let m;
-    while ((m = re.exec(s))) if (!(m[1] in r)) r[m[1]] = fatDesescapar(m[2] != null ? m[2] : m[3]);
+    while ((m = re.exec(s))) if ((m[2] != null || m[3] != null) && !(m[1] in r)) r[m[1]] = fatDesescapar(m[2] != null ? m[2] : m[3]);
     return r;
   }
 
@@ -500,7 +526,12 @@
   /* ---------- Utilitários ---------- */
   function fatErro(erro) { return { ok: false, erro }; }
   function fatFalha(msg, codigo) { const e = new Error(msg); e.fatAmigavel = true; e.fatCodigo = codigo || ''; return e; }
-  function fatAviso(lista, txt) { if (!lista.includes(txt)) lista.push(txt); }
+  const fatAvisosVistos = new WeakMap();
+  function fatAviso(lista, txt) {
+    let vistos = fatAvisosVistos.get(lista);
+    if (!vistos) fatAvisosVistos.set(lista, vistos = new Set(lista));
+    if (!vistos.has(txt)) { vistos.add(txt); lista.push(txt); }
+  }
   function fatArred(v) { return Math.round(v * 100) / 100; }
   function fatNumero(v) { const n = parseFloat(String(v == null ? '' : v).trim()); return Number.isFinite(n) ? n : NaN; }
   function fatNumeros(v) { return v == null || !v.trim() ? [] : v.split(',').map(x => parseFloat(x)); }

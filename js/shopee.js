@@ -122,12 +122,20 @@ async function shpSalvarCredenciais(e) {
   } catch (err) { toast(err.message, 'bad'); }
   if (botao) botao.disabled = false;
 }
+/* Só abre a autorização da Shopee nos endereços oficiais que a função de borda monta (supabase/functions/shopee/index.ts: AUTORIZAR
+   e, com LINK_ANTIGO ligado, API; produção e teste), sempre em https. Mexeu numa lista, mexa na outra. */
+const SHP_HOSTS = ['open.shopee.com.br', 'open.sandbox.test-stable.shopee.com', 'openplatform.shopee.com.br', 'openplatform.sandbox.test-stable.shopee.sg'];
+function shpEnderecoOk(url) {
+  try { const u = new URL(String(url || '')); return u.protocol === 'https:' && SHP_HOSTS.includes(u.hostname) ? u.href : ''; } catch (e) { return ''; }
+}
 async function shpConectar() {
   try {
     const r = await shpChamar({ acao: 'link', redirect: shpVolta() });
+    const destino = shpEnderecoOk(r && r.url);
+    if (!destino) throw new Error('A Shopee devolveu um endereço inesperado. Nada foi aberto.');
     try { sessionStorage.setItem(SHP_ESTADO, r.estado || ''); } catch (e) { /* sem armazenamento: a Shopee devolve o estado no endereço */ }
     if (temPendencias()) await descarregar();
-    location.href = r.url;
+    location.href = destino;
   } catch (err) { toast(err.message, 'bad'); }
 }
 /* Volta da autorização: a Shopee abre o Nexos com ?code=...&shop_id=...&state=... no endereço. */
