@@ -2110,7 +2110,8 @@
      Cada cópia: { maquina, rotulo, nome, estado: 'gerada' | 'naoCabe' | 'pergunta' | 'esperaEnsinar' | 'semCopia' |
        'erro', semPendencia, bytes (Uint8Array ou null), tamanho, mudou: [{ chave, texto, antes, depois }], riscos: [texto],
        avisos: [texto], perguntas: [{ id, texto, opcoes: [{ valor, rotulo }] }], ofertas, cabe, giro (graus),
-       placas, desenho, motivo, erro, beneficio, validacao, escada, impressora: { fonte, versao } }
+       placas, desenho, motivo, erro, beneficio, validacao, escada, impressora: { fonte, versao }, receita (o que a cópia gravou das
+       chaves da receita, do suporte e do modo vaso, { chave: valor }; null sem bytes) }
      semPendencia = cabe na mesa, sem pergunta e sem risco que impeça (mesa que nenhum filamento aceita, mesa mais quente
      do que a máquina alcança, torre de purga sem lugar livre). NÃO quer dizer "pronta para imprimir": só o fatiamento e
      o teste dizem isso (validacao: "não está pronto para imprimir"). validacao e beneficio só nas cópias com bytes
@@ -2130,6 +2131,22 @@
      Lê um 3MF salvo pelo Bambu Studio do dono e guarda o perfil completo (impressora, processo e filamentos
      achatados) com a impressão digital. opcoes: { nome, juntarCom (perfil já ensinado da mesma máquina: junta
      processos e filamentos), quando }.
+   otmLerFatiado(bytes, opcoes) -> Promise   (aba Comparar)
+     Um arquivo fatiado (.gcode.3mf ou projeto salvo depois de fatiar). Lê só o project_settings.config, o slice_info.config e o
+     model_settings.config. opcoes: { nome, receita (o copia.receita da cópia que foi fatiada: conferência exata), regras (sem a
+     receita e só numa cópia do otimizador pelo nome: conferência pelas regras, com o teto) }.
+     { ok, tipo, nome, tamanho, versao, maquina ('A1' | 'A1mini' | ''), modelo (printer_model), impressora, bico, processo,
+       placas: [{ indice, pecas, objetos: [{ nome, base }], fora, suporte, segundos, gramas, filamentos: [{ posicao, id (tray_info_idx),
+       tipo, cor, gramas, metros, paraPeca, paraSuporte }] }], pecas, fora, suporte, materiais: [{ tipo, id, cor, nome, paraSuporte }],
+       chaveMaterial ('PLA GFL99 + ...': o mesmo material = a mesma chave), copia: { ehCopia, maquina, referencia } (pelo nome),
+       receita: { base: 'copia' | 'regras' | '', conferidas, desfeitas: [{ chave, rotulo, esperado, fatiado, suave, texto }], vaso } }
+     Tempo e gramas para a tela vêm do lerArquivoFatiado (js/fatiador.js); segundos e gramas aqui são os mesmos do slice_info.
+   otmCompararDevolvido(entregue, devolvido) -> Promise   (aba Ajustes: "Conferir o que o Bambu Studio desfez")
+     A cópia que a página gerou contra o arquivo que o dono salvou depois de abrir no Bambu Studio (o comparar_devolvidos.py).
+     { ok, passou, maquina, maquinaSalvo, versoes: { copia, salvo }, receitaVoltou: [{ chave, rotulo, copia, salvo, texto }] (a receita,
+       e o suporte quando ele está ligado na cópia), maquinaMudou: [...], pecas: { copia, salvo, texto } | null, sumiu: [texto] (camada
+       variável e faixas de altura), outras: [{ chave, rotulo, grupo, texto }] (até 60), nOutras, nFormato (só de formato),
+       sairam: [chaves], entraram: [chaves] }. passou = nada da receita voltou, a máquina e as peças ficaram e nada sumiu.
    otmLerEnsinado(perfil ou JSON) -> { ok, perfil, maquina }
    otmMontarConfig(entrada, destino, ensinados, regras, escolhas) -> { ok, estado, config, texto, mudou, riscos, avisos,
      perguntas, ofertas, edicoesModelo, diferencas, herancas, naoPronta, beneficio, torres }   o miolo de otmGerar, sem ZIP
@@ -4186,15 +4203,23 @@
 
   /* A cópia que não saiu não diz "estrutura conferida" nem promete benefício (PDF p.3: diferencie as etapas). */
   function semArquivo(copia, validacao) {
-    return limitarMensagens(Object.assign(copia, { bytes: null, tamanho: 0, semPendencia: false, beneficio: '', validacao, desenho: null,
+    return limitarMensagens(Object.assign(copia, { bytes: null, tamanho: 0, semPendencia: false, beneficio: '', validacao, desenho: null, receita: null,
       escada: { estrutura: false, aberto: false, fatiado: false, impresso: false } }));
+  }
+  /* O que a cópia gravou das chaves da receita, do suporte e do modo vaso (copia.receita): a página guarda no resumo do produto e
+     passa para otmLerFatiado conferir se o fatiado ficou igual (planoCorrigido passo 4: "confere se a receita ficou"). */
+  const CHAVES_RECEITA_COPIA = RECEITA_PROCESSO.concat(RECEITA_IMPRESSORA, ['enable_support', 'support_type', 'support_style'], SUPORTE_CAMPOS.map(x => x[1]), ['spiral_mode']);
+  function receitaDe(c) {
+    const r = {};
+    for (const k of CHAVES_RECEITA_COPIA) if (tem(c, k) && eTextoOuLista(c[k])) r[k] = clonarValor(c[k]);
+    return r;
   }
   async function gerarCopia(info, destino, E, regras, escolhas) {
     const M = MAQ[destino];
     const copia = {
       maquina: destino, rotulo: OTM_MSG.rotuloCopia(M.rotulo), nome: nomeSaida(info.nome, destino, escolhas.quando, { referencia: !!escolhas.referencia }),
       estado: 'erro', semPendencia: false, bytes: null, tamanho: 0, mudou: [], riscos: [], avisos: [], perguntas: [], ofertas: [],
-      cabe: null, giro: 0, placas: [], motivo: '', erro: '', beneficio: '', validacao: '', desenho: null,
+      cabe: null, giro: 0, placas: [], motivo: '', erro: '', beneficio: '', validacao: '', desenho: null, receita: null,
       escada: { estrutura: false, aberto: false, fatiado: false, impresso: false }, impressora: null,
     };
     if (Array.isArray(escolhas.maquinas) && !escolhas.maquinas.includes(destino)) {
@@ -4250,6 +4275,7 @@
     // de abrir e fatiar no Bambu Studio (a escada e o texto da validação dizem)
     copia.semPendencia = copia.cabe === true && !copia.perguntas.length && !plano.naoPronta;
     copia.validacao = OTM_MSG.validacao;
+    copia.receita = receitaDe(plano.config);
     copia.beneficio = escolhas.referencia ? '' : plano.beneficio;
     copia.desenho = montarDesenho(info, plano.config, r.posicoes, r.posicoes ? mesaDestino : null);
     return limitarMensagens(copia);
@@ -4349,6 +4375,228 @@
   }
 
   /* ======================================================================================================
+     Arquivo fatiado (aba Comparar; planoCorrigido passo 4, critica.decididoPorNos 29 e 30) e o que o Bambu Studio
+     desfez (aba Ajustes; passo 3, chave a chave). Só lê o project_settings.config, o
+     slice_info.config e o model_settings.config: nem a malha nem o G-code. Tempo e gramas ficam com o lerArquivoFatiado
+     do js/fatiador.js, na página (decididoPorNos 29: números só de arquivos fatiados, como "previsão do Bambu Studio").
+     ====================================================================================================== */
+  Object.assign(OTM_MSG, {
+    semFatiar: 'Este arquivo não está fatiado. No Bambu Studio, fatie e exporte o arquivo fatiado (.gcode.3mf) ou salve o projeto depois de fatiar.',
+    fatiadoSemConfig: 'Este arquivo fatiado não traz a configuração do projeto (project_settings.config). Exporte de novo pelo Bambu Studio.',
+    devolvidoSemConfig: qual => 'O ' + qual + ' não traz a configuração do projeto (project_settings.config). Use um .3mf salvo pelo Bambu Studio.',
+    receitaCopia: (r, antes, depois) => r + ': na cópia ' + valorBR(antes) + ', no fatiado ' + valorBR(depois) + '.',
+    receitaSumiu: r => r + ': a cópia tinha esse ajuste e o fatiado não tem.',
+    receitaTetoFatiado: (r, v, max) => r + ': ' + valorBR(v) + ' no fatiado (a receita pede até ' + valorBR(max) + ').',
+    receitaIgualFatiado: (r, v, pedido) => r + ': ' + valorBR(v) + ' no fatiado (a receita pede ' + valorBR(pedido) + ').',
+    receitaCamadaFatiado: (r, v, regra) => r + ': ' + valorBR(v) + ' mm no fatiado (a regra é ' + valorBR(regra) + ' mm; se você escolheu outra para este arquivo, está certo).',
+    voltou: (r, antes, depois) => r + ': ' + valorBR(antes) + ' na cópia → ' + valorBR(depois) + ' no arquivo salvo.',
+    voltouSumiu: r => r + ': a cópia tinha esse ajuste e o arquivo salvo não tem.',
+    pecasMudaram: (a, b) => 'Peças nas placas: ' + a + ' na cópia → ' + b + ' no arquivo salvo.',
+    alturasSumiram: 'A camada variável (alturas por objeto) sumiu no arquivo salvo.',
+    faixasSumiram: 'As faixas de altura com ajustes próprios sumiram no arquivo salvo.',
+  });
+  Object.assign(ROTULOS, {
+    printer_settings_id: 'Impressora', printer_model: 'Modelo da impressora', printable_area: 'Área da mesa', printable_height: 'Altura da mesa',
+    nozzle_diameter: 'Bico', print_settings_id: 'Processo', enable_support: 'Suporte ligado', spiral_mode: 'Modo vaso', version: 'Versão do Bambu Studio',
+  });
+  const RECEITA_TODA = RECEITA_PROCESSO.concat(RECEITA_IMPRESSORA);
+  const SUPORTE_CHAVES = ['enable_support', 'support_type', 'support_style'].concat(SUPORTE_CAMPOS.map(x => x[1]));
+  const MAQUINA_CHAVES = ['printer_settings_id', 'printer_model', 'printable_area', 'printable_height', 'nozzle_diameter', 'print_settings_id'];
+  const IDENTIDADE_CHAVES = new Set(['printer_settings_id', 'printer_model', 'printer_variant', 'print_settings_id', 'filament_settings_id', 'printable_area',
+    'printable_height', 'nozzle_diameter', 'print_compatible_printers', 'curr_bed_type']);
+  const MAX_LISTA = 60;   // linhas de "outras mudanças" numa resposta
+  const simNao = v => /^(1|true)$/i.test(String(v == null ? '' : v).trim());
+  const numeroOuZero = v => { const n = numero(v); return isFinite(n) && n > 0 ? n : 0; };
+  /* Valores do Bambu comparados pelo que valem (como o mesmo() do comparar_devolvidos.py): "3%" e "3.000" contam iguais,
+     "100" e "100%" também, e a lista de um valor só vale para todas as posições da outra lista. */
+  function normalValor(v) {
+    const s = String(v == null ? '' : v).trim(), r6 = x => Math.round(parseFloat(x) * 1e6) / 1e6;
+    let m;
+    if (/^-?\d+(\.\d+)?%$/.test(s)) return '%' + r6(s);
+    if (/^-?\d+(\.\d+)?([eE]-?\d+)?$/.test(s)) return 'n' + r6(s);
+    if ((m = /^(-?\d+(?:\.\d+)?)[x,](-?\d+(?:\.\d+)?)$/.exec(s))) return 'p' + r6(m[1]) + ',' + r6(m[2]);
+    return 's' + s.replace(/\r\n/g, '\n');
+  }
+  function valorEquivale(x, y) {
+    const a = normalValor(x), b = normalValor(y);
+    return a === b || ((a[0] === '%' && b[0] === 'n') || (a[0] === 'n' && b[0] === '%')) && a.slice(1) === b.slice(1);
+  }
+  function mesmoValor(a, b) {
+    const la = Array.isArray(a) ? a : [a], lb = Array.isArray(b) ? b : [b];
+    if (la.length !== lb.length && (la.length === 1 || lb.length === 1)) {
+      const um = la.length === 1 ? la : lb, varios = la.length === 1 ? lb : la;
+      return varios.every(y => valorEquivale(um[0], y));
+    }
+    return la.length === lb.length && la.every((x, i) => valorEquivale(x, lb[i]));
+  }
+  /* O nome diz se o arquivo é uma cópia do otimizador (o Bambu Studio exporta com o nome do projeto, às vezes com _plate_N no fim). */
+  function copiaPeloNome(nome) {
+    const base = String(nome || '').replace(/\.gcode\.3mf$|\.3mf$|\.gcode$/i, '').replace(/[_ -]plate[_ -]?\d+$/i, '').trim();
+    const m = RE_SUFIXO_COPIA.exec(base);
+    return { ehCopia: !!m, maquina: m ? (/mini/i.test(m[1]) ? 'A1mini' : 'A1') : '', referencia: !!m && /^referencia$/i.test(m[2]) };
+  }
+  /* O pacote aberto sem ler a malha: ler(nome) devolve o texto da parte (até 8 MB) ou null quando ela não existe. */
+  async function abrirLeve(blob) {
+    const ini = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+    if (!(ini.length >= 4 && ini[0] === 0x50 && ini[1] === 0x4b && (ini[2] === 3 || ini[2] === 5) && (ini[3] === 4 || ini[3] === 6))) throw falha(OTM_MSG.naoZip);
+    const z = await otmAbrirZip(blob);
+    if (!z.ok) throw repassar(z);
+    const zip = z.zip;
+    if (zip.mapa.has('metadata/slic3r_pe.config') || zip.mapa.has('metadata/slic3r_pe_model.config')) throw falha(OTM_MSG.prusa3mf);
+    const ler = async nome => {
+      if (!zip.mapa.has(nome)) return null;
+      const r = await otmLerTexto(zip, nome);
+      if (!r.ok) throw repassar(r);
+      return r.texto;
+    };
+    return { zip, ler };
+  }
+  /* slice_info.config de um fatiado: por placa, o tempo e o peso que o Bambu previu, as peças (<object>, sem as puladas), peça fora
+     da mesa (outside), suporte usado (support_used) e cada filamento (tray_info_idx, tipo, cor, gramas). Nomes cortados em 200. */
+  function lerSliceInfo(t) {
+    const placas = [];
+    for (const b of blocos(t, 'plate').slice(0, OTM_LIMITES.itens)) {
+      const corpo = t.slice(b.corpoIni, b.corpoFim), meta = Object.create(null);
+      for (const x of tags(corpo, 'metadata')) { const a = atributos(x.corpo); if (a.key != null && !(a.key in meta)) meta[a.key] = a.value == null ? '' : a.value; }
+      const objetos = tags(corpo, 'object').slice(0, OTM_LIMITES.pecas).map(x => atributos(x.corpo)).filter(a => !simNao(a.skipped))
+        .map(a => { const nome = curto(a.name || '', MAX_NOME_TELA); return { nome, base: nome.replace(/_\d+$/, '') }; });
+      const filamentos = tags(corpo, 'filament').slice(0, OTM_LIMITES.itens).map(x => atributos(x.corpo)).map(a => ({
+        posicao: /^\d{1,4}$/.test(String(a.id || '').trim()) ? Number(a.id) : 0, id: curto(String(a.tray_info_idx || '').trim(), 40), tipo: curto(String(a.type || '').trim(), 40),
+        cor: /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(String(a.color || '')) ? String(a.color) : '', gramas: numeroOuZero(a.used_g), metros: numeroOuZero(a.used_m),
+        paraPeca: a.used_for_object == null ? true : simNao(a.used_for_object), paraSuporte: simNao(a.used_for_support) }));
+      const indice = /^\d{1,4}$/.test(String(meta.index || '').trim()) ? Number(meta.index) : placas.length + 1;
+      placas.push({ indice, pecas: objetos.length, objetos, fora: simNao(meta.outside), suporte: simNao(meta.support_used), segundos: numeroOuZero(meta.prediction),
+        gramas: numeroOuZero(meta.weight), filamentos });
+    }
+    return placas;
+  }
+  /* A receita no fatiado: contra o que a cópia gravou (op.receita, o copia.receita do otmGerar: exato) ou, sem ele e só numa cópia
+     do otimizador pelo nome, contra as regras de agora (com o teto e a camada desta vez, que pode ter sido outra). */
+  function conferirReceita(c, cm, op) {
+    const r = { base: '', conferidas: 0, desfeitas: [], vaso: modoVasoDe(c, cm) };
+    const desfeita = (k, esperado, fatiado, txt, suave) => r.desfeitas.push({ chave: k, rotulo: rotulo(k), esperado, fatiado, suave: !!suave, texto: txt });
+    if (op.receita && typeof op.receita === 'object' && !Array.isArray(op.receita)) {
+      r.base = 'copia';
+      for (const k of Object.keys(op.receita).slice(0, 200)) {
+        const esperado = op.receita[k];
+        if (!eTextoOuLista(esperado)) continue;
+        r.conferidas++;
+        if (!tem(c, k)) desfeita(k, esperado, null, OTM_MSG.receitaSumiu(rotulo(k)));
+        else if (!mesmoValor(c[k], esperado)) desfeita(k, esperado, c[k], OTM_MSG.receitaCopia(rotulo(k), esperado, c[k]));
+      }
+      return r;
+    }
+    if (!op.regras || !op.copia || !op.copia.ehCopia || op.copia.referencia) return r;
+    const R = normalizarRegras(op.regras).regras, pct = otmNumeroTexto(R.otmPreenchimento) + '%';
+    r.base = 'regras';
+    const itens = [['layer_height', otmNumeroTexto(R.otmCamada), 'camada'], ['initial_layer_print_height', otmNumeroTexto(R.otmPrimeiraCamada), 'camada'],
+      ['wall_loops', String(R.otmParedes), 'teto'], ['sparse_infill_pattern', R.otmPadrao, 'igual'], ['sparse_infill_density', pct, 'teto'],
+      ['top_shell_layers', String(R.otmTopo), 'teto'], ['bottom_shell_layers', String(R.otmBase), 'teto'], ['top_shell_thickness', otmNumeroTexto(R.otmEspessuraTopo), 'teto'],
+      ['bottom_shell_thickness', otmNumeroTexto(R.otmEspessuraBase), 'teto'], ['reduce_crossing_wall', R.otmDesvioParedes ? '1' : '0', 'igual'],
+      ['max_travel_detour_distance', otmNumeroTexto(R.otmDesvioMaximo), 'igual'], ['z_hop', otmNumeroTexto(R.otmElevacao), 'igual'], ['z_hop_types', R.otmElevacaoTipo, 'igual']];
+    const densidade = numero(texto(c.sparse_infill_density));
+    for (const [k, v, modo] of itens) {
+      if ((r.vaso && VASO.has(k)) || !tem(c, k)) continue;
+      if (k === 'sparse_infill_pattern' && isFinite(densidade) && densidade <= 0) continue;
+      r.conferidas++;
+      if (modo === 'teto') {
+        const a = numero(texto(c[k])), b = numero(v);
+        if (!(isFinite(a) && isFinite(b) && a <= b + 1e-9)) desfeita(k, v, c[k], OTM_MSG.receitaTetoFatiado(rotulo(k), c[k], v));
+      } else if (!mesmoValor(c[k], v)) {
+        desfeita(k, v, c[k], modo === 'camada' ? OTM_MSG.receitaCamadaFatiado(rotulo(k), c[k], v) : OTM_MSG.receitaIgualFatiado(rotulo(k), c[k], v), modo === 'camada');
+      }
+    }
+    return r;
+  }
+  async function lerFatiado(entrada, opcoes) {
+    opcoes = opcoes || {};
+    const blob = paraBlob(entrada), nome = String(opcoes.nome || (entrada && entrada.name) || '');
+    const L = await abrirLeve(blob);
+    const tSlice = await L.ler('metadata/slice_info.config');
+    const placas = tSlice ? lerSliceInfo(tSlice) : [];
+    const temGcode = L.zip.entradas.some(e => /^metadata\/plate_\d+\.gcode$/.test(e.chave));
+    if (!placas.length || !temGcode) throw falha(OTM_MSG.semFatiar);
+    const tProj = await L.ler('metadata/project_settings.config');
+    if (tProj == null) throw falha(OTM_MSG.fatiadoSemConfig);
+    const c = lerProjeto(tProj).config;
+    const tMs = await L.ler('metadata/model_settings.config');
+    const cm = tMs ? otmLerConfigModelo(tMs) : null;
+    const maq = maquinaDoConfig(c), tipo = await otmTipoPacote(L.zip, nome);
+    const n = Array.isArray(c.filament_settings_id) ? c.filament_settings_id.length : 0;
+    // o material de cada filamento usado (tipo + tray_info_idx, decididoPorNos 30), em todas as placas
+    const usados = new Map();
+    for (const p of placas) {
+      for (const f of p.filamentos) {
+        if (!(f.gramas > 0 || f.metros > 0)) continue;
+        const k = f.tipo.toUpperCase() + (f.id ? ' ' + f.id : '');
+        const nomeF = f.posicao >= 1 && f.posicao <= n ? curto(texto(c.filament_settings_id[f.posicao - 1]), 80) : '';
+        if (!usados.has(k)) usados.set(k, { tipo: f.tipo, id: f.id, cor: f.cor, nome: nomeF, paraSuporte: f.paraSuporte && !f.paraPeca });
+      }
+    }
+    const copia = copiaPeloNome(nome);
+    const receita = conferirReceita(c, cm && cm.ok ? cm : null, { receita: opcoes.receita, regras: opcoes.regras, copia });
+    return {
+      ok: true, tipo: tipo.ok ? tipo.tipo : 'fatiado', nome: curto(nome, MAX_NOME_TELA), tamanho: blob.size, versao: curto(texto(c.version), 40),
+      maquina: maq.maquina, modelo: curto(texto(c.printer_model), 80), impressora: curto(texto(c.printer_settings_id), MAX_NOME_TELA), bico: curto(texto(c.nozzle_diameter), 20),
+      processo: curto(texto(c.print_settings_id), MAX_NOME_TELA), placas, pecas: placas.reduce((s, p) => s + p.pecas, 0), fora: placas.some(p => p.fora),
+      suporte: placas.some(p => p.suporte), materiais: [...usados.values()], chaveMaterial: [...usados.keys()].sort().join(' + '), copia,
+      receita: Object.assign(receita, { desfeitas: receita.desfeitas.map(d => Object.assign(d, { texto: curto(d.texto, MAX_TEXTO) })) }),
+    };
+  }
+  /* As peças nas placas pelo model_settings.config (as instâncias de cada <plate>), o mesmo jeito nos dois arquivos. */
+  const pecasNasPlacas = cm => (cm && cm.ok ? cm.placas.reduce((s, p) => s + p.instancias.length, 0) : null);
+  async function lerProjetoLeve(entrada, qual) {
+    const blob = paraBlob(entrada), L = await abrirLeve(blob);
+    const t = await L.ler('metadata/project_settings.config');
+    if (t == null) throw falha(OTM_MSG.devolvidoSemConfig(qual));
+    const tMs = await L.ler('metadata/model_settings.config');
+    return { config: lerProjeto(t).config, cm: tMs ? otmLerConfigModelo(tMs) : null, alturas: await L.ler('metadata/layer_heights_profile.txt'),
+      faixas: await L.ler('metadata/layer_config_ranges.xml') };
+  }
+  function grupoComparacao(k) {
+    if (RECEITA_TODA.includes(k)) return 'receita';
+    if (SUPORTE_CHAVES.includes(k)) return 'suporte';
+    if (IDENTIDADE_CHAVES.has(k)) return 'identidade';
+    if (k === 'different_settings_to_system' || k === 'inherits_group') return 'marcas';
+    if (k === 'version') return 'versao';
+    return grupoDaChave(k);
+  }
+  /* A cópia que a página entregou contra o arquivo que o dono salvou depois de abrir no Bambu Studio: o que voltou da receita (e do
+     suporte, quando ele está ligado), se a máquina mudou, as peças nas placas e a camada variável que sumiu. passou = nada disso. */
+  async function compararDevolvido(entregue, devolvido, opcoes) {
+    const A = await lerProjetoLeve(entregue, 'arquivo da cópia'), B = await lerProjetoLeve(devolvido, 'arquivo salvo');
+    const a = A.config, b = B.config, comSuporte = simNao(texto(a.enable_support));
+    const r = { ok: true, passou: true, maquina: maquinaDoConfig(a).maquina, maquinaSalvo: maquinaDoConfig(b).maquina, versoes: { copia: curto(texto(a.version), 40), salvo: curto(texto(b.version), 40) },
+      receitaVoltou: [], maquinaMudou: [], pecas: null, sumiu: [], outras: [], nOutras: 0, nFormato: 0, sairam: [], entraram: [] };
+    const linha = (k, x, y) => ({ chave: k, rotulo: rotulo(k), copia: x, salvo: y });
+    for (const k of [...new Set(Object.keys(a).concat(Object.keys(b)))].sort()) {
+      const g = grupoComparacao(k);
+      if (!tem(b, k)) {
+        if (g === 'receita' || (g === 'suporte' && comSuporte)) r.receitaVoltou.push(Object.assign(linha(k, a[k], null), { texto: OTM_MSG.voltouSumiu(rotulo(k)) }));
+        else if (r.sairam.length < MAX_LISTA) r.sairam.push(k);
+        continue;
+      }
+      if (!tem(a, k)) { if (r.entraram.length < MAX_LISTA) r.entraram.push(k); continue; }
+      if (igual(a[k], b[k])) continue;
+      if (mesmoValor(a[k], b[k])) { r.nFormato++; continue; }
+      if (g === 'receita' || (g === 'suporte' && comSuporte)) r.receitaVoltou.push(Object.assign(linha(k, a[k], b[k]), { texto: OTM_MSG.voltou(rotulo(k), a[k], b[k]) }));
+      else if (!MAQUINA_CHAVES.includes(k)) {
+        // as outras mudanças vão só com o texto (sem os valores, que podem ser G-codes de muitos KB)
+        r.nOutras++;
+        if (r.outras.length < MAX_LISTA) r.outras.push({ chave: k, rotulo: rotulo(k), grupo: g, texto: eGcode(k) ? rotulo(k) + ': o G-code mudou.' : curto(OTM_MSG.mudouChave(rotulo(k), a[k], b[k]), 300) });
+      }
+    }
+    for (const k of MAQUINA_CHAVES) if (!mesmoValor(a[k], b[k])) r.maquinaMudou.push(Object.assign(linha(k, a[k], b[k]), { texto: curto(OTM_MSG.voltou(rotulo(k), a[k], b[k]), 400) }));
+    const pa = pecasNasPlacas(A.cm), pb = pecasNasPlacas(B.cm);
+    if (pa != null && pb != null) r.pecas = { copia: pa, salvo: pb, texto: pa !== pb ? OTM_MSG.pecasMudaram(pa, pb) : '' };
+    if (A.alturas && A.alturas.trim() && !(B.alturas && B.alturas.trim())) r.sumiu.push(OTM_MSG.alturasSumiram);
+    if (A.faixas && A.faixas.trim() && !(B.faixas && B.faixas.trim())) r.sumiu.push(OTM_MSG.faixasSumiram);
+    r.passou = !r.receitaVoltou.length && !r.maquinaMudou.length && !(r.pecas && r.pecas.texto) && !r.sumiu.length;
+    for (const l of [r.receitaVoltou, r.maquinaMudou]) l.forEach(x => { x.texto = curto(x.texto, MAX_TEXTO); });
+    return r;
+  }
+
+  /* ======================================================================================================
      Funções globais (nenhuma lança)
      ====================================================================================================== */
   const seguro = f => async function () { try { return await f.apply(null, arguments); } catch (e) { return erroDe(e); } };
@@ -4359,6 +4607,8 @@
     otmAnalisar: seguro(async (bytes, opcoes) => (await analisar(bytes, opcoes || {})).resultado),
     otmGerar: seguro(gerar),
     otmEnsinar: seguro(ensinar),
+    otmLerFatiado: seguro(lerFatiado),
+    otmCompararDevolvido: seguro(compararDevolvido),
     otmSha256: seguro(async bytes => ({ ok: true, sha256: await sha256Blob(paraBlob(bytes)) })),
     otmLerEnsinado: seguroSinc(entrada => { const p = lerEnsinado(entrada); return p ? { ok: true, perfil: p, maquina: p.maquina } : { ok: false, erro: OTM_MSG.ensinadoInvalido('máquina') }; }),
     otmLerProjeto: seguroSinc(t => Object.assign({ ok: true }, lerProjeto(t))),
@@ -4393,12 +4643,14 @@
      { tipo: 'otimizar', id, arquivo, nome, escolhas, ensinados, regras }   análise e as duas cópias
      { tipo: 'gerar', id, escolhas, ensinados, regras }         refaz as cópias com o último arquivo (cada escolha)
      { tipo: 'ensinar', id, arquivo, nome, opcoes }              perfil de uma máquina (não troca o arquivo atual)
+     { tipo: 'lerFatiado', id, arquivo, nome, opcoes: { receita, regras } }   um arquivo fatiado (aba Comparar; não troca o atual)
+     { tipo: 'compararDevolvido', id, entregue, devolvido }      a cópia contra o arquivo salvo no Bambu Studio (aba Ajustes)
      Qualquer uma aceita tempoLimite (ms, até 2^31 − 1): passou dele, o worker avisa e se fecha. Cancelar = terminate()
      na página.
    Respostas (na ordem): { tipo: 'inicio', id } quando o pedido sai da fila e começa; { tipo: 'progresso', id, etapa,
      fracao }; { tipo: 'analise', id, resultado }; para cada cópia { tipo: 'copia', id, indice, copia (sem os bytes),
      pedacos } e os bytes em pedaços de 1 MB { tipo: 'bytes', id, indice, parte, total, dados (ArrayBuffer transferido) };
-     { tipo: 'ensinado', id, resultado }; no fim { tipo: 'fim', id, ok, original, avisos } ou { tipo: 'erro', id, erro,
+     { tipo: 'ensinado', id, resultado }; { tipo: 'lido', id, resultado } (lerFatiado e compararDevolvido); no fim { tipo: 'fim', id, ok, original, avisos } ou { tipo: 'erro', id, erro,
      codigo }. 'otimizar' de um arquivo fatiado ou de outra impressora manda a 'analise' (o cartão) e termina com 'erro'
      (codigo 'fatiado' ou 'impressora'), como o 'gerar'. */
 'use strict';
@@ -4436,6 +4688,17 @@
         if (parado) return;
         if (!r.ok) { falhou(r); return; }
         enviar({ tipo: 'ensinado', id, resultado: r });
+        enviar({ tipo: 'fim', id, ok: true });
+        return;
+      }
+      // as leituras das abas Comparar e Ajustes: arquivos próprios, que não trocam o arquivo atual
+      if (d.tipo === 'lerFatiado' || d.tipo === 'compararDevolvido') {
+        const op = d.opcoes && typeof d.opcoes === 'object' ? d.opcoes : {};
+        const r = d.tipo === 'lerFatiado' ? await otmLerFatiado(d.arquivo, Object.assign({}, op, { nome: d.nome || op.nome }))
+          : await otmCompararDevolvido(d.entregue, d.devolvido, op);
+        if (parado) return;
+        if (!r.ok) { falhou(r); return; }
+        enviar({ tipo: 'lido', id, resultado: r });
         enviar({ tipo: 'fim', id, ok: true });
         return;
       }

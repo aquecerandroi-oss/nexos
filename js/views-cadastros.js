@@ -41,7 +41,7 @@ VIEWS.produtos = function () {
       ? vazio('Nenhum produto cadastrado. Cadastre o primeiro para ver quanto ele custa e quanto sobra em cada canal de venda.', novo)
       : vazio('Antes do primeiro produto, cadastre o filamento que ele usa: o custo da peça sai do preço por kg do filamento.', '<a class="btn" href="#filamentos">Cadastrar filamento</a>')) + '</div>';
   }
-  const podeProduzir = typeof opNovaOrdem === 'function', podeVender = typeof comNovaVenda === 'function';
+  const podeProduzir = typeof opNovaOrdem === 'function', podeVender = typeof comNovaVenda === 'function', podeOtimizar = typeof otmAbrirComProduto === 'function';
   const temFotos = S.produtos.some(p => p.foto && p.foto.path);
   const termo = cadPalavras(cadBusca);
   let visiveis = 0;
@@ -63,7 +63,9 @@ VIEWS.produtos = function () {
       : selo('Sem preço', 'warn');
     /* botões em duas linhas (usar o produto em cima, cuidar do cadastro embaixo) para a tabela caber em telas menores */
     const usar = (podeProduzir ? cadBtn('Produzir', 'cadProduzir', p.id) : '') + (podeVender ? cadBtn('Vender', 'cadVender', p.id) : '') +
-      (p.arquivo && p.arquivo.path ? cadBtn('Modelo', 'cadBaixarModelo', p.id, 'ghost', 'Baixar ' + (p.arquivo.nome || 'o modelo 3D')) : '');
+      (p.arquivo && p.arquivo.path ? cadBtn('Modelo', 'cadBaixarModelo', p.id, 'ghost', 'Baixar ' + (p.arquivo.nome || 'o modelo 3D')) : '') +
+      /* o Otimizador de arquivos (otimizador.js) abre já com o Modelo 3D do projeto do Bambu Studio */
+      (podeOtimizar && p.arquivo && p.arquivo.path && /\.3mf$/i.test(String(p.arquivo.nome || p.arquivo.path)) ? cadBtn('Otimizar', 'otmAbrirComProduto', p.id, 'ghost', 'Cópias para a A1 e a A1 mini') : '');
     const cuidar = cadBtn('Editar', 'cadEditarProduto', p.id) + cadBtn('Duplicar', 'cadDuplicarProduto', p.id) + cadBtn('Excluir', 'cadExcluirProduto', p.id, 'danger');
     const sub = [p.categoria ? esc(p.categoria) : '', p.sku ? 'SKU ' + esc(p.sku) : ''].filter(Boolean).join(' · ');
     const acabamento = p.acabamento ? `<span title="${esc(p.etapasAcabamento || 'Passa por acabamento depois de imprimir')}">${selo('Acabamento', 'info')}</span>` : '';
@@ -120,7 +122,7 @@ function cadDuplicarProduto(id) {
   const p = byId('produtos', id);
   if (!p) return;
   /* o SKU não vai junto: cada código do marketplace liga um produto só */
-  const copia = { ...p, nome: (p.nome || '') + ' (cópia)', foto: null, arquivo: null, estoque: 0, sku: '' };
+  const copia = { ...p, nome: (p.nome || '') + ' (cópia)', foto: null, arquivo: null, arquivoA1: null, arquivoA1mini: null, otimizacao: null, estoque: 0, sku: '' };
   delete copia.id;
   cadFormProduto(null, copia);
 }
@@ -133,7 +135,7 @@ function cadExcluirProduto(id) {
   if (abertas) avisos.push('Há ' + cadPlural(abertas, 'ordem de produção em aberto', 'ordens de produção em aberto') + ' com este produto.');
   if (!confirmar(`Excluir o produto "${p.nome}"?` + (avisos.length ? '\n\nAtenção:\n' + avisos.join('\n') : '') + '\n\nAs vendas já registradas continuam nos relatórios.')) return;
   rm('produtos', id);
-  removerArquivos([p.foto && p.foto.path, p.arquivo && p.arquivo.path]);
+  removerArquivos([p.foto && p.foto.path, p.arquivo && p.arquivo.path, ...(typeof otmArquivosDoProduto === 'function' ? otmArquivosDoProduto(p) : [])]);   // as cópias do Otimizador
   render();
   toast('Produto excluído.');
 }
@@ -206,6 +208,7 @@ function cadCamposProduto(base, temInsumos) {
     { k: 'arquivo', type: 'file', label: 'Modelo 3D (STL, 3MF…)', pasta: 'modelos', accept: '.stl,.3mf,.obj,.step,.stp,.gcode,.gco,.zip',
       /* arquivo do fatiador (.3mf, .gcode): o peso e o tempo são lidos enquanto ele é enviado */
       ...(cc.leFatiado ? { hint: 'Com o arquivo .3mf ou .gcode do fatiador, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
+    ...(typeof otmCamposDoProduto === 'function' ? otmCamposDoProduto(base) : []),   // as cópias A1 e A1 mini guardadas pelo Otimizador, com Baixar
     { type: 'titulo', label: 'Impressão' },
     ...cc.fatiado,
     cc.materiais,
@@ -373,13 +376,14 @@ function cadAoEscolherModelo(file) {
   if (file && /\.(3mf|gcode|gco)$/i.test(String(file.name || ''))) return cadLerFatiado(file, false);
 }
 /* Lê o arquivo. manual: veio do botão "Ler peso e tempo" (erro em vermelho); senão, do campo Modelo 3D, onde um
-   modelo que não foi fatiado também é um arquivo válido (o aviso é mais leve). */
-async function cadLerFatiado(file, manual) {
+   modelo que não foi fatiado também é um arquivo válido (o aviso é mais leve). pronto: a leitura já feita (o "Usar no produto" do
+   Otimizador, com as peças de cada placa em placas[i].pecas). */
+async function cadLerFatiado(file, manual, pronto) {
   if (typeof lerArquivoFatiado !== 'function' || !FORM) return;
   const meuForm = FORM, seq = ++cadFatiadoSeq;
   cadFatiadoPintar(`<p class="inline"><span class="spin"></span><span>Lendo ${esc(file.name)}…</span></p>`);
   let r;
-  try { r = await lerArquivoFatiado(file); }
+  try { r = pronto || await lerArquivoFatiado(file); }
   catch (e) { console.error(e); r = { ok: false, erro: 'Não foi possível ler este arquivo.' }; }
   if (FORM !== meuForm || seq !== cadFatiadoSeq) return;          // a janela fechou ou outra leitura começou
   /* só valem as placas que trazem o tempo ou o peso */
@@ -453,7 +457,7 @@ function cadUsarPlaca(i) {
   if (!pl) return;
   const atuais = $$('[data-rows="materiais"] [data-col="filamentoId"]', FORM.form).map(el => el.value);
   L.lig = cadFilamentosDaPlaca(pl).map(f => ({ f, ...cadLigarFilamento(f, atuais) }));
-  L.escolhida = k; L.pecas = 1;
+  L.escolhida = k; L.pecas = Math.max(1, Math.round(num(pl.pecas)) || 1);   // as peças da placa, quando a leitura traz (o Otimizador)
   cadAplicarPlaca(false);
   const temTempo = num(pl.horas) > 0, temPeso = L.lig.some(x => x.alvo);
   toast(temTempo && temPeso ? 'Tempo e filamento preenchidos com o arquivo do fatiador. Confira antes de salvar.'

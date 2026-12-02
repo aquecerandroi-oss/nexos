@@ -7,10 +7,15 @@
    Abas numa tela só, no padrão de Contas: Otimizar, Comparar e Ajustes; a aba vai para o endereço (#otimizador?aba=ajustes) por
    history.replaceState. O estado fica em variáveis deste arquivo e a tela é redesenhada a partir delas (render() troca o #main inteiro).
    Ajustes: ensinar as máquinas (o motor confere o projeto de ensinar; o perfil vai para o bucket "arquivos", pasta otimizador/, e a
-   Configuração guarda só o caminho, a impressão digital e a data), as regras do prompt (chaves otm*, com "Voltar ao padrão do prompt") e o
-   suporte por material. Comparar fica para a próxima entrega (só o "Em breve").
-   Outros arquivos podem chamar otmAbrirComProduto(id) (Produtos → "Otimizar": abre a página já com o Modelo 3D do produto) e
-   otmTrocarAba(aba). Tudo que é global aqui começa com "otm" (sem repetir os nomes do motor nem o otmCriarCliente). */
+   Configuração guarda só o caminho, a impressão digital e a data), as regras do prompt (chaves otm*, com "Voltar ao padrão do prompt"), o
+   suporte por material e "Conferir o que o Bambu Studio desfez" (a cópia contra o arquivo salvo depois de abrir no Bambu Studio).
+   Comparar: dois arquivos fatiados (tempo e gramas pelo lerArquivoFatiado; máquina, material, peças, suporte, peça fora da mesa e a receita
+   pelo motor), a diferença como "previsão do Bambu Studio", o custo e "Usar no produto" (o maior tempo da A1 e da A1 mini).
+   Guardar no produto: as cópias vão para o bucket "arquivos" (pasta otimizados/, até 50 MB cada) e o produto ganha arquivoA1, arquivoA1mini e
+   otimizacao (o resumo pequeno da última otimização); a janela do produto mostra os dois com Baixar (otmCamposDoProduto).
+   Outros arquivos podem chamar otmAbrirComProduto(id) (Produtos → "Otimizar": abre a página já com o Modelo 3D do produto),
+   otmTrocarAba(aba), otmCamposDoProduto(produto) e otmBaixarDoProduto(id, máquina). Tudo que é global aqui começa com "otm" (sem repetir os
+   nomes do motor nem o otmCriarCliente). */
 
 /* ---------- Estado ---------- */
 const OTM_ABAS = [['otimizar', 'Otimizar'], ['comparar', 'Comparar'], ['ajustes', 'Ajustes']];
@@ -44,8 +49,20 @@ let otmRascunho = null;           // Ajustes: o que a pessoa digitou nas regras 
 /* Ajustes → Ensinar: trabalhando (o motor lendo um projeto de ensinar), nome (o arquivo da vez) e resultados (o que o motor reconheceu em
    cada arquivo, ou por que recusou): [{ nome, ok, erro, maquina, digital, versao, processos, filamentos, avisos }] */
 let otmEnsino = { trabalhando: false, nome: '', resultados: [] };
-let otmClienteEnsino = null;      // um motor só para ensinar: o Cancelar da aba Otimizar não para o ensinar, e o ensinar não entra na fila das cópias
+let otmClienteEnsino = null;      // o motor das abas Ajustes e Comparar (ensinar, ler os fatiados, conferir o que o Bambu Studio desfez): o Cancelar
+                                  // da aba Otimizar não para estes pedidos, e eles não entram na fila das cópias
 const otmPerfisPedidos = new Set();   // perfis já pedidos ao bucket para a aba Ajustes mostrar os materiais (um pedido por caminho)
+/* Aba Comparar: dois lugares, cada um com um arquivo fatiado: { arquivo, nome, tamanho, lendo, fat (lerArquivoFatiado), motor (otmLerFatiado),
+   erro, ref ('copia' | 'produto' | '': de onde veio a receita conferida), seq, pecas: { placa: peças do produto digitadas } } */
+let otmComp = [null, null];
+let otmCompSeq = 0;
+let otmAcaoProduto = null;        // o que espera a escolha do produto na janela: { tipo: 'usar' } ou { tipo: 'guardar' }
+let otmGuardando = false;         // as cópias indo para o produto (um envio por vez)
+/* Ajustes → "Conferir o que o Bambu Studio desfez": a cópia que a página gerou, o arquivo salvo depois de abrir no Bambu Studio e o resultado */
+let otmDev = { copia: null, salvo: null, trabalhando: false, resultado: null, erro: '' };
+const OTM_LIMITE_GUARDAR = 50 * OTM_MB;   // o enviarArquivo recusa acima disso: a cópia maior fica só com Baixar
+const OTM_CAMINHO_OTIMIZADO = /^otimizados\/(?!\.+$)[A-Za-z0-9._-]{1,200}$/;   // só um arquivo direto da pasta otimizados/ (ler e apagar)
+const OTM_IGUAL_MIN = 1, OTM_IGUAL_G = 0.5;   // diferença menor que 1 min e 0,5 g aparece como "igual" (decididoPorNos 29)
 
 /* As regras do prompt (Ajustes), com os mesmos limites que o motor aceita (REGRAS_VALIDAS, no worker): fora deles a página nem grava.
    Os nomes entre parênteses são os do Bambu Studio. */
@@ -320,16 +337,20 @@ function otmArquivoEscolhido(input) {
 }
 /* Arrastar e soltar no computador: em qualquer lugar da página (soltar fora da caixa não pode abrir o arquivo no navegador e tirar a pessoa do
    sistema). Cada aba recebe a lista dos arquivos soltos em OTM_SOLTAR: a Otimizar usa o primeiro; a Ajustes ensina as máquinas (os dois
-   projetos de ensinar de uma vez); a Comparar, sem tratamento próprio, leva para a Otimizar. */
+   projetos de ensinar de uma vez); a Comparar põe os arquivos fatiados nos dois lugares (dois de uma vez, ou um no lugar vazio). */
 const OTM_SOLTAR = {
   otimizar: fs => {
     if (fs.length > 1) toast('Um arquivo por vez: usei o primeiro (' + otmTexto(fs[0].name, 60) + ').', 'warn');
     otmComecar(fs[0], { tipo: 'arquivo' });
   },
   ajustes: fs => otmEnsinarArquivos(fs),
+  comparar: fs => {
+    if (fs.length > 2) toast('Dois arquivos por vez: usei os dois primeiros.', 'warn');
+    if (fs.length >= 2) { otmCompLer(0, fs[0]); otmCompLer(1, fs[1]); } else otmCompLer(otmComp[0] ? 1 : 0, fs[0]);   // os dois cheios: troca o 2º
+  },
 };
 const otmTemArquivos = e => { try { return !!(e.dataTransfer && [...e.dataTransfer.types].includes('Files')); } catch (x) { return false; } };
-function otmMarcarSobre(sim) { const z = $('#otm-entrada') || $('#otm-maquinas'); if (z) z.classList.toggle('sobre', !!sim); }
+function otmMarcarSobre(sim) { const z = $('#otm-entrada') || $('#otm-maquinas') || $('#otm-comparar'); if (z) z.classList.toggle('sobre', !!sim); }
 document.addEventListener('dragover', e => {
   if (paginaAtual() !== 'otimizador' || !otmTemArquivos(e)) return;
   e.preventDefault();
@@ -502,8 +523,9 @@ function otmTelaOtimizar() {
   if (A.fase === 'fatiado') {
     h += `<div class="panel otm-aviso" id="otm-fatiado"><h2>Este arquivo já está fatiado</h2>
       <p>${esc(otmTexto(A.arquivo && A.arquivo.name, 120))} é um arquivo fatiado (.gcode.3mf). A página otimiza o projeto de antes de fatiar.</p>
-      <p class="hint">Envie o projeto (.3mf) salvo pelo Bambu Studio. Em breve: comparar dois arquivos fatiados.</p>
-      <div class="inline"><button type="button" class="btn" onclick="otmEscolherArquivo()">Escolher o projeto .3mf</button></div></div>`;
+      <p class="hint">Para otimizar, envie o projeto (.3mf) salvo pelo Bambu Studio. O arquivo fatiado serve para comparar o tempo e o filamento.</p>
+      <div class="inline"><button type="button" class="btn" onclick="otmEscolherArquivo()">Escolher o projeto .3mf</button>
+        <button type="button" class="btn ghost" id="otm-para-comparar" onclick="otmFatiadoParaComparar()">Comparar este arquivo</button></div></div>`;
   }
   if (A.fase === 'erro') {
     h += `<div class="panel otm-aviso otm-ruim" id="otm-erro"><h2>Não deu para otimizar</h2><p>${esc(A.erro)}</p>
@@ -519,7 +541,7 @@ function otmTelaOtimizar() {
       h += `<div class="panel otm-aviso otm-ruim" id="otm-outra"><h2>Impressora fora da lista</h2><p>${esc(otmTexto(a.motivo, 600))}</p></div>`;
     }
     h += otmCartaoHTML(a);
-    if (a.suportada) h += otmPlanoHTML(a) + otmCopiasHTML();
+    if (a.suportada) h += otmPlanoHTML(a) + otmCopiasHTML() + otmGuardarHTML();
   }
   return h;
 }
@@ -751,10 +773,391 @@ function otmMesasHTML(c) {
     `${fora ? ' ' + esc(otmPlural(fora, 'peça fora de todas as placas fica', 'peças fora de todas as placas ficam')) + ' fora do desenho (não são impressas).' : ''}</p>`;
 }
 
-/* A aba Comparar: fica para a próxima entrega (dois arquivos fatiados, o tempo e o filamento, e usar o tempo no produto). */
+/* ---------- Aba Comparar: dois arquivos fatiados (planoCorrigido passo 4; critica.decididoPorNos 29 a 31) ----------
+   Cada lugar recebe um arquivo fatiado (.gcode.3mf ou o projeto salvo depois de fatiar). O tempo e as gramas vêm do lerArquivoFatiado
+   (js/fatiador.js); a máquina (printer_model), o material (tipo + tray_info_idx), as peças (<object> do slice_info), o suporte usado, a peça
+   fora da mesa e a receita no fatiado vêm do motor (otmLerFatiado, no motor das abas Ajustes e Comparar). Só compara a mesma máquina, o
+   mesmo material e a mesma quantidade; a diferença leva o rótulo "previsão do Bambu Studio" e menos de 1 min e 0,5 g aparece como "igual".
+   "Usar no produto" abre a janela do produto com o tempo e o filamento de uma peça (cadLerFatiado com a leitura pronta); com a A1 e a
+   A1 mini, vale o maior tempo das duas (decisão 5). Salvar continua com a pessoa. */
+const otmRotMaquina = (maq, modelo) => (OTM_MAQ[maq] ? OTM_MAQ[maq].rotulo : otmTexto(modelo || 'outra impressora', 80));
+const otmG = g => nf(g, 1) + ' g';
+/* O nome sem o fim que o navegador e o Bambu Studio põem (" (1)", "_plate_1", ".gcode.3mf"): o mesmo nome da cópia que foi fatiada. */
+function otmBaseDoNome(n) {
+  let s = String(n || '').replace(/\.gcode\.3mf$|\.3mf$/i, '').trim(), antes = '';
+  while (s !== antes) { antes = s; s = s.replace(/\s*\(\d{1,3}\)$/, '').replace(/[_ -]plate[_ -]?\d{1,3}$/i, '').trim(); }
+  return s;
+}
+/* A receita da cópia que foi fatiada (copia.receita): pelo nome do arquivo, entre as cópias desta página e as guardadas nos produtos. */
+function otmReceitaPeloNome(nome) {
+  const base = otmBaseDoNome(nome);
+  if (!base) return null;
+  const achar = (lista, de) => {
+    for (const c of otmLista(lista)) if (c && c.receita && typeof c.receita === 'object' && !Array.isArray(c.receita) && otmBaseDoNome(c.nome) === base) return { receita: c.receita, de };
+    return null;
+  };
+  let r = achar(otmAtual.copias, 'copia');
+  for (const p of S.produtos || []) { if (r) break; r = achar(p && p.otimizacao && p.otimizacao.copias, 'produto'); }
+  return r;
+}
+const otmLidoPronto = L => !!(L && !L.lendo && L.fat && L.motor);
+function otmCompEscolher(i) { const el = $('#otm-comp-arq-' + Number(i)); if (el) { el.value = ''; el.click(); } }
+function otmCompArquivo(input) { const f = input && input.files && input.files[0], i = Number(input && input.dataset.i); if (f && (i === 0 || i === 1)) otmCompLer(i, f); }
+/* Lê um arquivo fatiado num lugar: o tempo e as gramas (lerArquivoFatiado) e o resto pelo motor, ao mesmo tempo. */
+async function otmCompLer(i, arq) {
+  if (!(i === 0 || i === 1) || !arq) return;
+  const nome = String(arq.name || '');
+  if (!/\.3mf$/i.test(nome)) { toast('Escolha o arquivo fatiado do Bambu Studio (.gcode.3mf) ou o projeto salvo depois de fatiar (.3mf).', 'bad'); return; }
+  if (!(Number(arq.size) > 0)) { toast('O arquivo está vazio.', 'bad'); return; }
+  const seq = ++otmCompSeq, ref = otmReceitaPeloNome(nome);
+  otmComp[i] = { arquivo: arq, nome, tamanho: Number(arq.size) || 0, lendo: true, fat: null, motor: null, erro: '', ref: ref ? ref.de : '', seq, pecas: {} };
+  otmRedesenhar(true);
+  const cli = otmClienteDoEnsino();
+  const tempo = typeof lerArquivoFatiado === 'function' ? Promise.resolve().then(() => lerArquivoFatiado(arq)).catch(() => null) : Promise.resolve(null);
+  const motor = cli ? cli.lerFatiado(arq, { nome, receita: ref ? ref.receita : null, regras: otmRegras() })
+    : Promise.resolve({ ok: false, erro: 'Este navegador não consegue ler o arquivo aqui. Atualize o navegador ou use o computador.' });
+  const [fat, mot] = await Promise.all([tempo, motor]);
+  otmLiberarAux();
+  const L = otmComp[i];
+  if (!L || L.seq !== seq) return;              // o lugar recebeu outro arquivo no meio
+  L.lendo = false;
+  L.motor = mot && mot.ok && mot.resultado && typeof mot.resultado === 'object' ? mot.resultado : null;
+  L.fat = fat && fat.ok && Array.isArray(fat.placas) && fat.placas.length ? fat : null;
+  if (!L.motor) L.erro = otmTexto((mot && mot.erro) || 'Não consegui ler este arquivo agora. Tente de novo.', 600);
+  else if (!L.fat) L.erro = otmTexto((fat && fat.erro) || 'O arquivo não traz o tempo e o peso da impressão.', 600);
+  otmRedesenhar(true);
+}
+/* O motor das abas Ajustes e Comparar fecha quando ninguém está usando (libera a memória; o próximo pedido abre outro). */
+function otmLiberarAux() { if (otmClienteEnsino && !otmClienteEnsino.ocupado() && !otmEnsino.trabalhando) otmClienteEnsino.cancelar(); }
+/* O arquivo fatiado que chegou na aba Otimizar vai para o primeiro lugar vazio da aba Comparar. */
+function otmFatiadoParaComparar() {
+  const f = otmFatiado || otmAtual.arquivo;
+  if (!f) return;
+  otmTrocarAba('comparar');
+  otmCompLer(!otmComp[0] ? 0 : !otmComp[1] ? 1 : 0, f);
+}
+/* "cubo ×2, tampa ×1" */
+function otmContagemObjetos(objetos) {
+  const m = new Map();
+  otmLista(objetos).forEach(o => { const b = String((o && o.base) || '').trim() || 'peça'; m.set(b, (m.get(b) || 0) + 1); });
+  return [...m.entries()].slice(0, 6).map(([b, n]) => b + ' ×' + n).join(', ') + (m.size > 6 ? '…' : '');
+}
+/* As placas de um arquivo lido: o tempo e as gramas do lerArquivoFatiado e, do motor (pelo número da placa), as peças, o suporte e a peça fora
+   da mesa. Peças do produto: as cópias do mesmo objeto; com objetos diferentes, a pessoa diz quantas (decididoPorNos 31). */
+function otmPlacasDoLido(L) {
+  const mp = otmLista(L && L.motor && L.motor.placas), fp = otmLista(L && L.fat && L.fat.placas);
+  return fp.filter(pl => pl && typeof pl === 'object').map((pl, k) => {
+    const idx = Math.round(num(pl.indice)) || k + 1, m = mp.find(x => x && num(x.indice) === idx) || mp[k] || {};
+    const objetos = otmLista(m.objetos), bases = new Set(objetos.map(o => String((o && o.base) || '')));
+    const digitado = Math.round(num(L.pecas && L.pecas[idx]));
+    return { indice: idx, nome: String(pl.nome || ''), horas: num(pl.horas), gramas: num(pl.gramas) || soma(otmLista(pl.filamentos), 'gramas'), filamentos: otmLista(pl.filamentos),
+      objetos, mesmos: bases.size <= 1, pecasArquivo: objetos.length, pecas: digitado >= 1 ? digitado : Math.max(1, objetos.length), fora: !!m.fora, suporte: !!m.suporte };
+  });
+}
+function otmCompPecas(el) {
+  const L = otmComp[Number(el && el.dataset.i)], p = el && el.dataset.p;
+  if (!L || !p) return;
+  const n = Math.round(num(el.value));
+  if (n >= 1) L.pecas[p] = n; else delete L.pecas[p];
+  // o texto do "Usar no produto" acompanha o número digitado, sem redesenhar a tela (o campo continua com o foco e o botão no lugar)
+  const plano = otmPlanoProduto(), t = $('#otm-usar > p');
+  if (plano && t) t.textContent = plano.explica;
+}
+/* O que impede comparar os dois (decididoPorNos 30): outra máquina (printer_model), outro material (tipo + tray_info_idx) ou outra quantidade. */
+function otmMotivosNaoCompara(a, b) {
+  const m1 = a.motor, m2 = b.motor, r = [];
+  if (String(m1.modelo || '') !== String(m2.modelo || '')) r.push('As máquinas são diferentes: o 1º é da ' + otmRotMaquina(m1.maquina, m1.modelo) + ' e o 2º é da ' + otmRotMaquina(m2.maquina, m2.modelo) + '.');
+  if (String(m1.chaveMaterial || '') !== String(m2.chaveMaterial || '')) {
+    r.push('Os materiais são diferentes: ' + otmTexto(m1.chaveMaterial || 'nenhum', 120) + ' no 1º e ' + otmTexto(m2.chaveMaterial || 'nenhum', 120) + ' no 2º.');
+  }
+  if (num(m1.pecas) !== num(m2.pecas)) r.push('A quantidade de peças é diferente: ' + otmPlural(m1.pecas, 'peça', 'peças') + ' no 1º e ' + otmPlural(m2.pecas, 'peça', 'peças') + ' no 2º.');
+  return r;
+}
+/* O custo de imprimir o arquivo inteiro pelo custoProduto (filamento, energia, máquina, gastos fixos e reserva para falhas), com cada filamento
+   do arquivo ligado ao cadastrado do mesmo tipo e com a cor mais parecida, como no cadastro do produto. null sem filamento cadastrado. */
+function otmCustoDoLido(L) {
+  if (typeof custoProduto !== 'function' || typeof cadLigarFilamento !== 'function' || typeof cadFilamentosDaPlaca !== 'function' || !(S.filamentos || []).length) return null;
+  const pls = otmPlacasDoLido(L), materiais = [];
+  pls.forEach(pl => cadFilamentosDaPlaca(pl).forEach(f => { const alvo = cadLigarFilamento(f, []).alvo; if (alvo) materiais.push({ filamentoId: alvo.id, pesoG: num(f.gramas) }); }));
+  return custoProduto({ materiais, horas: soma(pls, 'horas') }).custo;
+}
+/* A receita no fatiado: ficou, ou o que não ficou (o Bambu Studio desfez ou alguém mudou no Bambu Studio). Texto do motor: sempre por esc(). */
+function otmReceitaHTML(L) {
+  const R = (L.motor && L.motor.receita) || {}, d = otmLista(R.desfeitas);
+  if (!R.base) return `<span class="muted">${L.motor.copia && L.motor.copia.referencia ? 'Cópia de referência: sem a receita.' : 'Não conferida: o arquivo não parece uma cópia do otimizador (o original, por exemplo).'}</span>`;
+  const de = R.base === 'copia' ? (L.ref === 'produto' ? 'pela cópia guardada no produto' : 'pela cópia desta página') : 'pelas regras de agora';
+  if (!d.length) return `<span class="pos">A receita ficou no fatiado.</span> <span class="muted">Conferida ${de}.</span>`;
+  const fortes = d.some(x => !x.suave);
+  return `<span class="${fortes ? 'aviso' : 'muted'}">${fortes ? 'O Bambu Studio desfez parte da receita (ou alguém mudou no Bambu Studio):' : 'A receita ficou, com uma observação:'}</span>
+    <span class="muted">conferida ${de}.</span><ul class="otm-lista otm-desfeitas">${d.slice(0, 12).map(x => `<li${x.suave ? ' class="muted"' : ''}>${esc(otmTexto(x.texto, 400))}</li>`).join('')}</ul>`;
+}
+function otmLugarHTML(i) {
+  const L = otmComp[i], titulo = i ? '2º arquivo fatiado' : '1º arquivo fatiado';
+  const input = `<input type="file" id="otm-comp-arq-${i}" accept=".3mf" hidden data-i="${i}" onchange="otmCompArquivo(this)">`;
+  const bt = rot => `<button type="button" class="btn${L ? ' ghost' : ''}" data-i="${i}" onclick="otmCompEscolher(this.dataset.i)">${rot}</button>`;
+  if (!L) {
+    return `<div class="panel otm-lugar" id="otm-lugar-${i}" data-estado="vazio"><h2>${titulo}</h2>
+      <p class="hint">${i ? 'Por exemplo, a cópia otimizada fatiada na mesma máquina. Ou a cópia da outra máquina, para o produto.' : 'Por exemplo, o original fatiado no Bambu Studio.'}</p>
+      <div class="otm-arq-bts">${bt('Escolher o arquivo fatiado')}</div>${input}</div>`;
+  }
+  const cab = `<div class="otm-arq"><div class="otm-arq-nome"><b>${esc(otmTexto(L.nome, 140))}</b><small>${esc(tamanhoFmt(L.tamanho))}</small></div><div class="otm-arq-bts">${bt('Trocar o arquivo')}</div></div>${input}`;
+  if (L.lendo) return `<div class="panel otm-lugar" id="otm-lugar-${i}" data-estado="lendo"><h2>${titulo}</h2>${cab}<p class="otm-lendo" role="status" aria-live="polite">Lendo o arquivo…</p></div>`;
+  if (L.erro) return `<div class="panel otm-lugar otm-ruim" id="otm-lugar-${i}" data-estado="erro"><h2>${titulo}</h2>${cab}<p class="neg">${esc(L.erro)}</p></div>`;
+  const M = L.motor, pls = otmPlacasDoLido(L);
+  const linha = (rot, html) => (html ? `<dt>${rot}</dt><dd>${html}</dd>` : '');
+  const mats = otmLista(M.materiais).map(m => esc(otmTexto([m.tipo, m.id].filter(Boolean).join(' ') || 'sem tipo', 60)) + (m.nome ? ' <span class="muted">(' + esc(otmTexto(m.nome, 80)) + ')</span>' : '') +
+    (m.paraSuporte ? ' <span class="muted">· só no suporte</span>' : '')).join('; ');
+  const placas = pls.map(pl => `<li>Placa ${esc(pl.indice)}: ${esc(horasFmt(pl.horas))} · ${esc(otmG(pl.gramas))} · ${esc(otmPlural(pl.pecasArquivo, 'peça', 'peças'))}` +
+    `${pl.objetos.length ? ' <span class="muted">(' + esc(otmContagemObjetos(pl.objetos)) + ')</span>' : ''}${pl.fora ? ' <span class="neg">· peça fora da mesa</span>' : ''}</li>`).join('');
+  const perguntas = pls.filter(pl => !pl.mesmos && pl.pecasArquivo > 1).map(pl => `<div class="otm-pecas"><label for="otm-pecas-${i}-${esc(pl.indice)}">Placa ${esc(pl.indice)}: objetos diferentes
+      (${esc(otmContagemObjetos(pl.objetos))}). Quantas peças do produto ela imprime?</label>
+    <input id="otm-pecas-${i}-${esc(pl.indice)}" type="text" inputmode="numeric" autocomplete="off" value="${esc(pl.pecas)}" data-i="${i}" data-p="${esc(pl.indice)}" oninput="otmCompPecas(this)"></div>`).join('');
+  return `<div class="panel otm-lugar" id="otm-lugar-${i}" data-estado="lido"><h2>${titulo}</h2>${cab}
+    <dl class="otm-dl">${linha('Máquina', esc(otmRotMaquina(M.maquina, M.modelo)) + (M.impressora ? ' <span class="muted">· ' + esc(otmTexto(M.impressora, 120)) + '</span>' : ''))}
+      ${linha('Processo', esc(otmTexto(M.processo, 120)))}${linha('Material', mats || 'não veio no arquivo')}
+      ${linha('Tempo e filamento', `${esc(horasFmt(soma(pls, 'horas')))} · ${esc(otmG(soma(pls, 'gramas')))} <span class="muted">· previsão do Bambu Studio</span>`)}
+      ${linha('Peças', esc(otmPlural(M.pecas, 'peça', 'peças')) + ' em ' + esc(otmPlural(pls.length, 'placa', 'placas')) + `<ul class="otm-lista">${placas}</ul>`)}
+      ${linha('Suporte', M.suporte ? 'Usado' : 'Não usado')}${M.fora ? linha('Fora da mesa', '<span class="neg">O Bambu Studio avisou peça fora da mesa. Confira a placa antes de imprimir.</span>') : ''}
+      ${linha('Receita', otmReceitaHTML(L))}</dl>
+    ${perguntas ? `<form class="otm-pecas-form" onsubmit="event.preventDefault()">${perguntas}</form>` : ''}</div>`;
+}
+/* A diferença do 1º para o 2º (mesma máquina, material e quantidade), com o custo de cada um. */
+function otmDiferencaHTML(a, b) {
+  const pa = otmPlacasDoLido(a), pb = otmPlacasDoLido(b), t1 = soma(pa, 'horas'), t2 = soma(pb, 'horas'), g1 = soma(pa, 'gramas'), g2 = soma(pb, 'gramas');
+  const c1 = otmCustoDoLido(a), c2 = otmCustoDoLido(b), pecas = Math.max(1, num(a.motor.pecas));
+  const dif = (d, igual, fmt) => (Math.abs(d) < igual ? '<span class="otm-igual">igual</span>' : `<span class="${d < 0 ? 'pos' : 'neg'}">${d < 0 ? '−' : '+'}${esc(fmt(Math.abs(d)))}</span>`);
+  const linha = (rot, v1, v2, d) => `<tr><td>${rot}</td><td class="right num">${esc(v1)}</td><td class="right num">${esc(v2)}</td><td class="right num">${d}</td></tr>`;
+  let linhas = linha('Tempo', horasFmt(t1), horasFmt(t2), dif((t2 - t1) * 60, OTM_IGUAL_MIN, m => horasFmt(m / 60))) +
+    linha('Filamento', otmG(g1), otmG(g2), dif(g2 - g1, OTM_IGUAL_G, otmG));
+  if (c1 != null && c2 != null) linhas += linha('Custo', brl(c1), brl(c2), dif(c2 - c1, 0.005, v => brl(v)));
+  if (pecas > 1) {
+    linhas += linha('Tempo por peça', horasFmt(t1 / pecas), horasFmt(t2 / pecas), dif((t2 - t1) * 60 / pecas, OTM_IGUAL_MIN, m => horasFmt(m / 60)));
+    if (c1 != null && c2 != null) linhas += linha('Custo por peça', brl(c1 / pecas), brl(c2 / pecas), dif((c2 - c1) / pecas, 0.005, v => brl(v)));
+  }
+  return `<div class="panel otm-dif" id="otm-dif"><h2>Diferença <small>previsão do Bambu Studio</small></h2>
+    ${tabela(['', { t: '1º', r: 1 }, { t: '2º', r: 1 }, { t: 'Diferença', r: 1 }], linhas)}
+    <p class="hint">Mesma máquina (${esc(otmRotMaquina(a.motor.maquina, a.motor.modelo))}), mesmo material (${esc(otmTexto(a.motor.chaveMaterial || 'nenhum', 120))}) e ${esc(otmPlural(pecas, 'peça', 'peças'))}.
+      Tempo e filamento são a previsão do Bambu Studio ao fatiar: a impressão pode variar. Menos de 1 min e 0,5 g aparece como igual.</p>
+    ${c1 != null ? '<p class="hint">O custo é só o da impressão: filamento, energia, máquina, gastos fixos e reserva para falhas. Mão de obra e insumos do produto ficam de fora.</p>' +
+      avisoConferirCusto() : '<p class="hint">Cadastre os filamentos para ver o custo.</p>'}</div>`;
+}
+/* O que vai para o produto: a leitura pronta para o cadLerFatiado (placas com o tempo, os filamentos e as peças de cada placa). Um arquivo: ele
+   mesmo. A A1 e a A1 mini: placa a placa, a do arquivo mais demorado por peça (o tempo do produto é o MAIOR dos dois). Dois da mesma máquina:
+   a cópia otimizada (pelo nome) ou, sem ela, o 2º. */
+function otmPlanoProduto() {
+  const lidos = otmComp.filter(otmLidoPronto);
+  if (!lidos.length) return null;
+  const placasDe = L => otmPlacasDoLido(L).filter(pl => pl.horas > 0 || pl.gramas > 0).map(pl => ({ indice: pl.indice, nome: pl.nome, horas: pl.horas, gramas: pl.gramas, filamentos: pl.filamentos, pecas: pl.pecas, de: L }));
+  const maqDe = L => otmRotMaquina(L.motor.maquina, L.motor.modelo), porPeca = pl => pl.horas / Math.max(1, pl.pecas);
+  const [a, b] = lidos;
+  let placas, nome, explica, nota = '';
+  if (lidos.length === 2 && a.motor.maquina && b.motor.maquina && a.motor.maquina !== b.motor.maquina) {
+    const pa = placasDe(a), pb = placasDe(b);
+    placas = [];
+    for (let k = 0; k < Math.max(pa.length, pb.length); k++) { const x = pa[k], y = pb[k]; placas.push(!y || (x && porPeca(x) >= porPeca(y)) ? x : y); }
+    nome = 'A1 e A1 mini (o maior tempo)';
+    const um = placas.length === 1 ? placas[0] : null, outro = um ? (um.de === a ? pb[0] : pa[0]) : null;
+    explica = um ? 'Vai o maior tempo das duas máquinas: ' + horasFmt(porPeca(um)) + ' por peça, da ' + maqDe(um.de) + (outro ? ' (a ' + maqDe(outro.de) + ' leva ' + horasFmt(porPeca(outro)) + ').' : '.')
+      : 'Para cada placa vai o arquivo mais demorado por peça (' + [...new Set(placas.map(p => maqDe(p.de)))].join(' e ') + '). Escolha a placa do produto na janela.';
+    if (a.motor.chaveMaterial !== b.motor.chaveMaterial) nota = 'Os materiais são diferentes nas duas: o filamento vai do arquivo mais demorado.';
+  } else {
+    let L = lidos[lidos.length - 1];
+    if (lidos.length === 2) { const copias = lidos.filter(x => x.motor.copia && x.motor.copia.ehCopia && !x.motor.copia.referencia); if (copias.length === 1) L = copias[0]; }
+    placas = placasDe(L); nome = L.nome;
+    const um = placas.length === 1 ? placas[0] : null;
+    explica = 'Vai o tempo e o filamento de ' + otmTexto(L.nome, 120) + (um ? ': ' + horasFmt(porPeca(um)) + ' e ' + otmG(um.gramas / Math.max(1, um.pecas)) + ' por peça (' +
+      otmPlural(um.pecas, 'peça', 'peças') + ' na placa).' : '. O arquivo tem ' + otmPlural(placas.length, 'placa', 'placas') + ': escolha a do produto na janela.');
+  }
+  placas = placas.filter(Boolean);
+  if (!placas.length) return null;
+  return { pronto: { ok: true, origem: 'bambu-3mf', placas: placas.map(p => ({ indice: p.indice, nome: p.nome, horas: p.horas, gramas: p.gramas, filamentos: p.filamentos, pecas: p.pecas })), avisos: [] },
+    nome, explica, nota };
+}
+function otmUsarHTML() {
+  const plano = otmPlanoProduto();
+  if (!plano) return '';
+  const prod = otmProdutoDaOrigem();
+  const bts = prod ? `<button type="button" class="btn" id="otm-bt-usar" data-id="${esc(prod.id)}" onclick="otmUsarNoProduto(this.dataset.id)">Usar no produto ${esc(otmTexto(prod.nome, 60))}</button>
+      <button type="button" class="btn ghost" onclick="otmEscolherProdutoPara('usar')">Outro produto</button>`
+    : `<button type="button" class="btn" id="otm-bt-usar" onclick="otmEscolherProdutoPara('usar')">Usar no produto</button>`;
+  return `<div class="panel otm-usar" id="otm-usar"><h2>Usar no produto</h2><p>${esc(plano.explica)}</p>${plano.nota ? `<p class="aviso">${esc(plano.nota)}</p>` : ''}
+    <div class="inline">${bts}</div>
+    <p class="hint">Abre a janela do produto já com o tempo e o filamento de uma peça. As peças por placa vêm do arquivo e dá para corrigir. Salvar continua com você.</p></div>`;
+}
+/* Abre a janela do produto (sem id: produto novo) já com o tempo e o filamento de uma peça. */
+function otmUsarNoProduto(id) {
+  otmAcaoProduto = null;
+  const plano = otmPlanoProduto();
+  if (!plano) { toast('Escolha um arquivo fatiado primeiro.', 'warn'); return; }
+  if (typeof cadEditarProduto !== 'function' || typeof cadLerFatiado !== 'function') { toast('O cadastro de produtos não está disponível agora.', 'bad'); return; }
+  if (id && !byId('produtos', id)) { toast('Este produto não existe mais.', 'bad'); return; }
+  if ($('#modal.open')) fecharModal();
+  cadEditarProduto(id || undefined);
+  if (!FORM) return;                              // sem filamento cadastrado, o cadastro leva para Filamentos
+  cadLerFatiado({ name: plano.nome }, true, plano.pronto);
+}
 function otmTelaComparar() {
-  return `<div class="panel" id="otm-comparar"><h2>Comparar</h2>
-    <p>Em breve: comparar dois arquivos fatiados e usar o tempo no produto.</p></div>`;
+  return `<div class="otm-comparar otm-solta" id="otm-comparar"><p class="otm-explica">Escolha dois arquivos fatiados no Bambu Studio (.gcode.3mf ou o projeto salvo depois de fatiar).
+      Para comparar: o original e a cópia, fatiados na mesma máquina, com o mesmo material e as mesmas peças. Para o produto: as cópias da A1 e da A1 mini, fatiadas.
+      ${otmEhToque() ? '' : 'Dá para arrastar os dois arquivos para cá.'}</p>
+    <div class="otm-lugares">${otmLugarHTML(0)}${otmLugarHTML(1)}</div></div>${otmCompResultadoHTML()}`;
+}
+function otmCompResultadoHTML() {
+  const [a, b] = otmComp;
+  if (!otmLidoPronto(a) && !otmLidoPronto(b)) return '';
+  let h = '';
+  if (otmLidoPronto(a) && otmLidoPronto(b)) {
+    const motivos = otmMotivosNaoCompara(a, b), duas = a.motor.maquina && b.motor.maquina && a.motor.maquina !== b.motor.maquina;
+    h += motivos.length ? `<div class="panel otm-aviso" id="otm-nao-compara"><h2>Não dá para comparar estes dois</h2><ul class="otm-lista">${motivos.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <p class="hint">Para comparar, fatie os dois na mesma máquina, com o mesmo material e as mesmas peças.${duas ? ' A A1 e a A1 mini servem juntas para o produto: vale o maior tempo das duas.' : ''}</p></div>`
+      : otmDiferencaHTML(a, b);
+  }
+  return h + otmUsarHTML();
+}
+
+/* ---------- Escolher o produto (Usar no produto e Guardar no produto) ---------- */
+function otmProdutoDaOrigem() { const o = otmAtual.origem; return (o && o.tipo === 'produto' && o.produtoId && byId('produtos', o.produtoId)) || null; }
+function otmEscolherProdutoPara(tipo) {
+  otmAcaoProduto = { tipo: tipo === 'guardar' ? 'guardar' : 'usar' };
+  const lista = [...(S.produtos || [])].filter(p => p && p.id).sort((x, y) => String(x.nome || '').localeCompare(String(y.nome || ''), 'pt-BR', { sensitivity: 'base' }));
+  const usar = otmAcaoProduto.tipo === 'usar', titulo = usar ? 'Usar no produto' : 'Guardar no produto';
+  const novo = usar ? `<div class="inline otm-novo"><button type="button" class="btn ghost" data-id="" onclick="otmProdutoEscolhido(this.dataset.id)">+ Novo produto</button></div>` : '';
+  if (!lista.length) {
+    abrirModal(`<p>Nenhum produto cadastrado.</p>${usar ? novo : '<p class="hint">Cadastre o produto em Produtos e guarde as cópias depois.</p>'}
+      <div class="actions"><button type="button" class="btn ghost" onclick="fecharModal()">Fechar</button></div>`, { title: titulo });
+    return;
+  }
+  const linhas = lista.map(p => `<li class="otm-prod" data-busca="${esc(otmNorm(p.nome + ' ' + (p.categoria || '')))}"><div><b>${esc(p.nome || 'Produto')}</b>
+      <small>${esc([p.categoria, p.arquivoA1 || p.arquivoA1mini ? 'já tem cópias guardadas' : ''].filter(Boolean).join(' · '))}</small></div>
+      <button type="button" class="btn sm" data-id="${esc(p.id)}" onclick="otmProdutoEscolhido(this.dataset.id)">Escolher</button></li>`).join('');
+  abrirModal(`${novo}${lista.length > 6 ? `<div class="otm-filtro"><label for="otmBuscaProd">Buscar produto</label><input id="otmBuscaProd" type="search" autocomplete="off" oninput="otmFiltrarProdutos(this.value)"></div>` : ''}
+    <ul class="lista otm-prods">${linhas}</ul>`, { title: titulo });
+}
+function otmProdutoEscolhido(id) {
+  const A = otmAcaoProduto;
+  if ($('#modal.open')) fecharModal();
+  if (!A) return;
+  if (A.tipo === 'guardar') otmGuardarEm(id); else otmUsarNoProduto(id);
+}
+
+/* ---------- Guardar no produto (pergunta 4; planoCorrigido passo 5) ----------
+   As cópias geradas (até 50 MB cada) vão para o bucket "arquivos", pasta otimizados/, pelo enviarArquivo; o produto ganha arquivoA1 e
+   arquivoA1mini ({ path, nome, tamanho }) e otimizacao (o resumo pequeno da última otimização, API-PAGINA.md seção 14). Só os campos novos
+   vão ao banco (put grava só o que mudou). A cópia de uma máquina que não saiu desta vez fica como estava no produto. */
+function otmGuardarHTML() {
+  const A = otmAtual;
+  if (A.fase !== 'pronto') return '';
+  const geradas = A.copias.filter(c => c && c.estado === 'gerada' && c.bytes && c.bytes.length);
+  if (!geradas.length) return '';
+  const grandes = geradas.filter(c => c.bytes.length > OTM_LIMITE_GUARDAR), cabem = geradas.filter(c => c.bytes.length <= OTM_LIMITE_GUARDAR);
+  const prod = otmProdutoDaOrigem(), parado = A.velhas || A.trabalhando || A.pendente || otmGuardando, des = parado ? ' disabled' : '';
+  const rot = c => (OTM_MAQ[c.maquina] ? OTM_MAQ[c.maquina].rotulo : String(c.maquina));
+  const ficam = OTM_MAQUINAS.filter(m => !cabem.some(c => c.maquina === m)).map(m => OTM_MAQ[m].rotulo);
+  const bts = !cabem.length ? '' : prod ? `<button type="button" class="btn" id="otm-bt-guardar" data-id="${esc(prod.id)}" onclick="otmGuardarEm(this.dataset.id)"${des}>Guardar no produto ${esc(otmTexto(prod.nome, 60))}</button>
+      <button type="button" class="btn ghost" onclick="otmEscolherProdutoPara('guardar')"${des}>Outro produto</button>`
+    : `<button type="button" class="btn" id="otm-bt-guardar" onclick="otmEscolherProdutoPara('guardar')"${des}>Guardar num produto</button>`;
+  return `<div class="panel otm-guardar" id="otm-guardar"><h2>Guardar no produto</h2>
+    ${cabem.length ? `<p>Guarda ${cabem.length === 2 ? 'as duas cópias (A1 e A1 mini)' : 'a cópia ' + esc(rot(cabem[0]))} e o resumo desta otimização dentro do produto, para baixar quando for imprimir.${ficam.length ? ' A cópia ' + esc(ficam.join(' e ')) + ' que já estiver no produto fica como está.' : ''}</p>` : ''}
+    ${grandes.map(c => `<p class="aviso">A cópia ${esc(rot(c))} tem ${esc(otmMB(c.bytes.length))}: passa de 50 MB e não dá para guardar no produto. Use Baixar.</p>`).join('')}
+    ${otmGuardando ? '<p class="otm-lendo" role="status" aria-live="polite">Guardando as cópias…</p>' : ''}
+    ${bts ? `<div class="inline">${bts}</div>` : ''}
+    <p class="hint">${DEMO ? 'No modo demonstração, os arquivos ficam só até recarregar a página.' : 'Fica no Nexos (só a equipe vê).'} O tempo e o filamento vão para o produto pela aba Comparar, com o arquivo fatiado.</p></div>`;
+}
+async function otmGuardarEm(id) {
+  otmAcaoProduto = null;
+  if (otmGuardando) return;
+  const A = otmAtual;
+  if (!byId('produtos', id)) { toast('Este produto não existe mais.', 'bad'); return; }
+  if (A.velhas || A.trabalhando || A.pendente || A.fase !== 'pronto') { toast('Espere as cópias ficarem prontas com as escolhas de agora.', 'warn'); return; }
+  const cabem = A.copias.filter(c => c && c.estado === 'gerada' && c.bytes && c.bytes.length && c.bytes.length <= OTM_LIMITE_GUARDAR);
+  if (!cabem.length) { toast('Nenhuma cópia cabe no produto (até 50 MB cada). Use Baixar.', 'bad'); return; }
+  // o arquivo e as escolhas destas cópias, guardados antes do envio: uma escolha mudada (ou outro arquivo aberto) no meio refaz as cópias da tela,
+  // mas o resumo do produto tem que dizer como foram feitas as que subiram
+  const foto = { analise: A.analise || {}, escolhas: JSON.parse(JSON.stringify(A.escolhas)), nome: A.arquivo ? String(A.arquivo.name || '') : '' };
+  otmGuardando = true;
+  otmRedesenhar(true);
+  const enviados = {};
+  try {
+    for (const c of cabem) enviados[c.maquina] = await enviarArquivo(new File([c.bytes], String(c.nome || 'copia-' + c.maquina + '.3mf'), { type: 'model/3mf' }), 'otimizados');
+  } catch (e) {
+    otmGuardando = false;
+    removerArquivos(Object.values(enviados).map(x => x.path));
+    otmRedesenhar(true);
+    toast('Não consegui guardar as cópias agora. Confira a internet e tente de novo.', 'bad');
+    return;
+  }
+  otmGuardando = false;
+  const p = byId('produtos', id);
+  if (!p) { removerArquivos(Object.values(enviados).map(x => x.path)); otmRedesenhar(true); toast('O produto foi excluído enquanto as cópias eram guardadas. Nada foi guardado.', 'bad'); return; }
+  const rec = Object.assign({}, p, { otimizacao: otmResumoParaProduto(p, cabem, foto) }), velhos = [];
+  OTM_MAQUINAS.forEach(m => {
+    if (!enviados[m]) return;
+    const antes = p['arquivo' + m];
+    if (antes && antes.path && antes.path !== enviados[m].path) velhos.push(String(antes.path));
+    rec['arquivo' + m] = enviados[m];
+  });
+  put('produtos', rec);
+  // as cópias de antes saem do bucket: só arquivos da pasta otimizados/ que nenhum outro produto usa (otmCaminhosParaApagar)
+  removerArquivos(otmCaminhosParaApagar(velhos, p.id));
+  otmRedesenhar(true);
+  toast('Guardado no produto ' + otmTexto(p.nome, 60) + ': ' + cabem.map(c => 'cópia ' + OTM_MAQ[c.maquina].rotulo).join(' e ') + ' e o resumo desta otimização.');
+}
+/* O resumo pequeno da última otimização (API-PAGINA.md, seção 14), com o copia.receita de cada cópia guardada (a aba Comparar confere o fatiado
+   por ele depois) e os textos cortados. A cópia de antes de uma máquina que não veio desta vez fica com o resumo dela.
+   foto: { analise, escolhas, nome } do arquivo, tirados antes do envio (otmGuardarEm). */
+function otmResumoParaProduto(p, guardadas, foto) {
+  const a = foto.analise || {}, e = foto.escolhas, agora = new Date().toISOString();
+  const textos = (v, n, max) => otmLista(v).filter(x => typeof x === 'string').slice(0, n).map(x => otmTexto(x, max));
+  const antes = p.otimizacao && typeof p.otimizacao === 'object' ? otmLista(p.otimizacao.copias) : [];
+  const original = otmTexto(a.nome || foto.nome || '', 160);
+  const copias = OTM_MAQUINAS.map(m => {
+    const c = guardadas.find(x => x.maquina === m);
+    if (!c) { const velha = antes.find(x => x && x.maquina === m); return velha && p['arquivo' + m] ? velha : null; }
+    return { maquina: m, nome: otmTexto(c.nome, 160), em: agora, original, estado: String(c.estado || ''), semPendencia: c.semPendencia !== undefined ? !!c.semPendencia : !!c.pronta,
+      giro: num(c.giro), cabe: c.cabe === true, mudou: textos(otmLista(c.mudou).map(x => x && x.texto), 10, 160), riscos: textos(c.riscos, 5, 200),
+      perguntas: otmLista(c.perguntas).map(q => otmTexto(q && q.id, 60)).slice(0, 6), escada: Object.assign({ estrutura: false, aberto: false, fatiado: false, impresso: false }, c.escada || {}),
+      receita: c.receita && typeof c.receita === 'object' && !Array.isArray(c.receita) ? c.receita : null };
+  }).filter(Boolean);
+  return { versao: 1, em: agora, original: { nome: original, sha256: String(a.sha256 || '').slice(0, 64), maquina: String(a.maquina || ''), tipo: String(a.tipo || '') },
+    escolhas: { camada: String(e.camada || ''), material: otmTexto(e.material || '', 80), referencia: false, manterSuporte: !!e.manterSuporte, girar: e.girar !== false,
+      manterPrimeiraCamada: !!e.manterPrimeiraCamada }, copias };
+}
+/* Os caminhos das cópias que podem sair do bucket: só um arquivo direto da pasta otimizados/ que nenhum OUTRO produto usa. O Duplicar de uma aba
+   ainda na 27 copia arquivoA1 e arquivoA1mini (dois produtos com o mesmo arquivo), e um backup pode trazer um caminho torto (o Modelo 3D de
+   outro produto, por exemplo): nos dois casos, nada que outro produto usa é apagado. menosId: o produto que está largando o arquivo. */
+function otmCaminhosParaApagar(paths, menosId) {
+  const usados = new Set();
+  (S.produtos || []).forEach(x => {
+    if (x && String(x.id) !== String(menosId)) OTM_MAQUINAS.forEach(m => { const a = x['arquivo' + m]; if (a && a.path) usados.add(String(a.path)); });
+  });
+  return [...new Set(otmLista(paths).filter(Boolean).map(String))].filter(x => OTM_CAMINHO_OTIMIZADO.test(x) && !usados.has(x));
+}
+/* Excluir o produto (views-cadastros.js, cadExcluirProduto): as cópias guardadas que saem do bucket junto com ele. */
+const otmArquivosDoProduto = p => (p ? otmCaminhosParaApagar(OTM_MAQUINAS.map(m => p['arquivo' + m] && p['arquivo' + m].path), p.id) : []);
+/* A janela do produto mostra as cópias guardadas com Baixar e o resumo da última otimização (views-cadastros.js, cadCamposProduto, chama). */
+function otmCamposDoProduto(p) {
+  if (!p || !p.id || !OTM_MAQUINAS.some(m => p['arquivo' + m] && p['arquivo' + m].path)) return [];
+  const R = p.otimizacao && typeof p.otimizacao === 'object' ? p.otimizacao : {}, copias = otmLista(R.copias);
+  const linhas = OTM_MAQUINAS.map(m => {
+    const a = p['arquivo' + m], c = copias.find(x => x && x.maquina === m) || {};
+    if (!a || !a.path) return `<li data-maquina="${m}"><div><b>Cópia ${OTM_MAQ[m].rotulo}</b><small>nenhuma cópia guardada</small></div></li>`;
+    const sub = [a.nome, a.tamanho ? tamanhoFmt(a.tamanho) : '', otmDataBR(c.em) ? 'guardada em ' + otmDataBR(c.em) : ''].filter(Boolean).map(x => esc(otmTexto(String(x), 160))).join(' · ');
+    return `<li data-maquina="${m}"><div><b>Cópia ${OTM_MAQ[m].rotulo}</b><small>${sub}</small></div>
+      <button type="button" class="btn ghost sm" data-id="${esc(p.id)}" data-m="${m}" onclick="otmBaixarDoProduto(this.dataset.id, this.dataset.m)">Baixar</button></li>`;
+  }).join('');
+  const es = R.escolhas && typeof R.escolhas === 'object' ? R.escolhas : null;
+  const resumo = [otmDataBR(R.em) ? 'Última otimização em ' + otmDataBR(R.em) : '', R.original && R.original.nome ? 'de ' + R.original.nome : '',
+    es ? (es.camada === 'arquivo' ? 'camada do arquivo' : es.camada ? 'camada ' + otmNumBR(es.camada) + ' mm' : 'camada da regra') : '', es && es.material ? 'material ' + es.material : '']
+    .filter(Boolean).map(x => esc(otmTexto(String(x), 160))).join(' · ');
+  const mudou = copias.filter(c => c && OTM_MAQ[c.maquina] && otmLista(c.mudou).length).map(c => `<details class="otm-det"><summary>O que mudou na cópia ${OTM_MAQ[c.maquina].rotulo}</summary>
+    <ul class="otm-lista">${otmLista(c.mudou).slice(0, 10).map(t => `<li>${esc(otmTexto(t, 200))}</li>`).join('')}</ul></details>`).join('');
+  return [{ type: 'html', html: `<div class="otm-guardadas" id="otm-guardadas"><label>Cópias otimizadas</label><ul class="lista">${linhas}</ul>
+    ${resumo ? `<p class="hint">${resumo}</p>` : ''}${mudou}</div>` }];
+}
+function otmBaixarDoProduto(id, m) {
+  const p = byId('produtos', id), a = p && OTM_MAQ[m] ? p['arquivo' + m] : null;
+  if (!a || !a.path || !OTM_CAMINHO_OTIMIZADO.test(String(a.path))) { toast('Esta cópia não está guardada no produto.', 'bad'); return; }
+  baixarArquivo(String(a.path), String(a.nome || 'copia-' + m + '.3mf'));
 }
 
 /* ---------- Aba Ajustes: as máquinas ensinadas, as regras do prompt e o suporte por material ---------- */
@@ -763,7 +1166,65 @@ function otmTelaAjustes() {
     otmTodosCampos().forEach(f => { if (f.k in otmRascunho && otmIgualAoSalvo(f, otmRascunho[f.k])) delete otmRascunho[f.k]; });
     if (!Object.keys(otmRascunho).length) otmRascunho = null;
   }
-  return otmPainelMaquinas() + otmPainelRegras() + otmPainelSuporte();
+  return otmPainelMaquinas() + otmPainelRegras() + otmPainelSuporte() + otmPainelDevolvido();
+}
+
+/* "Conferir o que o Bambu Studio desfez" (planoCorrigido passo 3): a cópia que a página gerou e o arquivo que o dono salvou depois de abrir no
+   Bambu Studio. O motor compara chave a chave (otmCompararDevolvido) e a tela lista, em palavras,
+   as regras da receita que voltaram, a máquina que mudou, as peças e o que sumiu; o resto fica em "Outras mudanças". */
+function otmPainelDevolvido() {
+  const D = otmDev, des = D.trabalhando ? ' disabled' : '';
+  const escolha = (k, rot, ajuda) => {
+    const f = D[k];
+    return `<div class="otm-dev-arq" data-k="${k}"><div class="otm-arq-nome"><b>${rot}</b><small>${f ? esc(otmTexto(f.name, 140)) + ' · ' + esc(tamanhoFmt(f.size)) : esc(ajuda)}</small></div>
+      <button type="button" class="btn${f ? ' ghost' : ''}" data-k="${k}" onclick="otmDevEscolher(this.dataset.k)"${des}>${f ? 'Trocar' : 'Escolher'}</button>
+      <input type="file" id="otm-dev-${k}" accept=".3mf" hidden data-k="${k}" onchange="otmDevArquivo(this)"></div>`;
+  };
+  return `<div class="panel otm-devolvido" id="otm-devolvido"><h2>Conferir o que o Bambu Studio desfez</h2>
+    <p class="otm-explica">Abra a cópia no Bambu Studio, salve o projeto com outro nome e escolha os dois aqui. A página compara as configurações e diz se alguma regra da receita voltou.</p>
+    ${escolha('copia', 'A cópia que a página gerou', 'o .3mf baixado daqui')}${escolha('salvo', 'O arquivo salvo no Bambu Studio', 'o mesmo projeto, salvo depois de abrir')}
+    ${D.trabalhando ? '<p class="otm-lendo" role="status" aria-live="polite">Comparando…</p>' : ''}${D.erro ? `<p class="neg">${esc(D.erro)}</p>` : ''}
+    ${D.resultado ? otmDevResultadoHTML(D.resultado) : ''}</div>`;
+}
+function otmDevEscolher(k) { const el = $('#otm-dev-' + (k === 'salvo' ? 'salvo' : 'copia')); if (el && !otmDev.trabalhando) { el.value = ''; el.click(); } }
+function otmDevArquivo(input) {
+  const k = input && input.dataset.k, f = input && input.files && input.files[0];
+  if (!f || (k !== 'copia' && k !== 'salvo') || otmDev.trabalhando) return;
+  if (!/\.3mf$/i.test(String(f.name || ''))) { toast('Escolha o projeto .3mf: a cópia e o arquivo salvo pelo Bambu Studio.', 'bad'); return; }
+  otmDev[k] = f; otmDev.resultado = null; otmDev.erro = '';
+  if (otmDev.copia && otmDev.salvo) otmDevComparar(); else otmRedesenhar(true);
+}
+async function otmDevComparar() {
+  const D = otmDev, copia = D.copia, salvo = D.salvo;
+  if (!copia || !salvo || D.trabalhando) return;
+  const cli = otmClienteDoEnsino();
+  if (!cli) { D.erro = 'Este navegador não consegue ler o arquivo aqui. Atualize o navegador ou use o computador.'; otmRedesenhar(true); return; }
+  Object.assign(D, { trabalhando: true, resultado: null, erro: '' });
+  otmRedesenhar(true);
+  const r = await cli.compararDevolvido(copia, salvo);
+  D.trabalhando = false;
+  otmLiberarAux();
+  if (otmDev !== D || D.copia !== copia || D.salvo !== salvo) return;
+  if (r && r.ok && r.resultado && typeof r.resultado === 'object') D.resultado = r.resultado;
+  else D.erro = otmTexto((r && r.erro) || 'Não consegui comparar agora. Tente de novo.', 600);
+  otmRedesenhar(true);
+}
+/* O resultado em palavras (os textos vêm do motor e podem trazer nomes do 3MF: sempre por esc()). */
+function otmDevResultadoHTML(R) {
+  const voltou = otmLista(R.receitaVoltou), maq = otmLista(R.maquinaMudou), sumiu = otmLista(R.sumiu).filter(x => typeof x === 'string'), pecas = R.pecas && R.pecas.texto ? [R.pecas.texto] : [];
+  const m = OTM_MAQ[R.maquinaSalvo] ? OTM_MAQ[R.maquinaSalvo].rotulo : '';
+  const partes = [voltou.length ? otmPlural(voltou.length, 'regra da receita voltou', 'regras da receita voltaram') : '', maq.length ? 'a máquina mudou' : '',
+    pecas.length ? 'as peças nas placas mudaram' : '', sumiu.length ? 'parte do projeto sumiu' : ''].filter(Boolean);
+  const titulo = R.passou ? `<b>Nada da receita voltou.</b> ${m ? 'A máquina continua a ' + esc(m) : 'A máquina continua a mesma'}${R.pecas ? ', com ' + esc(otmPlural(R.pecas.salvo, 'peça', 'peças')) + ' nas placas' : ''}.`
+    : `<b>O Bambu Studio desfez parte da cópia:</b> ${esc(partes.join(', '))}.`;
+  const bloco = (rot, itens) => (itens.length ? `<p class="otm-rot">${rot}</p><ul class="otm-lista">${itens.map(t => `<li>${esc(otmTexto(String(t || ''), 600))}</li>`).join('')}</ul>` : '');
+  const outras = otmLista(R.outras), nOutras = num(R.nOutras), nFormato = num(R.nFormato), v = R.versoes || {};
+  return `<div class="otm-dev-res ${R.passou ? 'ok' : 'ruim'}" id="otm-dev-res" data-passou="${R.passou ? 1 : 0}"><p>${titulo}</p>
+    ${bloco('Regras da receita que voltaram', voltou.map(x => x && x.texto))}${bloco('A máquina mudou', maq.map(x => x && x.texto))}${bloco('Peças', pecas)}${bloco('O que sumiu', sumiu)}
+    ${nOutras || nFormato ? `<details class="otm-det"><summary>Outras mudanças do Bambu Studio (${nf(nOutras)}${nFormato ? '; mais ' + nf(nFormato) + ' só de formato' : ''})</summary>
+      <ul class="otm-lista">${outras.map(x => `<li>${esc(otmTexto(String((x && x.texto) || ''), 300))}</li>`).join('')}${nOutras > outras.length ? `<li class="muted">e mais ${nf(nOutras - outras.length)}</li>` : ''}</ul></details>` : ''}
+    <p class="hint">Cópia salva pelo Bambu Studio ${esc(otmTexto(v.copia || '?', 30))}; arquivo salvo no Bambu Studio ${esc(otmTexto(v.salvo || '?', 30))}. Esta conferência olha a configuração:
+      o suporte e o topo ainda se conferem na prévia do fatiado.</p></div>`;
 }
 
 /* Máquinas ensinadas: o perfil completo de cada máquina vem de um projeto salvo pelo Bambu Studio do dono (ensinar-A1.3mf e ensinar-A1mini.3mf).

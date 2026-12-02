@@ -19,6 +19,8 @@
      cliente.gerar(escolhas, ensinados, regras, ganchos)   refaz as cópias do mesmo arquivo (cada escolha refaz)
      cliente.analisar(arquivo, { celular, quando, ensinados }, ganchos)   só o cartão e o desenho da mesa
      cliente.ensinar(arquivo, opcoes, ganchos)             -> { ok, ensinado: { maquina, perfil, json, avisos } }
+     cliente.lerFatiado(arquivo, { receita, regras })      -> { ok, resultado } (o otmLerFatiado; não troca o arquivo atual)
+     cliente.compararDevolvido(copia, salvo)               -> { ok, resultado } (o otmCompararDevolvido; não troca o arquivo atual)
      cliente.cancelar()                                    para tudo (terminate) e responde { ok: false, codigo: 'cancelado' }
      tempoLimite (ms): número maior que 0; acima de 2^31 − 1 (ou Infinity, "sem limite") vale 2^31 − 1 (uns 24 dias). */
 'use strict';
@@ -57,6 +59,17 @@
         const e = op.ensinados;
         if (e && typeof e === 'object') { r.ensinados = {}; for (const m of ['A1', 'A1mini']) if (e[m] != null) r.ensinados[m] = e[m]; }
         if (typeof op.nome === 'string') r.nome = op.nome;
+      }
+    } catch (e) { /* fica com o que deu para ler */ }
+    return r;
+  }
+  // as opções da leitura de um fatiado: a receita da cópia e as regras (objetos simples, como o postMessage aceita)
+  function opcoesFatiado(op) {
+    const r = {};
+    try {
+      if (op && typeof op === 'object') {
+        if (op.receita && typeof op.receita === 'object') r.receita = op.receita;
+        if (op.regras && typeof op.regras === 'object') r.regras = op.regras;
       }
     } catch (e) { /* fica com o que deu para ler */ }
     return r;
@@ -102,6 +115,7 @@
       } else if (d.tipo === 'progresso') chamar(p.ganchos.aoProgresso, d.etapa, d.fracao);
       else if (d.tipo === 'analise') { p.analise = d.resultado; chamar(p.ganchos.aoAnalise, d.resultado); }
       else if (d.tipo === 'ensinado') p.ensinado = d.resultado;
+      else if (d.tipo === 'lido') p.resultado = d.resultado;
       else if (d.tipo === 'copia') {
         p.copias[d.indice] = Object.assign({}, d.copia, { bytes: null });
         p.pedacos[d.indice] = new Array(d.pedacos > 0 ? d.pedacos : 0);
@@ -121,7 +135,8 @@
         chamar(p.ganchos.aoCopia, c);
       } else if (d.tipo === 'fim') {
         const incompletas = p.pedacos.some(l => l && l.length);
-        p.terminar(incompletas ? { ok: false, erro: MSG.erro } : { ok: d.ok !== false, analise: p.analise, copias: p.copias, original: d.original, avisos: d.avisos || [], ensinado: p.ensinado });
+        p.terminar(incompletas ? { ok: false, erro: MSG.erro } : { ok: d.ok !== false, analise: p.analise, copias: p.copias, original: d.original, avisos: d.avisos || [], ensinado: p.ensinado,
+          resultado: p.resultado });
       } else if (d.tipo === 'erro') {
         if (d.codigo === 'tempo') { estourou(p); return; }
         p.terminar({ ok: false, erro: d.erro || MSG.erro, codigo: d.codigo || '', analise: p.analise });
@@ -133,7 +148,7 @@
       if (!w) { p.terminar({ ok: false, erro: MSG.semWorker }); return; }
       clearTimeout(p.relogio);
       p.relogio = null;
-      p.analise = null; p.copias = []; p.pedacos = []; p.ensinado = null;
+      p.analise = null; p.copias = []; p.pedacos = []; p.ensinado = null; p.resultado = null;
       const msg = Object.assign({ tipo: p.tipo, id: p.id }, p.dados);
       if (p.levarArquivo && !temArquivo) { msg.arquivo = arquivo; msg.nome = nome; }
       try { w.postMessage(msg); if (p.levarArquivo) temArquivo = true; } catch (e) { p.terminar({ ok: false, erro: MSG.erro }); }
@@ -143,7 +158,7 @@
       if (!ligar()) return Promise.resolve({ ok: false, erro: MSG.semWorker });
       const id = ++seq;
       return new Promise(resolver => {
-        const p = { id, tipo, dados, levarArquivo, ganchos, copias: [], pedacos: [], analise: null, ensinado: null, relogio: null, terminar: null };
+        const p = { id, tipo, dados, levarArquivo, ganchos, copias: [], pedacos: [], analise: null, ensinado: null, resultado: null, relogio: null, terminar: null };
         p.terminar = r => { clearTimeout(p.relogio); pendentes.delete(id); resolver(r); };
         pendentes.set(id, p);
         enviarPedido(p);
@@ -174,6 +189,14 @@
       ensinar: seguro((arq, op, ganchos) => {
         if (!arq) return { ok: false, erro: MSG.semArquivo };
         return pedir('ensinar', { arquivo: arq, nome: nomeDe(arq, op), opcoes: op || {} }, ganchos, false);
+      }),
+      lerFatiado: seguro((arq, op, ganchos) => {
+        if (!arq) return { ok: false, erro: MSG.semArquivo };
+        return pedir('lerFatiado', { arquivo: arq, nome: nomeDe(arq, op), opcoes: opcoesFatiado(op) }, ganchos, false);
+      }),
+      compararDevolvido: seguro((entregue, devolvido, op, ganchos) => {
+        if (!entregue || !devolvido) return { ok: false, erro: MSG.semArquivo };
+        return pedir('compararDevolvido', { entregue, devolvido, opcoes: {} }, ganchos, false);
       }),
       cancelar() { derrubar({ ok: false, erro: MSG.cancelado, codigo: 'cancelado' }); },
       ocupado() { return pendentes.size > 0; },

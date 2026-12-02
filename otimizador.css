@@ -111,6 +111,41 @@
 .otm-sup-mat{border:1px solid var(--line);border-radius:11px;padding:10px 12px 12px;margin:0;min-width:0}
 .otm-sup-mat legend{padding:0 6px;font-weight:700;display:flex;align-items:center;gap:8px}
 
+/* Aba Comparar: os dois lugares, a diferença e "Usar no produto" */
+.otm-comparar{border:1px solid transparent;border-radius:13px;margin-bottom:4px}
+.otm-lugares{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+.otm-lugares > *{min-width:0}
+.otm-lugar{margin:0}
+.otm-lugar.otm-ruim{border-color:rgba(255,90,103,.45)}
+.otm-lugar .otm-arq{margin-bottom:6px}
+.otm-lendo{margin:10px 0 0;color:var(--text2)}
+.otm-lendo::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px;border:2px solid var(--line2);border-top-color:var(--red3);border-radius:50%;animation:otm-gira .8s linear infinite}
+@keyframes otm-gira{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.otm-lendo::before{animation:none}}
+.otm-desfeitas li{color:var(--text2)}
+.otm-pecas{margin-top:12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.otm-pecas label{flex:1 1 260px;color:var(--text2)}
+.otm-pecas input{width:6em;text-align:right}
+.otm-dif .scroll{margin-top:4px}
+.otm-dif h2 small,.otm-usar h2 small{color:var(--muted);font:400 12.5px/1 "Segoe UI",system-ui,sans-serif;margin-left:6px;letter-spacing:0}
+.otm-igual{color:var(--muted);font-weight:600}
+.otm-usar p,.otm-guardar p{color:var(--text2)}
+.otm-usar p,.otm-guardar p,.otm-lugar p,.otm-dif p,.otm-dev-res p,.otm-dev-res li,.otm-devolvido small,.otm-pecas label{overflow-wrap:anywhere}
+.otm-novo{margin-bottom:10px}
+
+/* Ajustes: conferir o que o Bambu Studio desfez */
+.otm-dev-arq{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.otm-dev-arq:first-of-type{border-top:0}
+.otm-dev-res{margin-top:12px;padding:12px;border-radius:11px;border:1px solid rgba(53,194,107,.45);background:rgba(53,194,107,.05)}
+.otm-dev-res.ruim{border-color:rgba(255,90,103,.5);background:rgba(255,90,103,.06)}
+.otm-dev-res > p{margin:0 0 6px;color:var(--text2)}
+.otm-dev-res .otm-rot{margin:12px 0 2px}
+
+/* A janela do produto: as cópias guardadas com Baixar */
+.otm-guardadas .lista li{align-items:center;justify-content:space-between;gap:10px}
+.otm-guardadas .lista li > div{min-width:0}
+.otm-guardadas small{display:block;color:var(--muted);overflow-wrap:anywhere}
+
 /* A lista de produtos com Modelo 3D (janela) */
 .otm-prods li{align-items:center;justify-content:space-between}
 .otm-prods li > div{min-width:0}
@@ -138,4 +173,8 @@
   .otm-form input[type=text]{min-height:44px}
   .otm-form .actions .btn{flex:1 1 100%}
   .otm-sup-mats{grid-template-columns:1fr}
+  .otm-lugares{grid-template-columns:1fr}
+  .otm-usar .inline .btn,.otm-guardar .inline .btn,.otm-dev-arq .btn,.otm-novo .btn{flex:1 1 100%}
+  .otm-pecas input{min-height:44px;flex:1 1 100%;width:auto}
+  .otm-guardadas .btn,.otm-prods .btn{min-height:44px;min-width:44px}
 }
