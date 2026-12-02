@@ -676,7 +676,7 @@ function gesPainelAparelho() {
   const atual = iniBarraEscolhida();
   return `<div class="panel" id="ges-aparelho"><h2>Este aparelho</h2><div class="rotulo" id="ges-barra-rot">Barra de baixo do celular (este aparelho)</div>
     <div class="ges-barras" role="radiogroup" aria-labelledby="ges-barra-rot">${Object.keys(INI_BARRAS).map(k => `<button type="button" role="radio" aria-checked="${k === atual}" class="ges-barra${k === atual ? ' on' : ''}" data-k="${k}" onclick="gesEscolherBarra(this.dataset.k)"><b>${k.toUpperCase()}</b><span>${esc(INI_BARRAS_TXT[k])}${k === 'a' ? ' <small>(padrão)</small>' : ''}</span></button>`).join('')}</div>
-    <p class="hint">O + do meio sempre abre Buscar ou fazer: as ações, a busca e as 16 telas. A escolha vale só neste aparelho e aparece quando a tela é estreita (celular).</p></div>`;
+    <p class="hint">O + do meio sempre abre Buscar ou fazer: as ações, a busca e as 17 telas. A escolha vale só neste aparelho e aparece quando a tela é estreita (celular).</p></div>`;
 }
 function gesEscolherBarra(k) {
   if (!INI_BARRAS[k]) return;

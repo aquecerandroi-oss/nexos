@@ -6420,6 +6420,647 @@
   window.confirm = confirma40;
   await carregarTudo();
 
+  // 42. versão 28: a página "Otimizador de arquivos" (parte 1). O menu (grupo Operação, logo depois de Produção) e o Buscar ou fazer, as regras
+  // do prompt na Configuração (os mesmos padrões do motor), as abas Otimizar, Comparar e Ajustes com a aba no endereço, o motor sem rede, e a aba
+  // Otimizar com 3MF SINTÉTICOS montados aqui mesmo (nenhum arquivo de verdade, nenhum perfil da Bambu): as duas cópias (a da A1 com o perfil
+  // do próprio arquivo e a da A1 mini esperando o ensinar), Baixar, a escada e "não está pronto para imprimir", o desenho da mesa, a peça que não
+  // cabe, a pergunta do motor e a resposta que refaz as cópias, as escolhas, o Cancelar, os limites de tamanho, o arquivo fatiado, o Modelo 3D
+  // de um produto, arrastar e soltar, o perfil ensinado lido do bucket e o texto do 3MF sempre como texto.
+  const MB42 = 1048576;
+  const x42 = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const TAB42 = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; TAB42[n] = c; }
+  const crc42 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = TAB42[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  // ZIP com as partes guardadas (sem compactar): o .3mf aceita, e o motor lê igual
+  const zip42 = entradas => {
+    const enc = new TextEncoder(), partes = [], centrais = [];
+    const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    let pos = 0;
+    for (const [nome, texto] of entradas) {
+      const n = enc.encode(nome), d = enc.encode(texto), c = crc42(d);
+      const lh = new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0x21), ...u32(c), ...u32(d.length), ...u32(d.length), ...u16(n.length), ...u16(0)]);
+      partes.push(lh, n, d);
+      centrais.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0x21), ...u32(c), ...u32(d.length), ...u32(d.length), ...u16(n.length),
+        ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(pos)]), n);
+      pos += lh.length + n.length + d.length;
+    }
+    const tam = centrais.reduce((s, b) => s + b.length, 0);
+    return [...partes, ...centrais, new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(entradas.length), ...u16(entradas.length), ...u32(tam), ...u32(pos), ...u16(0)])];
+  };
+  // Projeto sintético da A1 (bico 0,4): um cubo de "lado" mm no centro da mesa, com os metadados e a configuração mínimos que o motor lê.
+  // grade: uma malha de grade × grade pontos no lugar do cubo (um arquivo mais pesado, para o Cancelar pegar o motor trabalhando)
+  // preenchimento: o objeto com preenchimento próprio (o motor oferece aplicar a regra global também nele)
+  // maquina: 'A1mini' (mesa de 180 mm); versao: a do Bambu Studio que salvou; processo e difs (different_settings_to_system): para os projetos de ensinar
+  const projeto42 = ({ lado = 20, mesa = 'Textured PEI Plate', filamento = 'Generic PLA @BBL A1', tipo = 'PLA', fria = '35', nome = 'Cubo teste', titulo = 'Cubo de teste',
+    arquivo = 'cubo42.3mf', grade = 0, preenchimento = '', maquina = 'A1', versao = '02.08.02.61', processo = '', difs = null } = {}) => {
+    const mini = maquina === 'A1mini', M = mini ? 180 : 256;
+    let v, t;
+    if (grade) {
+      v = []; t = [];
+      for (let i = 0; i < grade; i++) for (let j = 0; j < grade; j++) v.push([i * 0.2 - grade * 0.1, j * 0.2 - grade * 0.1, ((i * 7 + j * 13) % 10) / 10]);
+      for (let i = 0; i < grade - 1; i++) for (let j = 0; j < grade - 1; j++) { const a = i * grade + j; t.push([a, a + grade, a + 1], [a + 1, a + grade, a + grade + 1]); }
+    } else {
+      const h = lado / 2;
+      v = [[-h, -h, 0], [h, -h, 0], [h, h, 0], [-h, h, 0], [-h, -h, lado], [h, -h, lado], [h, h, lado], [-h, h, lado]];
+      t = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    }
+    const modelo = '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">\n' +
+      ' <metadata name="Application">BambuStudio-' + versao + '</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title">' + x42(titulo) + '</metadata>\n' +
+      ' <metadata name="Designer">Elis</metadata>\n <metadata name="License">CC BY-NC</metadata>\n <resources>\n  <object id="2" type="model">\n   <mesh>\n    <vertices>\n' +
+      v.map(p => '     <vertex x="' + p[0] + '" y="' + p[1] + '" z="' + p[2] + '"/>\n').join('') + '    </vertices>\n    <triangles>\n' +
+      t.map(p => '     <triangle v1="' + p[0] + '" v2="' + p[1] + '" v3="' + p[2] + '"/>\n').join('') + '    </triangles>\n   </mesh>\n  </object>\n </resources>\n' +
+      ' <build>\n  <item objectid="2" transform="1 0 0 0 1 0 0 0 1 ' + M / 2 + ' ' + M / 2 + ' 0" printable="1"/>\n </build>\n</model>\n';
+    const cfg = { brim_type: 'outer_only', brim_width: '5', curr_bed_type: mesa, different_settings_to_system: difs || ['', '', ''], enable_support: '0',
+      filament_colour: ['#FFFFFF'], filament_settings_id: [filamento], filament_type: [tipo], cool_plate_temp: [fria], cool_plate_temp_initial_layer: [fria],
+      textured_plate_temp: ['60'], textured_plate_temp_initial_layer: ['60'], hot_plate_temp: ['60'], hot_plate_temp_initial_layer: ['60'], eng_plate_temp: ['60'], eng_plate_temp_initial_layer: ['60'],
+      from: 'project', inherits_group: ['', '', ''], layer_height: '0.2', name: 'project_settings', nozzle_diameter: ['0.4'], printable_area: ['0x0', M + 'x0', M + 'x' + M, '0x' + M],
+      printable_height: String(M), printer_model: mini ? 'Bambu Lab A1 mini' : 'Bambu Lab A1', printer_settings_id: mini ? 'Bambu Lab A1 mini 0.4 nozzle' : 'Bambu Lab A1 0.4 nozzle',
+      print_settings_id: processo || (mini ? '0.20mm Standard @BBL A1M' : '0.20mm Standard @BBL A1'), support_type: 'tree(auto)', support_style: 'default',
+      sparse_infill_density: '15%', sparse_infill_pattern: 'grid', wall_loops: '3', top_shell_layers: '5', bottom_shell_layers: '3', version: versao };
+    const ordenado = Object.keys(cfg).sort().reduce((r, k) => (r[k] = cfg[k], r), {});
+    const ms = '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="2">\n    <metadata key="name" value="' + x42(nome) + '"/>\n    <metadata key="extruder" value="1"/>\n' +
+      (preenchimento ? '    <metadata key="sparse_infill_density" value="' + x42(preenchimento) + '"/>\n' : '') + '    <part id="1" subtype="normal_part">\n      <metadata key="name" value="' + x42(nome) + '"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>\n  </object>\n' +
+      '  <plate>\n    <metadata key="plater_id" value="1"/>\n    <metadata key="plater_name" value=""/>\n    <metadata key="locked" value="false"/>\n    <model_instance>\n' +
+      '      <metadata key="object_id" value="2"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="100"/>\n    </model_instance>\n  </plate>\n</config>\n';
+    return new File(zip42([
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n</Types>'],
+      ['3D/3dmodel.model', modelo], ['Metadata/project_settings.config', JSON.stringify(ordenado, null, 4) + '\n'], ['Metadata/model_settings.config', ms],
+      ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n</Relationships>\n'],
+    ]), arquivo, { type: 'application/octet-stream' });
+  };
+  // espera o motor terminar (a primeira leitura, o Modelo 3D do produto e o refazer) e redesenha
+  const fim42 = async (ms = 60000) => { const t0 = Date.now(); await pausa(30); while (Date.now() - t0 < ms && (otmAtual.trabalhando || otmAtual.pendente || ['lendo', 'baixando'].includes(otmAtual.fase))) await pausa(40); render(); await pausa(60); };
+  const txt42 = s => { const e = $(s); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
+  const copia42 = m => otmAtual.copias.find(c => c.maquina === m) || {};
+  const limpa42 = () => {
+    if (typeof otmParar === 'function') { otmParar(); otmAtual = otmNovo(); otmAba = 'otimizar'; }
+    if (typeof otmEnsino !== 'undefined') { otmEnsino = { trabalhando: false, nome: '', resultados: [] }; otmRascunho = null; }
+  };
+  // a aba Ajustes: um campo do formulário (como quem digita), o que o motor reconheceu e os arquivos de perfil guardados na seção (apagados no fim)
+  const campo42 = (form, k, v) => { const el = campoDoForm($(form), k); if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const fimEnsino42 = async (ms = 60000) => { const t0 = Date.now(); await pausa(30); while (Date.now() - t0 < ms && otmEnsino.trabalhando) await pausa(40); await pausa(120); await assenta35(); };
+  const perfis42 = new Set();
+  const guardaPerfis42 = () => ['otmPerfilA1', 'otmPerfilA1mini'].forEach(k => { if (S.config[k]) perfis42.add(S.config[k]); });
+  const ensinar42 = (o = {}) => projeto42(Object.assign({ filamento: 'PETG Teste', tipo: 'PETG', processo: '0.28mm Extra Draft @BBL A1', arquivo: 'ensinar-A1.3mf' }, o));
+  const ensinarMini42 = (o = {}) => projeto42(Object.assign({ maquina: 'A1mini', filamento: 'PETG Teste', tipo: 'PETG', processo: '0.28mm Extra Draft @BBL A1M', arquivo: 'ensinar-A1mini.3mf' }, o));
+  const config42 = { ...S.config };
+  fechar35(); limparAvisos();
+  ir('painel'); await pausa(150);
+
+  const N42 = {
+    menu: 'Otimizador (v28): no menu, no grupo Operação logo depois de Produção, com o rótulo "Otimizador de arquivos" e o desenho próprio (17 telas)',
+    busca: 'Otimizador (v28): o Buscar ou fazer acha a página por "otimizador", "3mf", "a1 mini", "bambu" e "economia"',
+    pdf: 'Otimizador (v28): as regras do prompt estão no CONFIG_PADRAO com os padrões do PDF (0,28; 0,20; 2 paredes; giroide 3%; 3 em cima e 2 embaixo; Z-hop 0,6 Normal Lift; desviar das paredes; árvore slim; PETG Teste), a tabela de suporte do PLA e do PETG vazia e os perfis ensinados sem caminho',
+    motor: 'Otimizador (v28): os padrões do CONFIG_PADRAO são os do motor (OTM_REGRAS_PADRAO, em js/otimizador-worker.js), chave por chave, sem faltar nem sobrar',
+    rede: 'Otimizador (v28): o motor (js/otimizador-worker.js, aberto como Web Worker do próprio site) não tem fetch, XMLHttpRequest, importScripts, import(, eval, Function(, WebAssembly, WebSocket, EventSource, sendBeacon nem DOMParser',
+    sinc: 'Otimizador (v28): as regras vão para o motor sem os perfis ensinados; mudar uma regra grava só ela (meta/config, mesclar) e a do outro aparelho chega',
+    abas: 'Otimizador (v28): abas Otimizar, Comparar e Ajustes numa tela só (padrão de Contas), com a aba no endereço (#otimizador?aba=ajustes) e aberta pelo endereço',
+    entrada: 'Otimizador (v28): sem máquina ensinada, a entrada diz o que falta (Ensinar em Ajustes) e tem o botão grande, o Modelo 3D de um produto e os limites de tamanho',
+    roda: 'Otimizador (v28): a página roda (o motor responde)',
+    comeca: 'Otimizador (v28): começa sozinha ao escolher o arquivo, com o andamento e o Cancelar à vista',
+    duas: 'Otimizador (v28): um 3MF da A1 sai em duas cópias: a A1 com o perfil do próprio arquivo e Baixar, com a máquina e a versão no nome; a A1 mini esperando o ensinar, com o motivo e o caminho para Ajustes',
+    cartao: 'Otimizador (v28): o cartão "O que tem no arquivo" mostra impressora, bico, processo, materiais, versão, placas, peças, medidas, suporte e a licença com "confira se permite vender"',
+    escada: 'Otimizador (v28): cada cópia mostra a escada (estrutura conferida → aberto → fatiado → impresso), "Não está pronto para imprimir", o que muda, o benefício no condicional e os riscos',
+    mesa: 'Otimizador (v28): o desenho da mesa da cópia A1 (o contorno que o motor manda) mostra a mesa de 256 mm com a peça, a faixa do brim (a folga obrigatória) e a distância até a borda',
+    baixar: 'Otimizador (v28): Baixar entrega um arquivo novo (.3mf em ZIP, o mesmo da cópia), um por botão, com o nome da cópia, e o arquivo escolhido não muda',
+    camada: 'Otimizador (v28): "camada desta vez" refaz as duas cópias (a 0,20 fica como no arquivo) e, enquanto refaz, as cópias de antes ficam apagadas e sem Baixar',
+    giro: 'Otimizador (v28): desmarcar "Girar sobre a mesa" refaz as cópias sem giro (escolhas.girar = false)',
+    naoCabe: 'Otimizador (v28): a peça que não cabe sai "Não cabe como está: arrume no Bambu Studio", nunca como pronta (selo vermelho e "Baixar para arrumar")',
+    objeto: 'Otimizador (v28): objeto com preenchimento próprio: a oferta do motor vira a caixa "Aplicar a regra global também no objeto…", e marcar refaz as cópias com o objeto a 3%',
+    pergunta: 'Otimizador (v28): a pergunta do motor (PETG na Cool Plate) aparece com as opções dele; a resposta refaz as cópias e a pergunta some',
+    naoGerar: 'Otimizador (v28): "Não gerar a cópia" vale só para ela ("Não gerada"), e "Gerar esta cópia" desfaz a escolha e pergunta de novo',
+    cancelar: 'Otimizador (v28): Cancelar para na hora (também com o motor trabalhando); o arquivo continua escolhido e "Otimizar de novo" refaz sem escolher de novo',
+    limites: 'Otimizador (v28): os limites de tamanho (API-PAGINA.md): no celular, acima de 30 MB, "use o computador"; no computador, acima de 150 MB (sem chamar o motor); e o que não é .3mf',
+    pesado: 'Otimizador (v28): o aviso de arquivo pesado (a página segue): no celular acima de 15 MB, "pode demorar"; no computador acima de 50 MB, "não dá para guardar no produto"',
+    fatiado: 'Otimizador (v28): o arquivo fatiado (.gcode.3mf) não vai para o motor: a página explica e oferece escolher o projeto; a aba Comparar só diz "Em breve", sem botão',
+    produto: 'Otimizador (v28): "Usar o Modelo 3D de um produto" lista só os produtos com .3mf e otimiza o arquivo guardado no produto, sem baixar e subir',
+    deProdutos: 'Otimizador (v28): de outra tela, otmAbrirComProduto(id) (o "Otimizar" de Produtos) abre a página já com o Modelo 3D do produto',
+    arrastar: 'Otimizador (v28): arrastar e soltar o arquivo em qualquer lugar da página começa a otimização (e soltar não abre o arquivo no navegador)',
+    escape: 'Otimizador (v28): o texto de dentro do 3MF (título do modelo, nome do objeto) aparece como texto, nunca como HTML',
+    perfil: 'Otimizador (v28): o perfil ensinado (caminho na Configuração, arquivo no bucket) é lido e vai para o motor, que confere; caminho fora de otimizador/ não é lido e a página avisa',
+    ajustes: 'Otimizador (v28): a aba Ajustes mostra as máquinas (ainda não ensinadas), o formulário das regras com os valores de agora e "Suporte não ajustado" no PLA e no PETG enquanto a tabela está vazia',
+    campos: 'Otimizador (v28): os campos das regras e do suporte têm as mesmas opções e os mesmos limites que o motor aceita (lidos do js/otimizador-worker.js)',
+    regras: 'Otimizador (v28): salvar as regras grava só o que mudou (meta/config, mesclar), valor fora do limite não grava e diz o limite, e o que foi digitado fica no rascunho quando a tela é redesenhada',
+    padrao: 'Otimizador (v28): "Voltar ao padrão do prompt" volta as regras aos padrões (o suporte fica) e o Desfazer traz as de antes',
+    suporte: 'Otimizador (v28): a tabela de suporte: preencher o PETG grava e vai para o motor (só o PETG fica "Ajustado"), valor fora do limite não grava e campo vazio volta a "Suporte não ajustado"',
+    ensinar: 'Otimizador (v28): ensinar as duas máquinas de uma vez (dois 3MF sintéticos de ensinar): o motor confere e a tela mostra o que reconheceu (impressora, mesa, bico, filamento da posição 1, versão)',
+    guardar: 'Otimizador (v28): o perfil ensinado vai para o bucket (pasta otimizador/, com a máquina, a versão e a data no nome) e a Configuração guarda só o caminho, a impressão digital e a data',
+    usar: 'Otimizador (v28): com as duas máquinas ensinadas, as duas cópias saem com o perfil ensinado (sem "falta ensinar") e o material ensinado (PETG Teste) aparece para escolher',
+    recusa: 'Otimizador (v28): projeto que não serve para ensinar (impressora com mudanças, outra impressora, fatiado) é recusado com o motivo do motor e nada muda na Configuração',
+    juntar: 'Otimizador (v28): ensinar de novo a mesma máquina (mesma versão) junta os materiais e tira do bucket o perfil de antes',
+    caminho: 'Otimizador (v28): o caminho do perfil de antes que sai da pasta otimizador/ (../, de um backup ou do outro aparelho) não é lido nem apagado ao ensinar de novo',
+    deNovo: 'Otimizador (v28): arquivo de uma versão mais nova do Bambu Studio que a do perfil ensinado: o cartão diz "Ensine de novo" e o botão leva para Ajustes',
+    outroPC: 'Otimizador (v28): ensinar num computador vale no outro: o caminho que chega do outro aparelho aparece em Ajustes e o perfil é lido do bucket para as cópias',
+    soltarEnsinar: 'Otimizador (v28): soltar os projetos de ensinar na aba Ajustes ensina as máquinas (não vai para a aba Otimizar)',
+    nomes: 'Otimizador (v28): os nomes globais da página não repetem os do motor (o lado da página do motor é só o otmCriarCliente)',
+  };
+
+  await tenta([N42.menu, N42.busca, N42.pdf, N42.motor, N42.rede, N42.sinc], async () => {
+    ok(N42.menu, NAV[0][0] === 'Operação' && NAV[0][1][1][0] === 'producao' && JSON.stringify(NAV[0][1][2]) === '["otimizador","Otimizador de arquivos"]' && NAV.flatMap(g => g[1]).length === 17 &&
+      !!IC.otimizador && IC.otimizador !== IC.producao && typeof VIEWS.otimizador === 'function' && !!$('#nav a[href="#otimizador"] svg path'), NAV[0]);
+    const acha = q => iniProcurar(q).some(r => r.ic === 'otimizador' && r.t === 'Otimizador de arquivos');
+    const termos = ['otimizador', '3mf', 'a1 mini', 'bambu', 'economia'];
+    ok(N42.busca, termos.every(acha), termos.map(q => [q, acha(q)]));
+    const PDF = { otmCamada: 0.28, otmPrimeiraCamada: 0.2, otmParedes: 2, otmPreenchimento: 3, otmPadrao: 'gyroid', otmTopo: 3, otmBase: 2, otmEspessuraTopo: 0.8, otmEspessuraBase: 0,
+      otmElevacao: 0.6, otmElevacaoTipo: 'Normal Lift', otmDesvioParedes: true, otmDesvioMaximo: 0, otmSuporteEstilo: 'tree_slim', otmMaterialPreferido: '' };
+    const SUP = ['PLA', 'PETG'].flatMap(m => ['TopoZ', 'FundoZ', 'FolgaXY', 'InterfaceTopo', 'InterfaceFundo', 'EspacoInterface'].map(k => 'otmSuporte' + m + k));
+    ok(N42.pdf, Object.keys(PDF).every(k => CONFIG_PADRAO[k] === PDF[k]) && SUP.every(k => CONFIG_PADRAO[k] === '') &&
+      ['otmPerfilA1', 'otmPerfilA1Digital', 'otmPerfilA1Em', 'otmPerfilA1mini', 'otmPerfilA1miniDigital', 'otmPerfilA1miniEm'].every(k => CONFIG_PADRAO[k] === ''),
+      Object.keys(PDF).filter(k => CONFIG_PADRAO[k] !== PDF[k]));
+    const resp = await fetch('js/otimizador-worker.js?v=' + VERSAO, { cache: 'no-store' });
+    const worker = resp.ok ? await resp.text() : '';
+    const bloco = (/const OTM_REGRAS_PADRAO = Object\.freeze\(\{([\s\S]*?)\}\);/.exec(worker) || [])[1] || '';
+    const doMotor = {};
+    for (const m of bloco.matchAll(/(otm[A-Za-z]+):\s*('([^']*)'|true|false|-?\d+(?:\.\d+)?)/g)) doMotor[m[1]] = m[3] !== undefined ? m[3] : m[2] === 'true' ? true : m[2] === 'false' ? false : Number(m[2]);
+    const chavesCfg = Object.keys(CONFIG_PADRAO).filter(k => /^otm/.test(k) && !/^otmPerfil/.test(k));
+    ok(N42.motor, Object.keys(doMotor).length >= 27 && chavesCfg.length === Object.keys(doMotor).length && chavesCfg.every(k => doMotor[k] === CONFIG_PADRAO[k]),
+      { motor: Object.keys(doMotor).length, cfg: chavesCfg.length, dif: chavesCfg.filter(k => doMotor[k] !== CONFIG_PADRAO[k]) });
+    const PROIBIDOS = ['fetch', 'XMLHttpRequest', 'importScripts', 'import(', 'eval', 'Function(', 'WebAssembly', 'WebSocket', 'EventSource', 'sendBeacon', 'DOMParser'];
+    ok(N42.rede, resp.ok && /otmGerar/.test(worker) && /addEventListener\('message'/.test(worker) && PROIBIDOS.every(p => !worker.includes(p)),
+      PROIBIDOS.filter(p => worker.includes(p)).concat(resp.ok ? [] : ['status ' + resp.status]));
+    const regras = otmRegras();
+    novoGrupo();
+    S.config.otmParedes = 3; saveMeta('config');
+    const op = grupoAtual && grupoAtual.ops.get('meta/config'), passo = op ? JSON.stringify(op.p) : '';
+    S.config.otmParedes = 2; saveMeta('config'); novoGrupo();
+    await pausa(150); await assenta35();
+    doOutro37([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { otmTopo: 4 } }] }]);
+    await pausa(150);
+    const chegou = S.config.otmTopo === 4 && otmRegras().otmTopo === 4;
+    doOutro37([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { otmTopo: 3 } }] }]);
+    await pausa(150);
+    ok(N42.sinc, chavesCfg.every(k => k in regras) && !Object.keys(regras).some(k => /^otmPerfil/.test(k)) && passo === '[{"s":{"otmParedes":3}}]' && chegou && S.config.otmTopo === 3, { passo, chegou });
+  });
+
+  await tenta([N42.abas, N42.entrada], async () => {
+    limpa42();
+    ir('otimizador'); await pausa(200);
+    const abas = $$('#main .otm-abas button').map(b => b.textContent.trim());
+    otmTrocarAba('ajustes'); await pausa(80);
+    const naAjustes = location.hash === '#otimizador?aba=ajustes' && !!$('#otm-regras') && !!$('#otm-maquinas') && $('[data-otm-aba="ajustes"]').getAttribute('aria-pressed') === 'true';
+    location.hash = 'otimizador?aba=comparar'; await pausa(200);
+    const naComparar = otmAba === 'comparar' && !!$('#otm-comparar') && paginaAtual() === 'otimizador' && $('#nav a[href="#otimizador"]').classList.contains('on');
+    otmAba = 'otimizar'; ir('painel'); await pausa(120); location.hash = 'otimizador'; await pausa(200);
+    ok(N42.abas, JSON.stringify(abas) === '["Otimizar","Comparar","Ajustes"]' && naAjustes && naComparar && location.hash === '#otimizador?aba=otimizar' && !!$('#otm-entrada'),
+      { abas, naAjustes, naComparar, hash: location.hash });
+    ok(N42.entrada, /Nenhuma máquina ensinada/.test(txt42('#otm-falta-ensinar')) && /Ensinar em Ajustes/.test(txt42('#otm-falta-ensinar')) && /Escolher o projeto \.3mf/.test(txt42('#otm-entrada .otm-grande')) &&
+      /Usar o Modelo 3D de um produto/.test(txt42('#otm-entrada')) && /150 MB/.test(txt42('#otm-entrada')) && /30 MB/.test(txt42('#otm-entrada')) && /original nunca muda/.test(txt42('#otm-entrada')),
+      txt42('#otm-entrada'));
+  });
+
+  // as duas cópias de um projeto sintético da A1, sem máquina ensinada
+  await tenta([N42.roda, N42.comeca, N42.duas, N42.cartao, N42.escada, N42.mesa, N42.baixar, N42.camada, N42.giro], async () => {
+    limpa42(); ir('otimizador'); await pausa(120);
+    const cubo = projeto42({}), antes = new Uint8Array(await cubo.arrayBuffer());
+    otmComecar(cubo, { tipo: 'arquivo' });
+    const lendo = otmAtual.fase === 'lendo' && !!$('#otm-trabalho .otm-barra') && /Cancelar/.test(txt42('#otm-trabalho'));
+    await fim42();
+    ok(N42.roda, otmAtual.fase === 'pronto' && otmAtual.copias.length === 2, { fase: otmAtual.fase, erro: otmAtual.erro });
+    ok(N42.comeca, lendo, 0);
+    const a1 = copia42('A1'), mini = copia42('A1mini');
+    ok(N42.duas, a1.estado === 'gerada' && a1.bytes && a1.bytes.length > 100 && /^cubo42-A1-0\.4-otimizado-\d{8}-\d{4}\.3mf$/.test(a1.nome) && /^cubo42-A1mini-0\.4-otimizado-\d{8}-\d{4}\.3mf$/.test(mini.nome) &&
+      a1.impressora && a1.impressora.fonte === 'arquivo' && mini.estado === 'esperaEnsinar' && !!$('#otm-copia-A1 .otm-bt-baixar') && txt42('#otm-copia-A1 .otm-nomearq').includes(a1.nome) &&
+      /Ensine a máquina/.test(txt42('#otm-copia-A1mini')) && /Ensinar a A1 mini em Ajustes/.test(txt42('#otm-copia-A1mini')) && !$('#otm-copia-A1mini .otm-bt-baixar') &&
+      /o que veio no arquivo/.test(txt42('#otm-copia-A1')), { a1: [a1.estado, a1.nome], mini: [mini.estado, mini.nome] });
+    const cartao = txt42('#otm-cartao');
+    ok(N42.cartao, ['Bambu Lab A1 0.4 nozzle', '0,4 mm', '0.20mm Standard @BBL A1', 'Generic PLA @BBL A1', 'Bambu Studio 02.08.02.61', '1 placa', '1 peça', 'Maior peça: 20 × 20 × 20 mm', 'Desligado',
+      'CC BY-NC', 'Cubo de teste', 'Elis'].every(t => cartao.includes(t)) && /confira se a licença permite vender/i.test(cartao), cartao.slice(0, 900));
+    const degraus = $$('#otm-copia-A1 .otm-escada li');
+    ok(N42.escada, degraus.length === 4 && degraus[0].classList.contains('feito') && degraus.slice(1).every(li => !li.classList.contains('feito')) &&
+      /Estrutura conferida.*Aberto no Bambu Studio.*Fatiado.*Impresso/.test(txt42('#otm-copia-A1 .otm-escada')) && /Não está pronto para imprimir/.test(txt42('#otm-copia-A1')) &&
+      /Não está pronto para imprimir/.test(txt42('#otm-copia-A1mini')) && /O que muda nesta cópia/.test(txt42('#otm-copia-A1')) && /Altura da camada: 0,2 → 0,28/.test(txt42('#otm-copia-A1')) &&
+      /Benefício esperado: Costuma/.test(txt42('#otm-copia-A1 .otm-beneficio')) && /Riscos/.test(txt42('#otm-copia-A1')) && a1.riscos.length > 0, txt42('#otm-copia-A1').slice(0, 600));
+    const svg = $('#otm-copia-A1 svg[data-mesa]');
+    ok(N42.mesa, !!svg && svg.dataset.mesa === '256' && !!svg.querySelector('.otm-m-peca') && !!svg.querySelector('.otm-m-brim') && /Da peça até a borda: \d+ mm; o brim precisa de [\d,]+ mm/.test(txt42('#otm-copia-A1 figcaption')),
+      svg ? txt42('#otm-copia-A1 figcaption') : 'sem desenho');
+    // Baixar: um arquivo por botão, com o nome da cópia; o original não muda
+    const baixados = [], criar = URL.createObjectURL, clicar = HTMLAnchorElement.prototype.click, blobs = new Map();
+    URL.createObjectURL = b => { const u = criar.call(URL, b); blobs.set(u, b); return u; };
+    HTMLAnchorElement.prototype.click = function () { if (this.download) baixados.push({ nome: this.download, blob: blobs.get(this.href) }); else clicar.call(this); };
+    try { $('#otm-copia-A1 .otm-bt-baixar').click(); } finally { URL.createObjectURL = criar; HTMLAnchorElement.prototype.click = clicar; }
+    const b = baixados[0] && baixados[0].blob ? new Uint8Array(await baixados[0].blob.arrayBuffer()) : null;
+    const depois = new Uint8Array(await cubo.arrayBuffer());
+    ok(N42.baixar, baixados.length === 1 && baixados[0].nome === a1.nome && !!b && b.length === a1.bytes.length && b[0] === 0x50 && b[1] === 0x4b &&
+      depois.length === antes.length && depois.every((x, i) => x === antes[i]) && avisos32().some(t => t.startsWith('Cópia A1 baixada')), { n: baixados.length, nome: baixados[0] && baixados[0].nome });
+    // cada escolha refaz as duas cópias; durante o refazer, as de antes ficam apagadas e sem Baixar
+    const antigas = otmAtual.copias;
+    $$('#otm-plano .otm-seg button').find(x => x.dataset.v === '0.20').click();
+    const apagadas = !!$('#main .otm-copias.otm-velhas') && $('#otm-copia-A1 .otm-bt-baixar').disabled;
+    await fim42();
+    const a1b = copia42('A1');
+    ok(N42.camada, otmAtual.copias !== antigas && otmAtual.escolhas.camada === '0.20' && a1b.estado === 'gerada' && !otmLista(a1b.mudou).some(x => x.chave === 'layer_height') && apagadas &&
+      $$('#otm-plano .otm-seg button.on').map(x => x.dataset.v).join() === '0.20', { camada: otmAtual.escolhas.camada, apagadas, mudou: otmLista(a1b.mudou).map(x => x.chave) });
+    const antigas2 = otmAtual.copias;
+    $('#otm-plano .otm-escolhas input[type=checkbox]').click();
+    await fim42();
+    ok(N42.giro, otmAtual.escolhas.girar === false && otmAtual.copias !== antigas2 && !$('#otm-plano .otm-escolhas input[type=checkbox]').checked, otmAtual.escolhas);
+  });
+
+  await tenta([N42.naoCabe], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    otmComecar(projeto42({ lado: 300, arquivo: 'grande42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const g = copia42('A1');
+    ok(N42.naoCabe, g.estado === 'naoCabe' && g.semPendencia === false && txt42('#otm-copia-A1 .otm-nao-cabe') === 'Não cabe como está: arrume no Bambu Studio.' &&
+      /Não cabe como está/.test(txt42('#otm-copia-A1 .selo')) && !/Cópia gerada/.test(txt42('#otm-copia-A1')) && /Baixar para arrumar/.test(txt42('#otm-copia-A1 .otm-bt-baixar')) &&
+      !!$('#otm-copia-A1 .otm-m-peca.fora'), { estado: g.estado, selo: txt42('#otm-copia-A1 .selo') });
+  });
+
+  // objeto com preenchimento próprio (a regra global não vale nele até a pessoa marcar)
+  await tenta([N42.objeto], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    otmComecar(projeto42({ preenchimento: '20%', arquivo: 'objeto42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const caixa = () => $$('#otm-plano .otm-escolhas label.check').find(l => /Aplicar a regra global também no objeto "Cubo teste" \(preenchimento\)/.test(l.textContent));
+    const c0 = copia42('A1'), achou = !!caixa(), avisou = otmLista(c0.avisos).concat(otmLista(c0.riscos)).some(t => /tem ajuste próprio de preenchimento/.test(t));
+    const antes = otmLista(c0.mudou).some(x => /Objeto "Cubo teste"/.test(x.texto));
+    if (achou) caixa().querySelector('input').click();
+    await fim42();
+    ok(N42.objeto, achou && avisou && !antes && JSON.stringify(otmAtual.escolhas.aplicarEmObjetos) === '[2]' &&
+      otmLista(copia42('A1').mudou).some(x => /Objeto "Cubo teste": Preenchimento 20% → 3%/.test(x.texto)) && !!caixa() && caixa().querySelector('input').checked,
+      { achou, avisou, antes, escolhas: otmAtual.escolhas.aplicarEmObjetos });
+  });
+
+  // a pergunta do motor: PETG na Cool Plate (o Bambu Studio não fatia com a mesa a 0 °C)
+  await tenta([N42.pergunta, N42.naoGerar], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    const petg = () => projeto42({ mesa: 'Cool Plate', filamento: 'Generic PETG @BBL A1', tipo: 'PETG', fria: '0', arquivo: 'petg42.3mf' });
+    otmComecar(petg(), { tipo: 'arquivo' });
+    await fim42();
+    const q = copia42('A1');
+    const botoes = $$('#otm-copia-A1 .otm-pergunta .otm-chip').map(x => x.textContent.trim());
+    const perguntou = q.estado === 'pergunta' && /Cool Plate/.test(txt42('#otm-copia-A1 .otm-pergunta')) && botoes.length === 3 && /Textured PEI/.test(botoes[0]) && /Não gerar a cópia A1/.test(botoes[2]) &&
+      /Falta responder/.test(txt42('#otm-copia-A1 .selo')) && !$('#otm-copia-A1 .otm-bt-baixar');
+    $$('#otm-copia-A1 .otm-pergunta .otm-chip')[0].click();
+    await fim42();
+    const r = copia42('A1');
+    ok(N42.pergunta, perguntou && otmAtual.escolhas.respostas['mesa-A1'] === 'texturizada' && r.estado === 'gerada' && !$('#otm-copia-A1 .otm-pergunta') &&
+      otmLista(r.mudou).some(x => /Mesa: Cool Plate → Textured PEI/.test(x.texto)), { perguntou, botoes, estado: r.estado });
+    otmComecar(petg(), { tipo: 'arquivo' });
+    await fim42();
+    $$('#otm-copia-A1 .otm-pergunta .otm-chip')[2].click();
+    await fim42();
+    const sem = copia42('A1').estado === 'semCopia' && /Você escolheu não gerar a cópia A1/.test(txt42('#otm-copia-A1')) && /Não gerada/.test(txt42('#otm-copia-A1 .selo'));
+    $$('#otm-copia-A1 button').find(x => /Gerar esta cópia/.test(x.textContent)).click();
+    await fim42();
+    ok(N42.naoGerar, sem && copia42('A1').estado === 'pergunta' && !Object.values(otmAtual.escolhas.respostas).includes('naoGerar'), { sem, estado: copia42('A1').estado });
+  });
+
+  // Cancelar: logo ao começar (a página nem chega a chamar o motor) e com o motor trabalhando num arquivo mais pesado
+  await tenta([N42.cancelar], async () => {
+    limpa42(); ir('otimizador'); await pausa(80); limparAvisos();
+    otmComecar(projeto42({}), { tipo: 'arquivo' });
+    otmCancelar();
+    await pausa(300); render(); await pausa(50);
+    const cancelou = otmAtual.fase === 'cancelado' && /Otimização cancelada/.test(txt42('#otm-cancelado')) && avisos32().some(t => t.startsWith('Otimização cancelada.')) && !otmAtual.copias.length;
+    const pesado = projeto42({ grade: 260, arquivo: 'pesado42.3mf' });
+    otmComecar(pesado, { tipo: 'arquivo' });
+    let ocupado = false;
+    for (let i = 0; i < 400 && !ocupado && otmAtual.trabalhando; i++) { ocupado = !!(otmCliente && otmCliente.ocupado()); if (!ocupado) await pausa(5); }
+    otmCancelar();
+    await pausa(200);
+    const parou = otmAtual.fase === 'cancelado' && !otmCliente.ocupado() && !otmAtual.trabalhando;
+    $$('#otm-cancelado button').find(x => /Otimizar de novo/.test(x.textContent)).click();
+    await fim42();
+    ok(N42.cancelar, cancelou && ocupado && parou && otmAtual.fase === 'pronto' && otmAtual.arquivo === pesado && copia42('A1').estado === 'gerada', { cancelou, ocupado, parou, fase: otmAtual.fase });
+  });
+
+  // limites de tamanho e o arquivo errado
+  await tenta([N42.limites], async () => {
+    limpa42(); ir('otimizador'); await pausa(80); limparAvisos();
+    otmComecar({ name: 'enorme42.3mf', size: 160 * MB42 }, { tipo: 'arquivo' });
+    await pausa(80);
+    ok(N42.limites, /31 MB: pesado demais para otimizar no celular \(até 30 MB\)\. Use o computador\./.test(otmProblemaDoArquivo({ name: 'a.3mf', size: 31 * MB42 }, true)) &&
+      otmProblemaDoArquivo({ name: 'a.3mf', size: 29 * MB42 }, true) === '' && otmProblemaDoArquivo({ name: 'a.3mf', size: 140 * MB42 }, false) === '' &&
+      /mais do que a página otimiza \(até 150 MB\)/.test(otmProblemaDoArquivo({ name: 'a.3mf', size: 151 * MB42 }, false)) &&
+      /\.3mf/.test(otmProblemaDoArquivo({ name: 'peca.stl', size: 10 }, false)) && /vazio/.test(otmProblemaDoArquivo({ name: 'a.3mf', size: 0 }, false)) &&
+      otmAtual.fase === 'vazio' && avisos32().some(t => /160 MB, mais do que a página otimiza \(até 150 MB\)/.test(t)), avisos32());
+  });
+  await tenta([N42.pesado], async () => {
+    ok(N42.pesado, /no celular pode demorar e pesar\. Se a página travar, use o computador/.test(otmAvisoDoArquivo({ name: 'a.3mf', size: 16 * MB42 }, true)) &&
+      otmAvisoDoArquivo({ name: 'a.3mf', size: 14 * MB42 }, true) === '' && /não dá para guardar no produto; só baixar/.test(otmAvisoDoArquivo({ name: 'a.3mf', size: 51 * MB42 }, false)) &&
+      otmAvisoDoArquivo({ name: 'a.3mf', size: 49 * MB42 }, false) === '', 0);
+  });
+
+  // o arquivo fatiado vai para a aba Comparar, sem passar pelo motor
+  await tenta([N42.fatiado], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    const fatiado = new File([new Uint8Array([0x50, 0x4b, 5, 6])], 'peca42.gcode.3mf');
+    otmComecar(fatiado, { tipo: 'arquivo' });
+    await pausa(60);
+    const viu = otmAtual.fase === 'fatiado' && /já está fatiado/.test(txt42('#otm-fatiado')) && /peca42\.gcode\.3mf/.test(txt42('#otm-fatiado')) && otmFatiado === fatiado && !otmAtual.trabalhando &&
+      /Em breve: comparar dois arquivos fatiados/.test(txt42('#otm-fatiado')) && $$('#otm-fatiado button').map(x => x.textContent.trim()).join('|') === 'Escolher o projeto .3mf' && !/Comparar/.test(txt42('#otm-fatiado button'));
+    otmTrocarAba('comparar'); await pausa(80);
+    ok(N42.fatiado, viu && otmAba === 'comparar' && txt42('#otm-comparar') === 'Comparar Em breve: comparar dois arquivos fatiados e usar o tempo no produto.' &&
+      !$('#otm-comparar button') && !$('#otm-comparar input'), { viu, aba: otmAba, comparar: txt42('#otm-comparar') });
+    otmTrocarAba('otimizar'); await pausa(60);
+  });
+
+  // o Modelo 3D de um produto (na demonstração, o banco do navegador guarda o próprio arquivo)
+  await tenta([N42.produto, N42.deProdutos], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    const blob = projeto42({ arquivo: 'produto42.3mf' });
+    await DB.enviarArquivo('modelos/v28-produto42.3mf', blob, 'application/octet-stream');
+    put('produtos', { id: 'v28-prod', nome: 'Cubo do produto', materiais: [], horas: 1, estoque: 0, arquivo: { path: 'modelos/v28-produto42.3mf', nome: 'produto42.3mf', tamanho: blob.size } });
+    put('produtos', { id: 'v28-stl', nome: 'Peça em STL', materiais: [], horas: 1, estoque: 0, arquivo: { path: 'modelos/v28-peca.stl', nome: 'peca.stl', tamanho: 100 } });
+    await pausa(120); await assenta35();
+    const guardado = await DB.lerArquivo('modelos/v28-produto42.3mf');
+    otmEscolherProduto(); await pausa(80);
+    const lista = $$('#modal .otm-prod').map(li => li.textContent.replace(/\s+/g, ' ').trim());
+    $$('#modal .otm-prod button').find(x => x.dataset.id === 'v28-prod').click();
+    await fim42();
+    ok(N42.produto, guardado === blob && lista.some(t => /Cubo do produto/.test(t) && /produto42\.3mf/.test(t)) && !lista.some(t => /Peça em STL/.test(t)) && otmAtual.fase === 'pronto' &&
+      otmAtual.origem && otmAtual.origem.produtoId === 'v28-prod' && /Modelo 3D do produto Cubo do produto/.test(txt42('#otm-entrada')) && copia42('A1').estado === 'gerada' &&
+      /^produto42-A1-0\.4-otimizado-/.test(copia42('A1').nome), { lista, fase: otmAtual.fase });
+    limpa42();
+    ir('produtos'); await pausa(150);
+    otmAbrirComProduto('v28-prod');
+    await pausa(250); await fim42();
+    ok(N42.deProdutos, paginaAtual() === 'otimizador' && otmAba === 'otimizar' && otmAtual.origem && otmAtual.origem.produtoId === 'v28-prod' && otmAtual.fase === 'pronto' && !otmProdutoId,
+      { pg: paginaAtual(), fase: otmAtual.fase });
+  });
+
+  // arrastar e soltar em qualquer lugar da página
+  await tenta([N42.arrastar], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    const solto = projeto42({ arquivo: 'solto42.3mf' }), dt = new DataTransfer();
+    dt.items.add(solto);
+    const sobre = new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true });
+    $('#main .head').dispatchEvent(sobre);
+    const marcou = $('#otm-entrada').classList.contains('sobre');
+    const soltar = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+    $('#main .head').dispatchEvent(soltar);
+    await fim42();
+    ok(N42.arrastar, sobre.defaultPrevented && soltar.defaultPrevented && marcou && otmAtual.arquivo === solto && otmAtual.fase === 'pronto' && !$('#otm-entrada').classList.contains('sobre'),
+      { d: sobre.defaultPrevented, s: soltar.defaultPrevented, marcou, fase: otmAtual.fase });
+  });
+
+  // o texto de dentro do 3MF é dado: aparece como texto, nunca como HTML
+  await tenta([N42.escape], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    window.__otm42 = 0;
+    otmComecar(projeto42({ nome: '<img src=x onerror="window.__otm42=1">', titulo: '<b id="otm42b">Título</b>', arquivo: 'armadilha42.3mf' }), { tipo: 'arquivo' });
+    await fim42(); await pausa(150);
+    ok(N42.escape, otmAtual.fase === 'pronto' && !$('#otm42b') && !$('#main img[src="x"]') && window.__otm42 === 0 && txt42('#otm-cartao').includes('<b id="otm42b">Título</b>'),
+      { fase: otmAtual.fase, x: window.__otm42 });
+  });
+
+  // o perfil ensinado: o caminho guardado na Configuração é lido do bucket e vai para o motor (um perfil estragado o motor recusa e avisa);
+  // caminho fora da pasta otimizador/ não é lido
+  await tenta([N42.perfil], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    await DB.enviarArquivo('otimizador/v28-a1.json', new Blob(['{"formato":"estragado"}'], { type: 'application/json' }));
+    Object.assign(S.config, { otmPerfilA1: 'otimizador/v28-a1.json', otmPerfilA1mini: 'modelos/v28-produto42.3mf' }); saveMeta('config');
+    await pausa(120); await assenta35();
+    otmComecar(projeto42({}), { tipo: 'arquivo' });
+    await fim42();
+    const avisos = otmLista(otmAtual.avisos).concat(otmAtual.avisosPerfis);
+    ok(N42.perfil, avisos.some(t => /perfil ensinado da A1 está estragado/.test(t)) && avisos.some(t => /Não consegui ler o perfil ensinado da A1 mini/.test(t)) &&
+      copia42('A1').estado === 'gerada' && copia42('A1mini').estado === 'esperaEnsinar' && /estragado/.test(txt42('#main')), avisos);
+    Object.assign(S.config, { otmPerfilA1: '', otmPerfilA1mini: '' }); saveMeta('config');
+    await pausa(120); await assenta35();
+  });
+
+  await tenta([N42.ajustes, N42.nomes], async () => {
+    limpa42(); ir('otimizador'); await pausa(80);
+    otmTrocarAba('ajustes'); await pausa(80);
+    const maq = txt42('#otm-maquinas'), fr = $('#otm-regras'), sup = txt42('#otm-suporte'), cf = k => (campoDoForm(fr, k) || {});
+    ok(N42.ajustes, (maq.match(/Ainda não ensinada/g) || []).length === 2 && /Escolher os projetos de ensinar/.test(maq) && /ensinar-A1\.3mf e ensinar-A1mini\.3mf/.test(maq) &&
+      !!fr && fr.tagName === 'FORM' && cf('otmCamada').value === '0,28' && cf('otmPrimeiraCamada').value === '0,2' && cf('otmParedes').value === '2' && cf('otmPreenchimento').value === '3' &&
+      cf('otmPadrao').value === 'gyroid' && cf('otmElevacaoTipo').value === 'Normal Lift' && cf('otmSuporteEstilo').value === 'tree_slim' && cf('otmDesvioParedes').checked === true &&
+      cf('otmMaterialPreferido').value === '' && /Voltar ao padrão do prompt/.test(txt42('#otm-regras')) && (sup.match(/Suporte não ajustado/g) || []).length === 2 &&
+      !!$('#otm-suporte fieldset[data-mat="PLA"]') && !!$('#otm-suporte fieldset[data-mat="PETG"]'), { maq: maq.slice(0, 300), sup: sup.slice(0, 200) });
+    const MOTOR = ['otmAnalisar', 'otmGerar', 'otmEnsinar', 'otmSha256', 'otmLerEnsinado', 'otmLerProjeto', 'otmGravarProjeto', 'otmNormalizarRegras', 'otmMontarConfig', 'otmRegrasPadrao',
+      'otmNomeSaida', 'otmGrupoDaChave', 'otmCompararVersao', 'otmAnalisarPacote', 'otmGerarCopia', 'otmAbrirZip', 'otmLerParte', 'otmLerTexto', 'otmLerBinario', 'otmPercorrerParte',
+      'otmEscreverZip', 'otmLerMalha', 'otmLerConfigModelo', 'otmEditarPlacas', 'otmMesaDoProjeto', 'otmFolgasDoProjeto', 'otmPlanejarPosicoes', 'otmMontarBuild', 'otmTipoPacote',
+      'otmPlanejarLimpeza', 'otmCrc32', 'otmNumeroTexto', 'otmColunasPlacas', 'otmOrigemPlaca', 'otmPlacaDaCaixa', 'otmBinario', 'otmBytesDeBinario', 'otmTextoDeBinario', 'otmBinarioDeTexto'];
+    ok(N42.nomes, typeof otmCriarCliente === 'function' && MOTOR.every(n => !(n in window)) && typeof otmComecar === 'function', MOTOR.filter(n => n in window));
+  });
+
+  // os campos da aba Ajustes contra o motor: as opções (PADROES_PREENCHIMENTO, ESTILOS_SUPORTE, TIPOS_ELEVACAO) e os limites (REGRAS_VALIDAS e
+  // SUPORTE_CAMPOS), lidos do texto do worker (sem eval)
+  await tenta([N42.campos], async () => {
+    const resp = await fetch('js/otimizador-worker.js?v=' + VERSAO, { cache: 'no-store' }), worker = resp.ok ? await resp.text() : '';
+    const conj = nome => {
+      const m = new RegExp('const ' + nome + ' = new Set\\(([\\s\\S]*?)\\);').exec(worker);
+      if (!m) return [];
+      const lits = [...m[1].matchAll(/'([^']*)'/g)].map(x => x[1]);
+      return /^nomes\(/.test(m[1].trim()) ? lits.join('').trim().split(/\s+/) : lits;
+    };
+    const SETS = { PADROES_PREENCHIMENTO: conj('PADROES_PREENCHIMENTO'), ESTILOS_SUPORTE: conj('ESTILOS_SUPORTE'), TIPOS_ELEVACAO: conj('TIPOS_ELEVACAO') };
+    const blocoR = (/const REGRAS_VALIDAS = \{([\s\S]*?)\};/.exec(worker) || [])[1] || '', motorR = {};
+    for (const x of blocoR.matchAll(/(otm[A-Za-z]+): \['(num|int|sim|texto|um)'(?:, ([^\]]+))?\]/g)) motorR[x[1]] = { t: x[2], resto: (x[3] || '').trim() };
+    const difR = OTM_CAMPOS_REGRAS.filter(f => {
+      const m = motorR[f.k];
+      if (!m || m.t !== f.t) return true;
+      if (f.t === 'num' || f.t === 'int') { const [a, b] = m.resto.split(',').map(Number); return a !== f.min || b !== f.max; }
+      if (f.t === 'um') { const s = SETS[m.resto] || []; return s.length !== f.op.length || !s.every(v => f.op.some(([x]) => x === v)); }
+      return false;
+    }).map(f => f.k);
+    const blocoS = (/const SUPORTE_CAMPOS = \[([\s\S]*?)\];/.exec(worker) || [])[1] || '';
+    const motorS = [...blocoS.matchAll(/\['(\w+)', '[a-z_]+', '(num|int)', (-?[\d.]+), (-?[\d.]+)\]/g)].map(x => x.slice(1, 5).join('|'));
+    const paginaS = OTM_CAMPOS_SUPORTE.map(c => [c[0], c[2], c[3], c[4]].join('|'));
+    ok(N42.campos, Object.keys(motorR).length === 15 && OTM_CAMPOS_REGRAS.length === 15 && !difR.length && motorS.length === 6 && JSON.stringify(motorS) === JSON.stringify(paginaS) &&
+      SETS.PADROES_PREENCHIMENTO.length === 20 && SETS.ESTILOS_SUPORTE.length === 7 && SETS.TIPOS_ELEVACAO.length === 4 && JSON.stringify(OTM_MATERIAIS_SUPORTE) === '["PLA","PETG"]',
+      { difR, motorS, paginaS, sets: Object.values(SETS).map(s => s.length), motorR: Object.keys(motorR).length });
+  });
+
+  // as regras do prompt: o limite, o rascunho, salvar só o que mudou, "Voltar ao padrão do prompt" e o Desfazer
+  await tenta([N42.regras, N42.padrao], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    const fr = () => $('#otm-regras'), cf = k => campoDoForm(fr(), k);
+    campo42('#otm-regras', 'otmParedes', '0');
+    fr().requestSubmit(); await pausa(60);
+    const recusou = S.config.otmParedes === 2 && avisos32().some(t => /Paredes: use um número de 1 a 50\./.test(t)) && document.activeElement === cf('otmParedes');
+    campo42('#otm-regras', 'otmParedes', '3');
+    campo42('#otm-regras', 'otmCamada', '0,24');
+    cf('otmParedes').blur(); render(); await pausa(40);
+    const ficou = cf('otmParedes').value === '3' && cf('otmCamada').value === '0,24' && !$('[data-otm-rascunho="regras"]').hidden && $('[data-otm-rascunho="suporte"]').hidden;
+    novoGrupo();
+    fr().requestSubmit();
+    const op = grupoAtual && grupoAtual.ops.get('meta/config'), passo = op && op.p.length === 1 ? Object.keys(op.p[0].s || {}).sort().join() : '';
+    await pausa(60); await assenta35();
+    ok(N42.regras, recusou && ficou && S.config.otmParedes === 3 && S.config.otmCamada === 0.24 && passo === 'otmCamada,otmParedes' && otmRegras().otmCamada === 0.24 && !otmRascunho &&
+      $('[data-otm-rascunho="regras"]').hidden && cf('otmCamada').value === '0,24' && avisos32().some(t => /Regras salvas/.test(t)), { recusou, ficou, passo, cfg: [S.config.otmParedes, S.config.otmCamada] });
+    limparAvisos();
+    $('#otm-bt-padrao').click(); await pausa(60);
+    const voltou = S.config.otmCamada === 0.28 && S.config.otmParedes === 2 && cf('otmCamada').value === '0,28' && avisos32().some(t => /Regras de volta ao padrão do prompt \(2 regras mudaram\)/.test(t));
+    const desfazer = $$('#toasts .toast.com-acao button').find(b => b.textContent === 'Desfazer');
+    if (desfazer) desfazer.click();
+    await pausa(80); await assenta35();
+    const desfez = S.config.otmCamada === 0.24 && S.config.otmParedes === 3 && cf('otmParedes').value === '3';
+    S.config.otmSuportePLATopoZ = 0.2; saveMeta('config'); await assenta35();
+    $('#otm-bt-padrao').click(); await pausa(60); await assenta35();
+    ok(N42.padrao, voltou && !!desfazer && desfez && S.config.otmCamada === 0.28 && S.config.otmParedes === 2 && S.config.otmSuportePLATopoZ === 0.2, { voltou, desfazer: !!desfazer, desfez });
+    S.config.otmSuportePLATopoZ = ''; saveMeta('config'); await assenta35();
+    limparAvisos();
+  });
+
+  // a tabela de suporte por material
+  await tenta([N42.suporte], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    campo42('#otm-suporte', 'otmSuportePETGTopoZ', '6');
+    $('#otm-suporte').requestSubmit(); await pausa(40);
+    const recusou = S.config.otmSuportePETGTopoZ === '' && avisos32().some(t => /Distância Z em cima \(mm\): use um número de 0 a 5\./.test(t));
+    campo42('#otm-suporte', 'otmSuportePETGTopoZ', '0,2');
+    campo42('#otm-suporte', 'otmSuportePETGInterfaceFundo', '-1');
+    $('#otm-suporte').requestSubmit(); await pausa(60); await assenta35();
+    const leg = m => txt42(`#otm-suporte fieldset[data-mat="${m}"] legend`);
+    const gravou = S.config.otmSuportePETGTopoZ === 0.2 && S.config.otmSuportePETGInterfaceFundo === -1 && /Ajustado: 2 valores/.test(leg('PETG')) && /Suporte não ajustado/.test(leg('PLA')) &&
+      otmRegras().otmSuportePETGTopoZ === 0.2 && otmRegras().otmSuportePLATopoZ === '' && avisos32().some(t => /Suporte por material salvo/.test(t));
+    campo42('#otm-suporte', 'otmSuportePETGTopoZ', '');
+    campo42('#otm-suporte', 'otmSuportePETGInterfaceFundo', '');
+    $('#otm-suporte').requestSubmit(); await pausa(60); await assenta35();
+    ok(N42.suporte, recusou && gravou && S.config.otmSuportePETGTopoZ === '' && S.config.otmSuportePETGInterfaceFundo === '' && (txt42('#otm-suporte').match(/Suporte não ajustado/g) || []).length === 2,
+      { recusou, gravou, cfg: [S.config.otmSuportePETGTopoZ, S.config.otmSuportePETGInterfaceFundo], pla: leg('PLA'), petg: leg('PETG') });
+    limparAvisos();
+  });
+
+  // ensinar as duas máquinas (3MF sintéticos de ensinar), o que fica guardado e as cópias com o perfil ensinado
+  await tenta([N42.ensinar, N42.guardar, N42.usar], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    const t0 = Date.now();
+    otmEnsinarArquivos([ensinar42(), ensinarMini42()]);
+    // logo ao começar (antes do motor responder): o primeiro arquivo sendo lido e o botão travado
+    const lendo = otmEnsino.trabalhando && /Lendo ensinar-A1\.3mf/.test(txt42('#otm-ensinando')) && !!$('#otm-bt-ensinar') && $('#otm-bt-ensinar').disabled;
+    await fimEnsino42(); guardaPerfis42();
+    const rec = $$('#otm-maquinas .otm-reconhecido[data-ok="1"]').map(x => x.textContent.replace(/\s+/g, ' ').trim()), t1 = rec[0] || '', t2 = rec[1] || '';
+    ok(N42.ensinar, lendo && rec.length === 2 && /^ensinar-A1\.3mf: reconheci a A1\./.test(t1) && /Bambu Lab A1 0\.4 nozzle \(Bambu Lab A1\)/.test(t1) && /256 × 256 mm, altura 256 mm/.test(t1) &&
+      /Bico ?0,4 mm/.test(t1) && /Processo e impressora sem mudanças/.test(t1) && /Filamento na posição 1 ?PETG Teste/.test(t1) && /Bambu Studio ?02\.08\.02\.61/.test(t1) &&
+      /^ensinar-A1mini\.3mf: reconheci a A1 mini\./.test(t2) && /180 × 180 mm, altura 180 mm/.test(t2) && /0\.28mm Extra Draft @BBL A1M/.test(t2) &&
+      avisos32().some(t => /Máquinas ensinadas: A1 e A1 mini\./.test(t)) && (txt42('#otm-maquinas').match(/Ensinada em \d{2}\/\d{2}\/\d{4}/g) || []).length === 2 &&
+      /Materiais: PETG Teste/.test(txt42('#otm-maquinas li[data-maquina="A1mini"]')) && !otmClienteEnsino.ocupado(), { lendo, t1: t1.slice(0, 500), t2: t2.slice(0, 300) });
+    const pA1 = S.config.otmPerfilA1, pMini = S.config.otmPerfilA1mini, dA1 = otmDigital('A1') || {}, dMini = otmDigital('A1mini') || {};
+    const bA1 = await DB.lerArquivo(pA1), jA1 = bA1 ? JSON.parse(await bA1.text()) : {};
+    const emOk = k => { const t = Date.parse(S.config[k]); return t >= t0 - 1000 && t <= Date.now() + 1000; };
+    ok(N42.guardar, /^otimizador\/[a-z0-9]+-perfil-A1-02\.08\.02\.61-\d{8}-\d{4}\.json$/.test(pA1) && /^otimizador\/[a-z0-9]+-perfil-A1mini-02\.08\.02\.61-\d{8}-\d{4}\.json$/.test(pMini) &&
+      dA1.impressora === 'Bambu Lab A1 0.4 nozzle' && dA1.modelo === 'Bambu Lab A1' && dA1.mesa === 256 && dA1.bico === '0.4' && dA1.semMudancas === true && dA1.filamento1 === 'PETG Teste' &&
+      dA1.versao === '02.08.02.61' && dMini.mesa === 180 && dMini.impressora === 'Bambu Lab A1 mini 0.4 nozzle' && emOk('otmPerfilA1Em') && emOk('otmPerfilA1miniEm') &&
+      jA1.formato === 'nexos-otimizador-perfil' && jA1.maquina === 'A1' && jA1.filamentos[0].nome === 'PETG Teste' &&
+      Object.keys(S.config).filter(k => /^otm/.test(k)).every(k => String(S.config[k]).length < 400), { pA1, pMini, dA1, dMini });
+    otmTrocarAba('otimizar'); await pausa(60);
+    const semFalta = !$('#otm-falta-ensinar') && !!$('#otm-entrada .otm-grande');
+    S.config.otmMaterialPreferido = 'PETG Teste'; // o dono escolhe o preferido em Ajustes (o padrão é vazio)
+    otmComecar(projeto42({}), { tipo: 'arquivo' });
+    await fim42();
+    const a1 = copia42('A1'), mini = copia42('A1mini'), chips = $$('#otm-plano .otm-chip').map(b => b.textContent.trim());
+    const petg = $$('#otm-plano .otm-chip').find(b => /PETG Teste/.test(b.textContent));
+    if (petg) petg.click();
+    await fim42();
+    ok(N42.usar, semFalta && a1.estado === 'gerada' && mini.estado === 'gerada' && a1.impressora.fonte === 'ensinado' && mini.impressora.fonte === 'ensinado' &&
+      !/Falta ensinar/.test(txt42('#main .otm-copias')) && chips.join('|') === 'O do arquivo|PETG Teste preferido' && otmAtual.escolhas.material === 'PETG Teste' &&
+      otmLista(copia42('A1').mudou).some(x => /PETG Teste/.test(x.texto)), { semFalta, a1: a1.estado, mini: mini.estado, chips, mudou: otmLista(copia42('A1').mudou).map(x => x.texto).slice(0, 6) });
+  });
+
+  // o que não serve para ensinar: recusado com o motivo do motor (ou da página, no fatiado) e nada muda
+  await tenta([N42.recusa], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    const foto = () => JSON.stringify(Object.keys(S.config).filter(k => /^otmPerfil/.test(k)).map(k => [k, S.config[k]]));
+    const antes = foto();
+    otmEnsinarArquivos([ensinar42({ difs: ['', '', 'z_hop'], arquivo: 'mexida42.3mf' }), ensinar42({ difs: ['wall_loops', '', 'z_hop'], arquivo: 'duas42.3mf' }),
+      new File([new Uint8Array([0x50, 0x4b, 5, 6])], 'fatiado42.gcode.3mf')]);
+    await fimEnsino42();
+    const ruins = $$('#otm-maquinas .otm-reconhecido[data-ok="0"]').map(x => x.textContent.replace(/\s+/g, ' ').trim());
+    ok(N42.recusa, ruins.length === 3 && /^mexida42\.3mf: não deu para ensinar\. A impressora deste projeto tem mudanças em relação ao perfil oficial/.test(ruins[0]) &&
+      /^duas42\.3mf: não deu para ensinar\. O processo e a impressora deste projeto têm mudanças/.test(ruins[1]) &&
+      /^fatiado42\.gcode\.3mf: não deu para ensinar\. Para ensinar a máquina, envie o projeto \(\.3mf\)/.test(ruins[2]) && foto() === antes && avisos32().some(t => /Nenhum projeto serviu para ensinar/.test(t)),
+      { ruins, igual: foto() === antes });
+    limparAvisos();
+  });
+
+  // ensinar de novo a A1 com outro filamento na posição 1 (mesma versão): o motor junta, e o perfil de antes sai do bucket
+  await tenta([N42.juntar], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    const velho = S.config.otmPerfilA1;
+    otmEnsinarArquivos([ensinar42({ filamento: 'PLA Teste', tipo: 'PLA', arquivo: 'ensinar-pla42.3mf' })]);
+    await fimEnsino42(); guardaPerfis42();
+    const novo = S.config.otmPerfilA1, c = otmEnsinadosCache.A1 || {}, velhoSumiu = !(await DB.lerArquivo(velho)), rec = txt42('#otm-maquinas .otm-reconhecido[data-ok="1"]');
+    ok(N42.juntar, !!novo && novo !== velho && velhoSumiu && c.path === novo && JSON.stringify(c.nomes) === '["PLA Teste","PETG Teste"]' && /Juntado ao perfil já ensinado: 1 processo e 2 filamentos\./.test(rec) &&
+      /Materiais: PLA Teste, PETG Teste/.test(txt42('#otm-maquinas li[data-maquina="A1"]')) && (otmDigital('A1') || {}).filamento1 === 'PLA Teste',
+      { novo, velho, velhoSumiu, nomes: c.nomes, rec: rec.slice(0, 300) });
+    limparAvisos();
+  });
+
+  // o caminho do perfil de antes vem da Configuração (o outro aparelho, um backup): com ../ ou só pontos ele não é lido nem apagado
+  await tenta([N42.caminho], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    const apagados = [], lidos = [], apagar = DB.removerArquivos, ler = DB.lerArquivo;
+    DB.removerArquivos = async ps => { apagados.push(...ps); return apagar.call(DB, ps); };
+    DB.lerArquivo = async (p, n) => { lidos.push(p); return ler.call(DB, p, n); };
+    try {
+      for (const torto of ['otimizador/../modelos/v28-produto42.3mf', 'otimizador/..']) {
+        S.config.otmPerfilA1 = torto; otmEnsinadosCache.A1 = null;
+        otmEnsinarArquivos([ensinar42({ arquivo: 'caminho42.3mf' })]);
+        await fimEnsino42(); guardaPerfis42();
+      }
+    } finally { DB.removerArquivos = apagar; DB.lerArquivo = ler; }
+    ok(N42.caminho, !apagados.some(p => /\.\./.test(p)) && !lidos.some(p => /\.\./.test(p)) && /^otimizador\/[A-Za-z0-9._-]+$/.test(S.config.otmPerfilA1) &&
+      otmEnsino.resultados.length === 1 && otmEnsino.resultados[0].ok, { apagados, lidos, path: S.config.otmPerfilA1 });
+    limparAvisos();
+  });
+
+  // arquivo de uma versão mais nova do Bambu Studio que a do perfil ensinado
+  await tenta([N42.deNovo], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+    otmComecar(projeto42({ versao: '02.09.00.70', arquivo: 'novo42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const cartao = txt42('#otm-cartao'), bt = $('#otm-ensinar-de-novo');
+    if (bt) bt.click();
+    await pausa(80);
+    ok(N42.deNovo, /versão mais nova do Bambu Studio \(02\.09\.00\.70\) que a do perfil ensinado da A1 \(02\.08\.02\.61\)\. Ensine de novo\./.test(cartao) && !!bt && otmAba === 'ajustes' && !!$('#otm-maquinas'),
+      { cartao: cartao.slice(0, 500), bt: !!bt, aba: otmAba });
+    otmTrocarAba('otimizar'); await pausa(40);
+  });
+
+  // ensinar num computador vale no outro: o caminho do perfil chega pela Configuração e o arquivo é lido do bucket
+  await tenta([N42.outroPC], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80);
+    const base = JSON.parse(otmEnsinadosCache.A1mini ? otmEnsinadosCache.A1mini.json : await (await DB.lerArquivo(S.config.otmPerfilA1mini)).text());
+    base.filamentos.push(Object.assign({}, base.filamentos[0], { nome: 'PETG do outro PC' }));
+    const path = 'otimizador/v28-outro-pc-perfil-A1mini.json';
+    await DB.enviarArquivo(path, new Blob([JSON.stringify(base)], { type: 'application/json' }), 'application/json');
+    perfis42.add(path);
+    doOutro37([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { otmPerfilA1mini: path, otmPerfilA1miniEm: '2026-12-01T12:00:00.000Z', otmPerfilA1miniDigital: S.config.otmPerfilA1miniDigital } }] }]);
+    await pausa(300); render(); await pausa(250);
+    const linha = txt42('#otm-maquinas li[data-maquina="A1mini"]');
+    otmTrocarAba('otimizar'); await pausa(40);
+    otmComecar(projeto42({}), { tipo: 'arquivo' });
+    await fim42();
+    const chips = $$('#otm-plano .otm-chip').map(b => b.textContent.trim());
+    ok(N42.outroPC, S.config.otmPerfilA1mini === path && /Ensinada em 01\/12\/2026/.test(linha) && /PETG do outro PC/.test(linha) && (otmEnsinadosCache.A1mini || {}).path === path &&
+      copia42('A1mini').estado === 'gerada' && chips.some(t => /PETG do outro PC/.test(t)), { linha, chips, estado: copia42('A1mini').estado });
+  });
+
+  // soltar os projetos de ensinar na aba Ajustes
+  await tenta([N42.soltarEnsinar], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('ajustes'); await pausa(80); limparAvisos();
+    const dt = new DataTransfer();
+    dt.items.add(ensinarMini42({ arquivo: 'solto-mini42.3mf' }));
+    const sobre = new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true });
+    $('#main .head').dispatchEvent(sobre);
+    const marcou = $('#otm-maquinas').classList.contains('sobre');
+    const soltar = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+    $('#main .head').dispatchEvent(soltar);
+    await fimEnsino42(); guardaPerfis42();
+    ok(N42.soltarEnsinar, sobre.defaultPrevented && soltar.defaultPrevented && marcou && otmAba === 'ajustes' && otmAtual.fase === 'vazio' && otmEnsino.resultados.length === 1 &&
+      otmEnsino.resultados[0].ok && otmEnsino.resultados[0].maquina === 'A1mini' && /solto-mini42\.3mf: reconheci a A1 mini/.test(txt42('#otm-maquinas')) && !$('#otm-maquinas').classList.contains('sobre'),
+      { marcou, aba: otmAba, r: otmEnsino.resultados.map(r => [r.nome, r.ok, r.erro]) });
+    limparAvisos();
+  });
+
+  // limpeza: o produto, os arquivos e as regras de antes da seção
+  limpa42();
+  if (byId('produtos', 'v28-prod')) rm('produtos', 'v28-prod');
+  if (byId('produtos', 'v28-stl')) rm('produtos', 'v28-stl');
+  guardaPerfis42();
+  removerArquivos(['modelos/v28-produto42.3mf', 'otimizador/v28-a1.json', ...[...perfis42].filter(p => /^otimizador\//.test(String(p)))]);
+  if (typeof otmEnsinadosCache !== 'undefined') { otmEnsinadosCache.A1 = null; otmEnsinadosCache.A1mini = null; otmPerfisPedidos.clear(); }
+  const volta42 = {};
+  Object.keys(CONFIG_PADRAO).filter(k => /^otm/.test(k)).forEach(k => { if (S.config[k] !== config42[k]) volta42[k] = config42[k]; });
+  if (Object.keys(volta42).length) { Object.assign(S.config, volta42); saveMeta('config'); }
+  fechar35(); limparAvisos();
+  ir('painel'); await pausa(150); await assenta35();
+
   // 29. persistência
   await new Promise(r => setTimeout(r, 400));
   const foto = () => JSON.stringify([S.filamentos, S.produtos, S.vendas, S.ordens, S.insumos, S.lancamentos, S.contas, S.pessoas].map(l => [...l].sort((a, b) => a.id.localeCompare(b.id))));

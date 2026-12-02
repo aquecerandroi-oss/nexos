@@ -87,6 +87,15 @@ const CONFIG_PADRAO = {
   socio1Nome: 'Sócio 1', socio1Pct: 50, socio2Nome: 'Sócio 2', socio2Pct: 50, impressoras: 1,
   custoConferido: false,      // "Conferi os valores do custo" (Configuração): até marcar, o sistema lembra de conferir (CAMPOS_CUSTO, em calc.js)
   filaPelaEntrega: true,      // "Fila pela data de entrega" (Configuração): a entrega mais cedo imprime primeiro (filaPelaEntrega, em calc.js)
+  // Otimizador de arquivos (js/otimizador.js): as regras do prompt do dono, com os mesmos padrões do motor (OTM_REGRAS_PADRAO, no worker), e a
+  // tabela de suporte por material (vazia = a página não mexe no suporte daquele material). Valem sem gravar, sincronizam e voltam do backup.
+  otmCamada: 0.28, otmPrimeiraCamada: 0.2, otmParedes: 2, otmPreenchimento: 3, otmPadrao: 'gyroid', otmTopo: 3, otmBase: 2,
+  otmEspessuraTopo: 0.8, otmEspessuraBase: 0, otmElevacao: 0.6, otmElevacaoTipo: 'Normal Lift', otmDesvioParedes: true, otmDesvioMaximo: 0,
+  otmSuporteEstilo: 'tree_slim', otmMaterialPreferido: '',
+  otmSuportePLATopoZ: '', otmSuportePLAFundoZ: '', otmSuportePLAFolgaXY: '', otmSuportePLAInterfaceTopo: '', otmSuportePLAInterfaceFundo: '', otmSuportePLAEspacoInterface: '',
+  otmSuportePETGTopoZ: '', otmSuportePETGFundoZ: '', otmSuportePETGFolgaXY: '', otmSuportePETGInterfaceTopo: '', otmSuportePETGInterfaceFundo: '', otmSuportePETGEspacoInterface: '',
+  // as máquinas ensinadas: o perfil fica no bucket "arquivos" (pasta otimizador/); aqui só o caminho, a impressão digital e a data
+  otmPerfilA1: '', otmPerfilA1Digital: '', otmPerfilA1Em: '', otmPerfilA1mini: '', otmPerfilA1miniDigital: '', otmPerfilA1miniEm: '',
 };
 const PERFIL_PADRAO = { empresa: 'Nexos', responsavel: '', cnpj: '', email: '', telefone: '', cidade: '', logo: '' };
 const CANAIS_PADRAO = [
@@ -279,6 +288,12 @@ const DBNuvem = {
     if (error) throw error;
     return data.signedUrl;
   },
+  /* O próprio arquivo (Blob), pela URL assinada: o Otimizador lê o Modelo 3D do produto e os perfis ensinados sem a pessoa baixar. */
+  async lerArquivo(path, nome) {
+    const r = await fetch(await this.urlDownload(path, nome), { cache: 'no-store' });
+    if (!r.ok) throw new Error('arquivo indisponível');
+    return r.blob();
+  },
   async removerArquivos(paths) {
     const { error } = await sb.storage.from('arquivos').remove(paths);
     if (error) throw error;
@@ -287,6 +302,7 @@ const DBNuvem = {
 /* Demonstração: o "banco" fica no navegador, com as mesmas regras da função gravar (js/banco-local.js). */
 const DEMO_KEY = 'nexos-demo-v3';
 const demoBlobs = new Map();
+const demoArquivos = new Map();   // path -> o próprio Blob (a CSP não deixa ler uma URL blob: com fetch; o Otimizador lê o arquivo daqui)
 const DBDemo = {
   _ler() {
     try { const e = JSON.parse(localStorage.getItem(DEMO_KEY)); if (e && typeof e === 'object' && e.linhas) return e; } catch (e) { /* vazio ou estragado */ }
@@ -303,10 +319,11 @@ const DBDemo = {
   },
   async grupoGravado(id) { return !!this._ler().grupos[id]; },
   assinar() {},
-  async enviarArquivo(path, blob) { demoBlobs.set(path, URL.createObjectURL(blob)); },
+  async enviarArquivo(path, blob) { demoBlobs.set(path, URL.createObjectURL(blob)); demoArquivos.set(path, blob); },
   async urlsArquivos(paths) { const m = {}; paths.forEach(p => { if (demoBlobs.has(p)) m[p] = demoBlobs.get(p); }); return m; },
   async urlDownload(path) { return demoBlobs.get(path) || ''; },
-  async removerArquivos(paths) { paths.forEach(p => demoBlobs.delete(p)); },
+  async lerArquivo(path) { return demoArquivos.get(path) || null; },
+  async removerArquivos(paths) { paths.forEach(p => { demoBlobs.delete(p); demoArquivos.delete(p); }); },
 };
 const DB = DEMO ? DBDemo : DBNuvem;
 
@@ -1124,7 +1141,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 26;
+const VERSAO = 27;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1248,6 +1265,7 @@ const IC = {
   relatorios: '<path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-9"/>',
   config: '<path d="M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>',
   perfil: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  otimizador: '<path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/><path d="m12.6 9.5-3.3 4.9h3.1l-1 4.1 3.5-5.2h-3.1z"/>',
   // os atalhos do Painel, a barra de baixo do celular e o Buscar ou fazer
   lupa: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   mais: '<path d="M12 5v14M5 12h14"/>',
@@ -1256,7 +1274,7 @@ const IC = {
 };
 const icone = k => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k] || ''}</svg>`;
 const NAV = [
-  ['Operação', [['painel', 'Painel'], ['producao', 'Produção'], ['falhas', 'Falhas'], ['manutencao', 'Manutenção']]],
+  ['Operação', [['painel', 'Painel'], ['producao', 'Produção'], ['otimizador', 'Otimizador de arquivos'], ['falhas', 'Falhas'], ['manutencao', 'Manutenção']]],
   ['Comercial', [['produtos', 'Produtos'], ['vendas', 'Vendas e estoque'], ['orcamentos', 'Orçamentos'], ['clientes', 'Clientes']]],
   ['Materiais', [['filamentos', 'Filamentos'], ['compras', 'Compras'], ['insumos', 'Insumos']]],
   ['Gestão', [['financeiro', 'Financeiro'], ['contas', 'Contas a pagar e receber'], ['relatorios', 'Relatórios'], ['config', 'Configuração'], ['perfil', 'Perfil e equipe']]],
@@ -2289,7 +2307,7 @@ function iniBarraIr(e, k) {
 const iniPalavras = t => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/).filter(Boolean);
 const iniNorm = t => iniPalavras(t).join(' ');
 /* outras palavras que acham cada tela */
-const INI_OUTROS = { painel: 'inicio agora resumo', producao: 'ordens fila impressora imprimir', falhas: 'perdas', manutencao: 'bico correia mesa horimetro', produtos: 'catalogo preco custo',
+const INI_OUTROS = { painel: 'inicio agora resumo', producao: 'ordens fila impressora imprimir', otimizador: '3mf otimizar a1 mini bambu fatiador perfil camada economia', falhas: 'perdas', manutencao: 'bico correia mesa horimetro', produtos: 'catalogo preco custo',
   vendas: 'pedidos pecas prontas estoque', orcamentos: 'encomenda proposta pdf', clientes: 'contato', filamentos: 'rolos estoque', compras: 'fornecedores notas', insumos: 'caixa embalagem argola ima',
   financeiro: 'caixa dinheiro gastos lancamentos', contas: 'boletos vencimento pagar receber', relatorios: 'graficos lucro', config: 'custos energia canais taxas pessoas metas barra', perfil: 'senha logo equipe backup' };
 const INI_VERBOS = { produzir: 'produzir', imprimir: 'produzir', ordem: 'produzir', vender: 'vender', venda: 'vender', vendi: 'vender', ajustar: 'ajustar', acertar: 'ajustar',

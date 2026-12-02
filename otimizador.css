@@ -1,0 +1,141 @@
+/* Nexos — página "Otimizador de arquivos" (js/otimizador.js, versão 28). Tudo aqui começa com otm- e usa as cores do styles.css. */
+
+/* A entrada: o botão grande, arrastar e soltar (computador) e o Modelo 3D de um produto */
+.otm-entrada .otm-caixa{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;border:1.5px dashed var(--line2);border-radius:13px;padding:26px 16px;
+  transition:border-color .2s,background .2s,box-shadow .25s}
+.otm-entrada .otm-caixa > .ic{width:40px;height:40px;color:var(--red3);filter:drop-shadow(0 0 10px rgba(255,59,78,.35))}
+.otm-entrada.sobre .otm-caixa,.otm-entrada.sobre{border-color:var(--red2);background:rgba(227,24,45,.07);box-shadow:0 0 0 3px rgba(227,24,45,.12)}
+.otm-grande{min-height:54px;font-size:16px;padding:12px 26px}
+.otm-arraste{margin:0;color:var(--muted)}
+.otm-entrada .hint{max-width:560px}
+.otm-falta{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px solid rgba(240,180,41,.4);border-radius:11px;background:rgba(240,180,41,.05)}
+.otm-falta p{margin:0;flex:1 1 280px;color:var(--text2)}
+.otm-arq{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
+.otm-arq-nome{flex:1 1 240px;min-width:0}
+.otm-arq-nome b{display:block;overflow-wrap:anywhere}
+.otm-arq-nome small{color:var(--muted);overflow-wrap:anywhere}
+.otm-arq-bts{display:flex;gap:8px;flex-wrap:wrap}
+.otm-curta .hint{margin-top:8px}
+
+/* O andamento, com Cancelar */
+.otm-trab-topo{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.otm-barra{height:10px;margin:12px 0 4px}
+.otm-barra i{transition:width .35s var(--suave)}
+
+/* Avisos da página (fatiado, erro, cancelado, outra impressora) */
+.otm-aviso{border-color:rgba(240,180,41,.35)}
+.otm-aviso.otm-ruim{border-color:rgba(255,90,103,.45)}
+.otm-aviso p{color:var(--text2)}
+
+/* O cartão "O que tem no arquivo" e as listas */
+.otm-resumo{color:var(--text2);margin:0 0 8px;overflow-wrap:anywhere}
+.otm-dl{display:grid;grid-template-columns:minmax(130px,max-content) minmax(0,1fr);gap:7px 16px;margin:10px 0 0}
+.otm-dl dt{color:var(--muted);font-size:12.5px;padding-top:1px}
+.otm-dl dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.otm-lista{margin:4px 0 0;padding-left:18px}
+.otm-lista li{margin:3px 0;overflow-wrap:anywhere}
+.otm-avisos li{color:var(--warn)}
+.otm-det{margin-top:8px}
+.otm-det > summary{cursor:pointer;color:var(--text2);font-weight:600;padding:6px 0;list-style-position:inside}
+.otm-det > summary:hover{color:#fff}
+.otm-riscos li{color:var(--text2)}
+
+/* As escolhas deste arquivo */
+.otm-escolha{margin-bottom:14px}
+.otm-rot{font:650 11px/1.2 var(--titulo);text-transform:uppercase;letter-spacing:.14em;color:var(--red3);margin-bottom:7px}
+.otm-seg{display:inline-flex;flex-wrap:wrap;gap:3px;background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:10px;padding:3px;max-width:100%}
+.otm-seg button{background:none;border:0;color:var(--muted);font:inherit;font-weight:600;padding:7px 12px;border-radius:7px;cursor:pointer;white-space:nowrap;transition:color .2s,background .25s,box-shadow .25s}
+.otm-seg button:hover{color:#fff}
+.otm-seg button.on{background:linear-gradient(180deg,#2a2a32,#1d1d23);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 0 0 1px rgba(255,59,78,.4),0 4px 14px rgba(0,0,0,.4)}
+.otm-chips{display:flex;flex-wrap:wrap;gap:8px}
+.otm-chip{min-height:40px;border-radius:10px;border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);font:600 13.5px/1.2 "Segoe UI",system-ui,sans-serif;padding:7px 12px;cursor:pointer;text-align:left;
+  transition:border-color .15s,background .15s;max-width:100%;overflow-wrap:anywhere}
+.otm-chip small{color:var(--muted);font-weight:400;margin-left:4px}
+.otm-chip:hover{border-color:rgba(255,59,78,.6);background:rgba(227,24,45,.07)}
+.otm-chip.on{border-color:var(--red2);background:linear-gradient(180deg,rgba(227,24,45,.34),rgba(227,24,45,.16));color:#fff;box-shadow:0 0 0 1px rgba(255,59,78,.4)}
+.otm-chip.on small{color:#ffd0d4}
+.otm-escolhas{display:grid;gap:8px;margin-bottom:8px}
+.otm-escolhas .check{align-items:flex-start}
+.otm-escolhas .check input{width:18px;height:18px;flex:none;margin-top:1px}
+
+/* As duas cópias */
+.otm-copias{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px;align-items:start}
+.otm-copias > *{min-width:0}
+.otm-copias.otm-velhas{opacity:.55}
+.otm-copia{margin:0}
+.otm-copia .panel-head h2 small{color:var(--muted);font:400 12.5px/1 "Segoe UI",system-ui,sans-serif;margin-left:6px;letter-spacing:0}
+.otm-baixar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:4px 0 12px}
+.otm-nomearq{font:12.5px/1.35 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--text2);overflow-wrap:anywhere;min-width:0;flex:1 1 200px}
+.otm-nao-cabe{margin:0 0 10px;padding:9px 12px;border:1px solid rgba(255,90,103,.55);border-radius:10px;background:rgba(255,90,103,.08);color:var(--bad);font-weight:700}
+.otm-escada{list-style:none;margin:6px 0 4px;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
+.otm-escada li{display:flex;align-items:center;gap:6px;color:var(--text2)}
+.otm-escada li::before{content:"";width:9px;height:9px;border-radius:50%;border:1.5px solid var(--muted);flex:none}
+.otm-escada li.feito{color:var(--ok)}
+.otm-escada li.feito::before{background:var(--ok);border-color:var(--ok);box-shadow:0 0 8px rgba(53,194,107,.5)}
+.otm-naopronto{margin:6px 0 0;font-weight:700;color:var(--warn)}
+.otm-pergunta{border:1px solid rgba(240,180,41,.5);background:rgba(240,180,41,.06);border-radius:11px;padding:12px;margin:0 0 12px}
+.otm-pergunta p{margin:0 0 10px;color:var(--text)}
+.otm-beneficio{color:var(--text2);margin:10px 0 0}
+
+/* O desenho da mesa */
+.otm-mesas{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}
+.otm-mesa-fig{margin:0;flex:1 1 200px;max-width:280px;min-width:0}
+.otm-mesa-fig svg{display:block;width:100%;height:auto;max-height:280px}
+.otm-mesa-fig figcaption{font-size:12px;color:var(--text2);margin-top:6px;line-height:1.4}
+.otm-m-mesa{fill:#17171c;stroke:rgba(255,255,255,.28);stroke-width:1.2}
+.otm-m-grade{stroke:rgba(255,255,255,.07);stroke-width:.6;fill:none}
+/* as faixas em volta do contorno: o traço largo (2 × a folga, cantos redondos) mostra a folga do lado de fora; a peça vem por cima */
+.otm-m-sup{fill:rgba(74,163,255,.16);stroke:rgba(74,163,255,.16);stroke-linejoin:round}
+.otm-m-brim{fill:rgba(240,180,41,.34);stroke:rgba(240,180,41,.34);stroke-linejoin:round}
+.otm-m-peca{fill:#4b141c;stroke:var(--red3);stroke-width:1.1;stroke-linejoin:round}
+.otm-m-peca.fora{fill:#5e1820;stroke:var(--bad);stroke-width:1.8}
+.otm-m-torre{fill:rgba(255,255,255,.08);stroke:rgba(255,255,255,.55);stroke-width:.9;stroke-dasharray:3 2}
+.otm-m-torre-brim{fill:rgba(240,180,41,.18);stroke:none}
+
+/* Aba Ajustes: as máquinas ensinadas (com arrastar e soltar os projetos de ensinar), o que o motor reconheceu, as regras e o suporte */
+.otm-solta{transition:border-color .2s,background .2s,box-shadow .25s}
+.otm-solta.sobre{border-color:var(--red2);background:rgba(227,24,45,.07);box-shadow:0 0 0 3px rgba(227,24,45,.12)}
+.otm-explica{color:var(--text2);margin:0 0 6px;max-width:860px}
+.otm-maq{display:flex;flex-direction:column;gap:3px;min-width:0}
+.otm-maq b{margin-right:6px}
+.otm-maq small{color:var(--muted);overflow-wrap:anywhere}
+.otm-ensinar-bts{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:12px 0 4px}
+.otm-ensinando{margin-top:12px;padding:10px 12px;border:1px solid var(--line2);border-radius:11px;background:rgba(255,255,255,.02)}
+.otm-ensinando b{display:block;margin-bottom:2px;overflow-wrap:anywhere}
+.otm-reconhecido{margin-top:12px;padding:12px;border:1px solid rgba(53,194,107,.45);border-radius:11px;background:rgba(53,194,107,.05)}
+.otm-reconhecido.otm-ruim{border-color:rgba(255,90,103,.5);background:rgba(255,90,103,.06)}
+.otm-reconhecido p{margin:0 0 6px;color:var(--text2);overflow-wrap:anywhere}
+.otm-reconhecido .otm-dl{margin-top:4px}
+.otm-form h2 small{color:var(--muted);font:400 12.5px/1 "Segoe UI",system-ui,sans-serif;margin-left:6px;letter-spacing:0}
+.otm-sup-mats{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:10px}
+.otm-sup-mat{border:1px solid var(--line);border-radius:11px;padding:10px 12px 12px;margin:0;min-width:0}
+.otm-sup-mat legend{padding:0 6px;font-weight:700;display:flex;align-items:center;gap:8px}
+
+/* A lista de produtos com Modelo 3D (janela) */
+.otm-prods li{align-items:center;justify-content:space-between}
+.otm-prods li > div{min-width:0}
+.otm-prods li small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.otm-filtro{margin-bottom:8px}
+
+@media (max-width:860px){
+  .otm-copias{grid-template-columns:1fr}
+  .otm-entrada .otm-caixa{padding:20px 12px}
+  .otm-entrada .otm-caixa > .btn{width:100%}
+  .otm-arq-bts{flex:1 1 100%}
+  .otm-arq-bts .btn{flex:1 1 100%}
+  .otm-dl{grid-template-columns:1fr;gap:2px}
+  .otm-dl dd{margin-bottom:8px}
+  .otm-seg{display:flex} .otm-seg button{flex:1 1 auto;min-height:44px;padding:10px 10px;font-size:14px}
+  .otm-chip{min-height:44px;min-width:44px;font-size:14px}
+  .otm-escolhas .check{min-height:44px;align-items:center}
+  .otm-escolhas .check input{width:22px;height:22px}
+  .otm-det > summary{min-height:44px;display:flex;align-items:center;gap:6px;padding:10px 0}
+  .otm-baixar .btn{flex:1 1 100%}
+  .otm-falta .btn{flex:1 1 100%}
+  .otm-mesa-fig{max-width:none;flex-basis:100%}
+  .otm-mesa-fig svg{max-height:300px}
+  .otm-ensinar-bts .btn{flex:1 1 100%}
+  .otm-form input[type=text]{min-height:44px}
+  .otm-form .actions .btn{flex:1 1 100%}
+  .otm-sup-mats{grid-template-columns:1fr}
+}
