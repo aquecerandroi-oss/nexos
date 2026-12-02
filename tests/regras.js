@@ -6450,10 +6450,11 @@
   // Projeto sintético da A1 (bico 0,4): um cubo de "lado" mm no centro da mesa, com os metadados e a configuração mínimos que o motor lê.
   // grade: uma malha de grade × grade pontos no lugar do cubo (um arquivo mais pesado, para o Cancelar pegar o motor trabalhando)
   // preenchimento: o objeto com preenchimento próprio (o motor oferece aplicar a regra global também nele)
-  // maquina: 'A1mini' (mesa de 180 mm); versao: a do Bambu Studio que salvou; processo e difs (different_settings_to_system): para os projetos de ensinar
+  // maquina: 'A1mini' (mesa de 180 mm) ou 'P2S' (mesa de 256 mm; só como origem; bico: o da P2S); versao: a do Bambu Studio que salvou;
+  // processo e difs (different_settings_to_system): para os projetos de ensinar
   const projeto42 = ({ lado = 20, mesa = 'Textured PEI Plate', filamento = 'Generic PLA @BBL A1', tipo = 'PLA', fria = '35', nome = 'Cubo teste', titulo = 'Cubo de teste',
-    arquivo = 'cubo42.3mf', grade = 0, preenchimento = '', maquina = 'A1', versao = '02.08.02.61', processo = '', difs = null } = {}) => {
-    const mini = maquina === 'A1mini', M = mini ? 180 : 256;
+    arquivo = 'cubo42.3mf', grade = 0, preenchimento = '', maquina = 'A1', versao = '02.08.02.61', processo = '', difs = null, bico = '0.4' } = {}) => {
+    const mini = maquina === 'A1mini', p2s = maquina === 'P2S', M = mini ? 180 : 256;
     let v, t;
     if (grade) {
       v = []; t = [];
@@ -6473,9 +6474,10 @@
     const cfg = { brim_type: 'outer_only', brim_width: '5', curr_bed_type: mesa, different_settings_to_system: difs || ['', '', ''], enable_support: '0',
       filament_colour: ['#FFFFFF'], filament_settings_id: [filamento], filament_type: [tipo], cool_plate_temp: [fria], cool_plate_temp_initial_layer: [fria],
       textured_plate_temp: ['60'], textured_plate_temp_initial_layer: ['60'], hot_plate_temp: ['60'], hot_plate_temp_initial_layer: ['60'], eng_plate_temp: ['60'], eng_plate_temp_initial_layer: ['60'],
-      from: 'project', inherits_group: ['', '', ''], layer_height: '0.2', name: 'project_settings', nozzle_diameter: ['0.4'], printable_area: ['0x0', M + 'x0', M + 'x' + M, '0x' + M],
-      printable_height: String(M), printer_model: mini ? 'Bambu Lab A1 mini' : 'Bambu Lab A1', printer_settings_id: mini ? 'Bambu Lab A1 mini 0.4 nozzle' : 'Bambu Lab A1 0.4 nozzle',
-      print_settings_id: processo || (mini ? '0.20mm Standard @BBL A1M' : '0.20mm Standard @BBL A1'), support_type: 'tree(auto)', support_style: 'default',
+      from: 'project', inherits_group: ['', '', ''], layer_height: '0.2', name: 'project_settings', nozzle_diameter: [p2s ? bico : '0.4'], printable_area: ['0x0', M + 'x0', M + 'x' + M, '0x' + M],
+      printable_height: String(M), printer_model: mini ? 'Bambu Lab A1 mini' : p2s ? 'Bambu Lab P2S' : 'Bambu Lab A1',
+      printer_settings_id: mini ? 'Bambu Lab A1 mini 0.4 nozzle' : p2s ? 'Bambu Lab P2S ' + bico + ' nozzle' : 'Bambu Lab A1 0.4 nozzle',
+      print_settings_id: processo || (mini ? '0.20mm Standard @BBL A1M' : p2s ? '0.20mm Standard @BBL P2S' : '0.20mm Standard @BBL A1'), support_type: 'tree(auto)', support_style: 'default',
       sparse_infill_density: '15%', sparse_infill_pattern: 'grid', wall_loops: '3', top_shell_layers: '5', bottom_shell_layers: '3', version: versao };
     const ordenado = Object.keys(cfg).sort().reduce((r, k) => (r[k] = cfg[k], r), {});
     const ms = '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="2">\n    <metadata key="name" value="' + x42(nome) + '"/>\n    <metadata key="extruder" value="1"/>\n' +
@@ -6502,9 +6504,10 @@
   const RECEITA42 = { layer_height: '0.28', initial_layer_print_height: '0.2', wall_loops: '2', sparse_infill_pattern: 'gyroid', sparse_infill_density: '3%', top_shell_layers: '3',
     bottom_shell_layers: '2', top_shell_thickness: '0.8', bottom_shell_thickness: '0', reduce_crossing_wall: '1', max_travel_detour_distance: '0', z_hop: ['0.6'], z_hop_types: ['Normal Lift'] };
   const fatiado42 = ({ nome = 'cubo42.gcode.3mf', maquina = 'A1', tipo = 'PLA', tray = 'GFL99', filamento = 'Generic PLA @BBL A1', placas = [{}], receita = {}, gcode = true } = {}) => {
-    const mini = maquina === 'A1mini', M = mini ? 180 : 256;
-    const cfg = Object.assign({ printer_model: mini ? 'Bambu Lab A1 mini' : 'Bambu Lab A1', printer_settings_id: mini ? 'Bambu Lab A1 mini 0.4 nozzle' : 'Bambu Lab A1 0.4 nozzle',
-      nozzle_diameter: ['0.4'], print_settings_id: mini ? '0.20mm Standard @BBL A1M' : '0.20mm Standard @BBL A1', filament_settings_id: [filamento], filament_type: [tipo],
+    const mini = maquina === 'A1mini', p2s = maquina === 'P2S', M = mini ? 180 : 256;
+    const cfg = Object.assign({ printer_model: mini ? 'Bambu Lab A1 mini' : p2s ? 'Bambu Lab P2S' : 'Bambu Lab A1',
+      printer_settings_id: mini ? 'Bambu Lab A1 mini 0.4 nozzle' : p2s ? 'Bambu Lab P2S 0.4 nozzle' : 'Bambu Lab A1 0.4 nozzle',
+      nozzle_diameter: ['0.4'], print_settings_id: mini ? '0.20mm Standard @BBL A1M' : p2s ? '0.20mm Standard @BBL P2S' : '0.20mm Standard @BBL A1', filament_settings_id: [filamento], filament_type: [tipo],
       printable_area: ['0x0', M + 'x0', M + 'x' + M, '0x' + M], printable_height: String(M), version: '02.08.02.61', layer_height: '0.2', enable_support: '0' }, receita);
     const objs = p => p.objetos || ['Cubo_1'];
     const si = '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n    <header_item key="X-BBL-Client-Version" value="02.08.02.61"/>\n  </header>\n' +
@@ -6607,6 +6610,16 @@
     devolvidoOk: 'Otimizador (v28, 2ª entrega): arquivo salvo sem mudanças da receita: "Nada da receita voltou", com a máquina e as peças',
     excluirSo: 'Otimizador (v28, revisão da 2ª entrega): Excluir o produto só apaga as cópias da pasta otimizados/ que nenhum outro produto usa (o Duplicar de uma aba na 27 copia os campos; um caminho torto aponta para outro arquivo)',
     guardarFoto: 'Otimizador (v28, revisão da 2ª entrega): o resumo guardado no produto diz as escolhas das cópias que subiram, mesmo se a escolha muda durante o envio',
+    // P2S (bico 0,4) como origem
+    p2sOtimizar: 'Otimizador (P2S): um 3MF da P2S com bico 0,4 é aceito: o cartão diz "Arquivo da P2S: as cópias saem para a A1 e a A1 mini" e as duas cópias saem com o perfil ensinado e Baixar',
+    p2sProcesso: 'Otimizador (P2S): processo da P2S sem irmão de mesmo nome (0.16mm Standard): o motor escolhe o mais parecido (0.16mm Optimal) sem perguntar e cada cópia diz qual escolheu',
+    p2sMesa: 'Otimizador (P2S): PLA sem ensinar na Engineering Plate: a cópia A1 pergunta a mesa (a A1 mini, a pergunta de sempre) e a resposta refaz a cópia na Textured PEI',
+    p2sOutra: 'Otimizador (P2S): a P2S com bico de 0,6 continua fora da lista, com o motivo que cita a A1, a A1 mini e a P2S com bico de 0,4',
+    p2sComparar: 'Otimizador (P2S): na aba Comparar, o original da P2S compara com a cópia A1, com o rótulo "Máquinas diferentes: original na P2S, cópia na A1", e para o produto vai a cópia',
+    p2sRecusa: 'Otimizador (P2S): a aba Comparar continua recusando a P2S contra um arquivo da A1 que não é cópia, e material diferente mesmo com a cópia',
+    p2sPPA: 'Otimizador (P2S, revisão): PPA numa posição usada: as duas cópias perguntam com o motivo (bico de aço endurecido, impressora fechada), sem "Manter como está"',
+    p2sTexto: 'Otimizador (P2S, revisão): nomes de um 3MF da P2S com HTML (filamento, peça, título e processo) aparecem como texto no cartão e nas cópias',
+    p2sReferencia: 'Otimizador (P2S, revisão): o original da P2S contra a cópia de referência A1 (sem a receita): o rótulo de máquinas diferentes e "a diferença é só a da troca de máquina"',
   };
 
   await tenta([N42.menu, N42.busca, N42.pdf, N42.motor, N42.rede, N42.sinc], async () => {
@@ -7315,6 +7328,111 @@
     OTM_MAQUINAS.forEach(m => { if (p['arquivo' + m]) arquivosV28.add(p['arquivo' + m].path); });
     ok(N42.guardarFoto, antes === '' && otmAtual.escolhas.camada === '0.20' && !!res.escolhas && res.escolhas.camada === '' && !!res.original && /foto42/.test(res.original.nome || '') &&
       !!p.arquivoA1 && /^foto42-A1-/.test(p.arquivoA1.nome || ''), { antes, agora: otmAtual.escolhas.camada, escolhas: res.escolhas, original: res.original, a1: p.arquivoA1 });
+  });
+
+  // ---------- P2S (bico 0,4) como origem (pedido do dono em 02/12/2026): o projeto dela vira as duas cópias, A1 e A1 mini. 3MF e fatiados
+  // SINTÉTICOS, como os de cima, com as duas máquinas já ensinadas (nenhum projeto de verdade, nenhum perfil da Bambu) ----------
+  await tenta([N42.p2sOtimizar, N42.p2sProcesso], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+    otmComecar(projeto42({ maquina: 'P2S', filamento: 'Generic PLA @BBL P2S', processo: '0.16mm Standard @BBL P2S', arquivo: 'p2s42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const a = otmAtual.analise || {}, a1 = copia42('A1'), mini = copia42('A1mini'), origem = txt42('#otm-origem');
+    ok(N42.p2sOtimizar, a.maquina === 'P2S' && a.suportada === true && !$('#otm-outra') && origem === 'Arquivo da P2S: as cópias saem para a A1 e a A1 mini.' &&
+      /Bambu Lab P2S 0\.4 nozzle/.test(txt42('#otm-cartao')) && a1.estado === 'gerada' && mini.estado === 'gerada' && (a1.impressora || {}).fonte === 'ensinado' &&
+      (mini.impressora || {}).fonte === 'ensinado' && /^p2s42-A1-0\.4-otimizado-\d{8}-\d{4}\.3mf$/.test(a1.nome || '') && /^p2s42-A1mini-0\.4-otimizado-\d{8}-\d{4}\.3mf$/.test(mini.nome || '') &&
+      !!$('#otm-copia-A1 .otm-bt-baixar') && !!$('#otm-copia-A1mini .otm-bt-baixar'), { maquina: a.maquina, origem, a1: [a1.estado, a1.nome], mini: [mini.estado, mini.nome] });
+    const e1 = txt42('#otm-copia-A1 [data-escolhido]'), e2 = txt42('#otm-copia-A1mini [data-escolhido]');
+    ok(N42.p2sProcesso, !otmLista(a1.perguntas).length && !otmLista(mini.perguntas).length &&
+      e1 === 'Processo escolhido pela página: 0.16mm Optimal @BBL A1, o mais parecido da mesma camada (o 0.16mm Standard @BBL P2S do arquivo não tem irmão de mesmo nome na A1).' &&
+      /^Processo escolhido pela página: 0\.16mm Optimal @BBL A1M, .* na A1 mini\)\.$/.test(e2) &&
+      otmLista(a1.avisos).some(t => /a página escolheu o 0\.16mm Optimal @BBL A1, o mais parecido da mesma camada \(outra opção, para trocar no Bambu Studio: 0\.16mm High Quality @BBL A1\)/.test(t)),
+      { e1, e2, avisos: otmLista(a1.avisos).slice(0, 3) });
+  });
+
+  await tenta([N42.p2sMesa], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+    otmComecar(projeto42({ maquina: 'P2S', filamento: 'Generic PLA @BBL P2S', mesa: 'Engineering Plate', arquivo: 'p2s-eng42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const q = otmLista(copia42('A1').perguntas)[0] || {}, qm = otmLista(copia42('A1mini').perguntas)[0] || {};
+    const pergunta = txt42('#otm-copia-A1 .otm-pergunta'), chips = $$('#otm-copia-A1 .otm-pergunta .otm-chip').map(b => b.textContent.trim());
+    const bt = $$('#otm-copia-A1 .otm-pergunta .otm-chip').find(b => /^Textured PEI/.test(b.textContent.trim()));
+    if (bt) bt.click();
+    await fim42();
+    const a1 = copia42('A1'), mudouMesa = otmLista(a1.mudou).find(x => x && x.chave === 'curr_bed_type');
+    ok(N42.p2sMesa, q.id === 'mesa-A1' && /A mesa do arquivo é a Engineering Plate e o filamento 1 \("Generic PLA @BBL A1"\) não foi ensinado/.test(pergunta) &&
+      chips.join('|') === 'Textured PEI (a padrão da A1 e da A1 mini)|Smooth PEI (High Temp Plate)|Não gerar a cópia A1' && qm.id === 'mesa-A1mini' && /que a A1 mini não aceita/.test(qm.texto) &&
+      !!bt && a1.estado === 'gerada' && !otmLista(a1.perguntas).length && otmAtual.escolhas.respostas['mesa-A1'] === 'texturizada' && !!mudouMesa && mudouMesa.depois === 'Textured PEI Plate' &&
+      /oficial da A1 para o filamento/.test(mudouMesa.texto) && copia42('A1mini').estado === 'pergunta', { pergunta, chips, qm: qm.texto, estado: a1.estado, mudou: mudouMesa });
+  });
+
+  await tenta([N42.p2sOutra], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+    otmComecar(projeto42({ maquina: 'P2S', bico: '0.6', filamento: 'Generic PLA @BBL P2S', arquivo: 'p2s-06-42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const outra = txt42('#otm-outra');
+    ok(N42.p2sOutra, !!otmAtual.analise && otmAtual.analise.suportada === false && /Impressora fora da lista/.test(outra) &&
+      /Este projeto é para a Bambu Lab P2S com bico de 0,6 mm\. Por enquanto a página só otimiza projetos da A1, da A1 mini ou da P2S com bico de 0,4 mm\./.test(outra) &&
+      !$('#otm-origem') && !$('#otm-copia-A1'), outra);
+  });
+
+  await tenta([N42.p2sComparar, N42.p2sRecusa], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('comparar'); await pausa(80);
+    otmCompLer(0, fatiado42({ nome: 'p2s42.gcode.3mf', maquina: 'P2S', filamento: 'Generic PLA @BBL P2S', placas: [{ segundos: 3600, gramas: 27.3 }] }));
+    otmCompLer(1, fatiado42({ nome: 'p2s42-A1-0.4-otimizado-20261202-1600.gcode.3mf', placas: [{ segundos: 2880, gramas: 15.3 }], receita: RECEITA42 }));
+    await fimComp42();
+    const l0 = txt42('#otm-lugar-0'), rotulo = txt42('#otm-dif-maquinas'), dif = txt42('#otm-dif'), usar = txt42('#otm-usar');
+    const linhas = $$('#otm-dif tbody tr').map(tr => [...tr.cells].map(td => td.textContent.replace(/\s+/g, ' ').trim()).join(' '));
+    ok(N42.p2sComparar, /Máquina ?P2S · Bambu Lab P2S 0\.4 nozzle/.test(l0) && !$('#otm-nao-compara') && rotulo === 'Máquinas diferentes: original na P2S (o 1º), cópia na A1 (o 2º).' &&
+      linhas[0] === 'Tempo 1h 48 min −12 min' && linhas[1] === 'Filamento 27,3 g 15,3 g −12 g' && /a diferença junta a troca de máquina e a receita de economia/.test(dif) &&
+      /Vai o tempo e o filamento de p2s42-A1-0\.4-otimizado-20261202-1600\.gcode\.3mf/.test(usar), { l0: l0.slice(0, 200), rotulo, linhas, usar });
+    // continua recusando: a P2S contra um arquivo da A1 que não é cópia; e o material diferente mesmo com a cópia (a máquina não entra nos motivos)
+    otmCompLer(1, fatiado42({ nome: 'outro-a1-42.gcode.3mf', placas: [{ segundos: 2880, gramas: 15.3 }] }));
+    await fimComp42();
+    const m1 = $$('#otm-nao-compara li').map(li => li.textContent.trim());
+    otmCompLer(1, fatiado42({ nome: 'p2s42-A1mini-0.4-otimizado-20261202-1600.gcode.3mf', maquina: 'A1mini', tipo: 'PETG', tray: 'GFG99', filamento: 'PETG Teste' }));
+    await fimComp42();
+    const m2 = $$('#otm-nao-compara li').map(li => li.textContent.trim());
+    ok(N42.p2sRecusa, m1.length === 1 && m1[0] === 'As máquinas são diferentes: o 1º é da P2S e o 2º é da A1.' && m2.length === 1 &&
+      m2[0] === 'Os materiais são diferentes: PLA GFL99 no 1º e PETG GFG99 no 2º.' && !$('#otm-dif'), { m1, m2 });
+  });
+
+  // PPA (sem irmão na A1 e na A1 mini; pede bico de aço endurecido e impressora fechada): a cópia não sai com ele como está (revisão de 02/12/2026)
+  await tenta([N42.p2sPPA], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+    otmComecar(projeto42({ maquina: 'P2S', filamento: 'Bambu PPA-CF @BBL P2S', tipo: 'PPA-CF', arquivo: 'p2s-ppa42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    const q1 = otmLista(copia42('A1').perguntas)[0] || {}, q2 = otmLista(copia42('A1mini').perguntas)[0] || {};
+    const pergunta = txt42('#otm-copia-A1 .otm-pergunta'), chips = $$('#otm-copia-A1 .otm-pergunta .otm-chip').map(b => b.textContent.trim());
+    ok(N42.p2sPPA, copia42('A1').estado === 'pergunta' && copia42('A1mini').estado === 'pergunta' && q1.id === 'filamento-A1-1' && q2.id === 'filamento-A1mini-1' &&
+      /^O filamento 1 \("Bambu PPA-CF @BBL P2S"\) é PPA: pede bico de aço endurecido e impressora fechada, e a A1 \(aberta, com bico de aço inox\) não tem perfil para ele\. A cópia A1 não sai com esse filamento\./.test(pergunta) &&
+      chips.length >= 1 && !chips.some(t => /^Manter/.test(t)) && chips[chips.length - 1] === 'Não gerar a cópia A1' && !otmLista(q2.opcoes).some(o => o.valor === 'manter') &&
+      /é PPA: .* a A1 mini \(aberta, com bico de aço inox\)/.test(q2.texto || ''), { pergunta, chips, q2: q2.texto });
+  });
+
+  // nomes vindos do 3MF da P2S nunca viram HTML (o cartão, a pergunta, os riscos e os avisos das cópias passam por esc())
+  await tenta([N42.p2sTexto], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+    const h = n => '<img src=x data-p2s42="' + n + '">';
+    otmComecar(projeto42({ maquina: 'P2S', filamento: 'Meu PLA ' + h(1), nome: 'Peça ' + h(2), titulo: 'Título ' + h(3), processo: 'Meu processo ' + h(4), arquivo: 'p2s-texto42.3mf' }), { tipo: 'arquivo' });
+    await fim42();
+    $$('#main details').forEach(d => { d.open = true; });
+    await pausa(60);
+    const cartao = txt42('#otm-cartao'), copias = txt42('#otm-copia-A1') + ' ' + txt42('#otm-copia-A1mini');
+    ok(N42.p2sTexto, (otmAtual.analise || {}).maquina === 'P2S' && !$$('#main [data-p2s42]').length && cartao.includes('Meu PLA <img src=x data-p2s42="1">') &&
+      cartao.includes('Título <img src=x data-p2s42="3">') && cartao.includes('Meu processo <img src=x data-p2s42="4">') && copias.includes('Meu processo <img src=x data-p2s42="4">'),
+      { injetados: $$('#main [data-p2s42]').length, cartao: cartao.slice(0, 400), copias: copias.slice(0, 400) });
+  });
+
+  // o original da P2S contra a cópia de REFERÊNCIA A1 (só o perfil da máquina, sem a receita): compara, e a frase diz que a diferença é só a da máquina
+  await tenta([N42.p2sReferencia], async () => {
+    limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('comparar'); await pausa(80);
+    otmCompLer(0, fatiado42({ nome: 'p2s42.gcode.3mf', maquina: 'P2S', filamento: 'Generic PLA @BBL P2S', placas: [{ segundos: 3600, gramas: 27.3 }] }));
+    otmCompLer(1, fatiado42({ nome: 'p2s42-A1-0.4-referencia-20261202-1600.gcode.3mf', placas: [{ segundos: 3900, gramas: 27.5 }] }));
+    await fimComp42();
+    const rotulo = txt42('#otm-dif-maquinas'), dif = txt42('#otm-dif');
+    ok(N42.p2sReferencia, !$('#otm-nao-compara') && rotulo === 'Máquinas diferentes: original na P2S (o 1º), cópia na A1 (o 2º).' &&
+      /a cópia é a de referência \(sem a receita de economia\): a diferença é só a da troca de máquina\./.test(dif) && !/junta a troca de máquina e a receita/.test(dif),
+      { rotulo, dif: dif.slice(0, 400) });
   });
 
   // limpeza: o produto, os arquivos e as regras de antes da seção

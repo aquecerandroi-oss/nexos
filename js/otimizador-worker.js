@@ -2093,8 +2093,9 @@
    otmAnalisar(bytes, opcoes) -> Promise
      opcoes: { nome, celular, ensinados ({ A1, A1mini }, só para o aviso "ensine de novo"), quando (Date, para os
                nomes de saída), aoProgresso(etapa, fracao) }
-     { ok, tipo: 'projeto' | 'projeto-com-gcode' | 'fatiado', nome, tamanho, sha256, maquina ('A1' | 'A1mini' | ''),
-       suportada (A1 ou A1 mini com bico 0,4), motivo (quando não é), cartao (ver montarCartao), nomes: { A1, A1mini },
+     { ok, tipo: 'projeto' | 'projeto-com-gcode' | 'fatiado', nome, tamanho, sha256, maquina ('A1' | 'A1mini' | 'P2S' | ''),
+       suportada (A1, A1 mini ou P2S com bico 0,4; a P2S só como origem: as cópias saem para a A1 e a A1 mini), motivo (quando
+       não é), cartao (ver montarCartao), nomes: { A1, A1mini },
        avisos, ofertas, desenho (ver montarDesenho: a mesa, as placas com a torre de purga e as peças com caixa,
        contorno e folgas, em mm) }. 'fatiado' vem só com mensagem, nome, tamanho e sha256 (vai para a aba Comparar).
    otmGerar(bytes, escolhas, ensinados, regras) -> Promise
@@ -2125,8 +2126,11 @@
      máquina), 'material-<máquina>-<posição>' (o material pedido é de outro tipo que o da peça: TPU, material de
      suporte; 'trocar' | 'manter' | 'naoGerar'), 'material-<máquina>' (material de sistema sem versão para a máquina;
      'manter' | 'naoGerar') e 'mesa-<máquina>' (mesa que a máquina não aceita, ou em que um filamento usado tem
-     temperatura 0 e o Bambu Studio não fatia; 'texturizada' | 'lisa' | 'naoGerar'). Ofertas: { id: 'aplicarEmObjetos',
-     objeto }, { id: 'manterPrimeiraCamada' } e { id: 'camada', valor: 'arquivo' } (escolhas.camada = valor).
+     temperatura 0 e o Bambu Studio não fatia; num projeto da P2S, também PLA não ensinado na Engineering Plate;
+     'texturizada' | 'lisa' | 'naoGerar'). Ofertas: { id: 'aplicarEmObjetos', objeto }, { id: 'manterPrimeiraCamada' } e
+     { id: 'camada', valor: 'arquivo' } (escolhas.camada = valor).
+     Projeto da P2S: processo sem irmão de mesmo nome na A1/A1 mini vira o mais parecido da mesma camada, sem pergunta, com
+     aviso e mudou[].escolhido = true; os valores da P2S dão lugar aos oficiais do irmão ensinado (ficam os ajustes do autor).
    otmEnsinar(bytes, opcoes) -> Promise<{ ok, maquina, perfil, json, avisos }>
      Lê um 3MF salvo pelo Bambu Studio do dono e guarda o perfil completo (impressora, processo e filamentos
      achatados) com a impressão digital. opcoes: { nome, juntarCom (perfil já ensinado da mesma máquina: junta
@@ -2135,7 +2139,7 @@
      Um arquivo fatiado (.gcode.3mf ou projeto salvo depois de fatiar). Lê só o project_settings.config, o slice_info.config e o
      model_settings.config. opcoes: { nome, receita (o copia.receita da cópia que foi fatiada: conferência exata), regras (sem a
      receita e só numa cópia do otimizador pelo nome: conferência pelas regras, com o teto) }.
-     { ok, tipo, nome, tamanho, versao, maquina ('A1' | 'A1mini' | ''), modelo (printer_model), impressora, bico, processo,
+     { ok, tipo, nome, tamanho, versao, maquina ('A1' | 'A1mini' | 'P2S' | ''), modelo (printer_model), impressora, bico, processo,
        placas: [{ indice, pecas, objetos: [{ nome, base }], fora, suporte, segundos, gramas, filamentos: [{ posicao, id (tray_info_idx),
        tipo, cor, gramas, metros, paraPeca, paraSuporte }] }], pecas, fora, suporte, materiais: [{ tipo, id, cor, nome, paraSuporte }],
        chaveMaterial ('PLA GFL99 + ...': o mesmo material = a mesma chave), copia: { ehCopia, maquina, referencia } (pelo nome),
@@ -2169,6 +2173,14 @@
     A1mini: Object.freeze({ id: 'A1mini', rotulo: 'A1 mini', arquivo: 'A1mini', impressora: 'Bambu Lab A1 mini 0.4 nozzle', modelo: 'Bambu Lab A1 mini', mesa: 180, sufixo: '@BBL A1M' }),
   });
   const MAQUINAS = ['A1', 'A1mini'];
+  // P2S (bico 0,4) só como ORIGEM (pedido do dono em 02/12/2026: "a minha no momento é a P2S"): o projeto dela vira as duas
+  // cópias, A1 e A1 mini. Ela não é cópia nem pode ser ensinada (MAQ continua só com as duas de destino).
+  const ORIGENS = Object.freeze({
+    P2S: Object.freeze({ id: 'P2S', rotulo: 'P2S', impressora: 'Bambu Lab P2S 0.4 nozzle', modelo: 'Bambu Lab P2S', mesa: 256, sufixo: '@BBL P2S' }),
+  });
+  const rotuloDe = m => (tem(MAQ, m) ? MAQ[m].rotulo : tem(ORIGENS, m) ? ORIGENS[m].rotulo : '');
+  // Variante de extrusora das cópias: a A1 e a A1 mini só têm a "Direct Drive Standard" (a P2S tem 3; perfis 02.08.00.05)
+  const VARIANTE_PADRAO = 'Direct Drive Standard';
   const outraMaquina = m => (m === 'A1' ? 'A1mini' : 'A1');
   const nomes = s => s.trim().split(/\s+/);
 
@@ -2307,6 +2319,19 @@
   // Conexão com a impressora (endereço, chave, senha): nunca sai do arquivo do dono nem entra no perfil ensinado.
   const CHAVES_CONEXAO = new Set(nomes('host_type print_host printhost_apikey print_host_webui printhost_cafile printhost_port ' +
     'printhost_authorization_type printhost_user printhost_password printhost_ssl_ignore_revoke'));
+  // Chaves novas do Bambu Studio 02.09.02.62 (perfis 02.09.00.89; protótipo P2S), no grupo dos perfis em que aparecem. Sem elas, a
+  // impressora ensinada na 02.09 não levaria estas chaves, e uma lista por variante nova (hotend_cooling_rate_on_rack, 3 na P2S) ficaria
+  // com as posições da P2S na cópia. As que nenhum perfil traz (conformal_*, periodic_modifier*...) ficam fora, como chaves do projeto.
+  for (const k of nomes('ams_nozzle_idx aux_fan_independent_control aux_fan_standard_side default_wipe_tower_pos handle_hotend_as_extruder ' +
+    'hotend_cooling_rate_on_rack sync_auxiliary_fan_to_second_fan')) CHAVES_IMPRESSORA.add(k);
+  for (const k of nomes('initial_layer_infill_line_width prime_tower_acceleration prime_tower_feedrate_factor prime_tower_ironing_speed ' +
+    'prime_tower_line_ironing prime_tower_line_width prime_tower_ramming_line_width prime_tower_side_scrape prime_tower_side_scrape_along_length ' +
+    'prime_tower_side_scrape_face prime_tower_side_scrape_height prime_tower_side_scrape_length prime_tower_side_scrape_point_spacing ' +
+    'prime_tower_side_scrape_speed prime_tower_side_scrape_wall_gap prime_tower_tail_slowdown_volume prime_tower_tail_speed_factor ' +
+    'prime_tower_wipe_distance prime_tower_wipe_speed seam_embedded_headroom')) CHAVES_PROCESSO.add(k);
+  for (const k of nomes('close_optional_fan_first_x_layers effect_plate_temp effect_plate_temp_initial_layer filament_idle_travel_cooling_enabled ' +
+    'filament_pre_heating_enabled filament_prime_tower_speed_factor_curve filament_retract_length_toolchange filament_retract_restart_extra_toolchange ' +
+    'fins_extrude_safe_temp first_x_layer_optional_fan_speed min_temperature_when_ec optional_cooling_fan_speed optional_fan_full_speed_layer')) CHAVES_FILAMENTO.add(k);
   // Por posição de filamento, fora do grupo, mas que acompanham o perfil (a cor fica sempre a do arquivo)
   const FILAMENTO_POSICAO = new Set(['filament_ids']);
   // Chaves que mudam entre irmãos @BBL A1 e @BBL A1M (perfis 02.08.00.05; os valores vêm do que o dono ensina)
@@ -2326,11 +2351,13 @@
     'Generic PLA', 'Generic PP', 'Generic PE-CF', 'Generic PE', 'Generic PHA', 'Generic EVA', 'Bambu Support W', 'Bambu Support For PLA',
     'Bambu PVA', 'Bambu Support For PLA/PETG', 'Generic BVOH', 'Generic HIPS', 'Generic PVA', 'Bambu TPU 95A HF', 'Bambu TPU 95A',
     'Bambu TPU for AMS', 'Bambu TPU 90A', 'Generic TPU for AMS', 'Generic TPU',
+    'Bambu PLA Palette @BBL A1 0.4 nozzle',   // P2S: novo nos perfis 02.09.00.89 (GFA20)
   ].map(n => (/@BBL /.test(n) ? n : n + ' @BBL A1'));
   const FILAMENTO_EXCECOES = {
     'Bambu PETG Basic @BBL A1': 'Bambu PETG Basic @BBL A1M 0.4 nozzle',
     'Bambu PETG Matte @BBL A1': 'Bambu PETG Matte @BBL A1M 0.4 nozzle',
     'Bambu PETG-CF @BBL A1 0.4 nozzle': 'Bambu PETG-CF @BBL A1M 0.4 nozzle',
+    'Bambu PLA Palette @BBL A1 0.4 nozzle': 'Bambu PLA Palette @BBL A1M 0.4 nozzle',
   };
   // Filamentos oficiais só da A1, sem versão para a A1 mini (incompatibilidade real: a página pergunta)
   const FILAMENTOS_SO_A1 = new Set([
@@ -2346,6 +2373,46 @@
     A1_PARA_MINI.set(n, m);
     MINI_PARA_A1.set(m, n);
   }
+  /* P2S como origem (estudo P2S, perfis 02.08.00.05 e 02.09.00.89; só nomes). Processo: o irmão de mesmo nome base na A1 e na
+     A1 mini; sem irmão de mesmo nome, os da mesma camada, do mais parecido para o menos (chaves que diferem): a página usa o
+     primeiro e avisa (sem pergunta: decisão do dono, um clique a menos). O primeiro da lista igual ao nome base = irmão de
+     mesmo nome. */
+  const PROCESSOS_P2S = Object.freeze({
+    '0.08mm High Quality': ['0.08mm High Quality'], '0.12mm High Quality': ['0.12mm High Quality'], '0.16mm High Quality': ['0.16mm High Quality'],
+    '0.20mm Standard': ['0.20mm Standard'], '0.16mm Standard': ['0.16mm Optimal', '0.16mm High Quality'],
+    '0.20mm High Quality': ['0.20mm Standard', '0.20mm Strength'], '0.24mm Standard': ['0.24mm Draft'],
+  });
+  // Chaves de processo que mudam entre a P2S e o irmão da A1/A1 mini nos 7 pares, nos perfis 02.08.00.05 e 02.09.00.89 (os valores
+  // vêm do processo ensinado)
+  const PROCESSO_MUDA_P2S = nomes('elefant_foot_compensation monotonic_travel_into_wall prime_tower_flat_ironing smooth_coefficient travel_speed ' +
+    'prime_tower_brim_width prime_tower_width default_acceleration overhang_1_4_speed overhang_2_4_speed overhang_3_4_speed overhang_4_4_speed ' +
+    'internal_solid_infill_speed outer_wall_acceleration sparse_infill_speed inner_wall_speed outer_wall_speed sparse_infill_pattern ' +
+    'top_color_penetration_layers top_surface_speed gap_infill_speed enable_arc_fitting');
+  // Filamentos da P2S 0.4 com irmão na A1 (72 de 75 nos perfis 02.09.00.89; 71 de 74 nos 02.08.00.05; mesmo filament_id): o nome é "<base> @BBL P2S" ou, nos 14 de
+  // FILAMENTOS_P2S_04, "<base> @BBL P2S 0.4 nozzle". O irmão da A1 é o nome A1 do motor de mesma base; o da A1 mini, o irmão A1M
+  // desse (os 25 só da A1 não têm). Os 3 PPA não têm irmão em nenhuma das duas.
+  const FILAMENTOS_P2S_BASE = [
+    'Bambu PLA Basic', 'Bambu PLA Matte', 'Bambu PLA Metal', 'Bambu PLA Silk', 'Bambu PLA Silk+', 'Bambu PLA Marble', 'Bambu PLA Sparkle',
+    'Bambu PLA Tough', 'Bambu PLA Tough+', 'Bambu PLA Aero', 'Bambu PLA Glow', 'Bambu PLA Dynamic', 'Bambu PLA Galaxy', 'Bambu PLA Wood',
+    'Bambu PLA Translucent', 'Bambu PLA Lite', 'Bambu PLA Pure', 'Bambu PLA-CF', 'Bambu ABS', 'Bambu ASA', 'Bambu ASA-Aero', 'Bambu ABS-GF',
+    'Bambu ASA-CF', 'Generic ASA', 'Generic ABS', 'Bambu PC', 'Bambu PC FR', 'Generic PC', 'Bambu PETG Basic', 'Bambu PETG Translucent',
+    'Bambu PETG HF', 'Bambu PETG Matte', 'Bambu PETG-CF', 'Generic PETG HF', 'Generic PCTG', 'Generic PETG-CF', 'Generic PETG',
+    'Generic PLA High Speed', 'Generic PLA Silk', 'Generic PLA-CF', 'Generic PLA', 'Bambu PA-CF', 'Bambu PAHT-CF', 'Bambu PA6-CF', 'Bambu PA6-GF',
+    'Generic PA-CF', 'Generic PA', 'Generic PP-GF', 'Generic PP-CF', 'Generic PP', 'Generic PE-CF', 'Generic PE', 'Generic PHA', 'Generic EVA',
+    'Bambu Support W', 'Bambu Support G', 'Bambu Support For PLA', 'Bambu Support For PA/PET', 'Bambu PVA', 'Bambu Support For PLA/PETG',
+    'Bambu Support for ABS', 'Generic BVOH', 'Generic HIPS', 'Generic PVA', 'Bambu PET-CF', 'Bambu TPU 95A HF', 'Bambu TPU 95A', 'Bambu TPU for AMS',
+    'Bambu TPU 90A', 'Generic TPU for AMS', 'Generic TPU', 'Bambu PLA Palette',
+  ];
+  const FILAMENTOS_P2S_04 = new Set(['Bambu PLA Translucent', 'Bambu PLA Lite', 'Bambu PLA Pure', 'Bambu PLA-CF', 'Bambu ASA', 'Bambu ASA-CF', 'Bambu PC',
+    'Bambu PC FR', 'Bambu PETG Basic', 'Bambu PETG Translucent', 'Bambu PETG HF', 'Bambu PETG Matte', 'Bambu PETG-CF', 'Generic PETG HF']);
+  const FILAMENTOS_SO_P2S = new Set(['Bambu PPA-CF @BBL P2S', 'Generic PPA-GF @BBL P2S', 'Generic PPA-CF @BBL P2S']);
+  const IDS_SO_P2S = new Set(nomes('GFN06 GFN96 GFN97'));
+  const A1_POR_BASE = new Map([...FILAMENTOS_A1, ...FILAMENTOS_SO_A1].map(n => [n.replace(/ @BBL A1( 0\.4 nozzle)?$/, ''), n]));
+  const P2S_PARA_A1 = new Map(FILAMENTOS_P2S_BASE.filter(b => A1_POR_BASE.has(b))
+    .map(b => [b + ' @BBL P2S' + (FILAMENTOS_P2S_04.has(b) ? ' 0.4 nozzle' : ''), A1_POR_BASE.get(b)]));
+  // Na troca da P2S, estes ficam como no arquivo (identidade e cor do material), também com o irmão ensinado
+  const FILAMENTO_IDENTIDADE = new Set(['filament_colour', 'filament_settings_id', 'filament_ids']);
+  const PROCESSO_IDENTIDADE = new Set(['print_settings_id', 'print_compatible_printers']);
   // Mesas: a A1 mini não aceita Cool Plate nem Engineering Plate (machine/Bambu Lab A1 mini.json, not_support_bed_type)
   const MESA_RUIM_MINI = /^(cool plate|engineering plate|cool_plate|eng_plate)$/i;
   const MESA_NOME = { cool_plate: 'Cool Plate', eng_plate: 'Engineering Plate', hot_plate: 'High Temp Plate', textured_plate: 'Textured PEI Plate', supertack_plate: 'Supertack Plate' };
@@ -2453,7 +2520,7 @@
     semConfig: 'Este .3mf não traz a configuração do projeto. Salve o projeto de novo no Bambu Studio e envie outra vez.',
     semFilamentos: 'A configuração do projeto não diz quais filamentos usa. Salve o projeto de novo no Bambu Studio e envie outra vez.',
     outraImpressora: (modelo, bico) => 'Este projeto é para ' + (modelo ? 'a ' + modelo : 'outra impressora') + (bico ? ' com bico de ' + numBR(bico) + ' mm' : '') +
-      '. Por enquanto a página só otimiza projetos da A1 ou da A1 mini com bico de 0,4 mm. No Bambu Studio, troque a impressora para ' +
+      '. Por enquanto a página só otimiza projetos da A1, da A1 mini ou da P2S com bico de 0,4 mm. No Bambu Studio, troque a impressora para ' +
       '"Bambu Lab A1 0.4 nozzle" ou "Bambu Lab A1 mini 0.4 nozzle", salve o projeto e envie de novo.',
     ensinarFatiado: 'Para ensinar a máquina, envie o projeto (.3mf) salvo pelo Bambu Studio, não o arquivo fatiado.',
     ensinarNaoOficial: nome => 'A impressora deste projeto é "' + nome + '". Para ensinar, use a impressora oficial "Bambu Lab A1 0.4 nozzle" ou ' +
@@ -2538,7 +2605,7 @@
     opcaoManter: 'Manter como está (o Bambu Studio pode trocar ao abrir)',
     opcaoNaoGerar: m => 'Não gerar a cópia ' + m,
     perguntaMesa: mesa => 'A mesa do arquivo é a ' + mesa + ', que a A1 mini não aceita. Qual mesa usar na cópia A1 mini?',
-    opcaoTexturizada: 'Textured PEI (a padrão da A1 mini)',
+    opcaoTexturizada: 'Textured PEI (a padrão da A1 e da A1 mini)',
     opcaoLisa: 'Smooth PEI (High Temp Plate)',
     mudouMesa: (antes, depois, temp) => 'Mesa: ' + antes + ' → ' + depois + '.' + (temp ? ' Passa a valer a temperatura de mesa ' + temp + '.' : ''),
     semCopiaEscolha: m => 'Você escolheu não gerar a cópia ' + m + '.',
@@ -2609,6 +2676,40 @@
       '(empenamento, excesso de material e peças soltas também batem).',
     referencia: 'Cópia de referência: só o perfil da máquina, sem a receita de economia (para comparar no Bambu Studio).',
     avisoLicenca: 'Confira se a licença permite vender a peça impressa (não é parecer jurídico).',
+  });
+  // P2S como origem (protótipo P2S, 02/12/2026)
+  Object.assign(ROTULOS, {
+    travel_speed: 'Velocidade de deslocamento', outer_wall_acceleration: 'Aceleração da parede externa', outer_wall_speed: 'Velocidade da parede externa',
+    inner_wall_speed: 'Velocidade da parede interna', sparse_infill_speed: 'Velocidade do preenchimento', internal_solid_infill_speed: 'Velocidade do preenchimento sólido',
+    top_surface_speed: 'Velocidade do topo', gap_infill_speed: 'Velocidade das frestas', overhang_1_4_speed: 'Velocidade nos balanços até 1/4',
+    overhang_2_4_speed: 'Velocidade nos balanços até 2/4', overhang_3_4_speed: 'Velocidade nos balanços até 3/4', overhang_4_4_speed: 'Velocidade nos balanços até 4/4',
+    prime_tower_width: 'Largura da torre de purga', prime_tower_brim_width: 'Brim da torre de purga', prime_tower_flat_ironing: 'Alisamento da torre de purga',
+    smooth_coefficient: 'Suavização das mudanças de velocidade', monotonic_travel_into_wall: 'Ângulo de entrada na parede',
+    top_color_penetration_layers: 'Camadas de cor no topo', enable_arc_fitting: 'Arcos no G-code',
+  });
+  const rotulosChaves = ks => listaBR(ks.slice(0, 6).map(k => rotulo(k).toLowerCase())) + (ks.length > 6 ? ' e outras' : '');
+  Object.assign(OTM_MSG, {
+    variantesDesconhecidas: 'Os filamentos deste projeto têm variantes de bico num formato que o motor não conhece. Salve o projeto de novo no Bambu Studio.',
+    variantePadrao: v => 'O projeto estava com o bico "' + v + '" da P2S; as cópias levam os valores do bico padrão (Standard), o único da A1 e da A1 mini.',
+    processoEscolhidoP2S: (nome, escolhido, m, outras) => 'O processo "' + nome + '" não tem irmão de mesmo nome na ' + m + ': a página escolheu o ' + escolhido +
+      ', o mais parecido da mesma camada' + (outras.length ? ' (outra opção, para trocar no Bambu Studio: ' + listaBR(outras) + ')' : '') + '. A camada da receita vale do mesmo jeito.',
+    mudouProcessoEscolhido: (antes, depois) => 'Processo: ' + antes + ' → ' + depois + ' (escolhido pela página: o mais parecido da mesma camada, porque não há irmão de mesmo nome).',
+    perguntaMesaP2S: (mesa, p, nome, m) => 'A mesa do arquivo é a ' + mesa + ' e o filamento ' + p + ' ("' + nome + '") não foi ensinado: o Bambu Studio usa a temperatura ' +
+      'oficial da ' + m + ' ao abrir, e nos perfis 02.08 o PLA da ' + m + ' não tem temperatura para essa mesa (o Bambu Studio não fatia). Qual mesa usar na cópia ' + m + '?',
+    tempOficialAoAbrir: m => 'oficial da ' + m + ' para o filamento, que o Bambu Studio põe ao abrir (o filamento não foi ensinado)',
+    mudouOficiaisProcessoP2S: (nome, q, ks) => 'Processo: ' + q + (q === 1 ? ' valor da P2S trocado' : ' valores da P2S trocados') + ' pelos oficiais do ' + nome +
+      ' (processo ensinado): ' + rotulosChaves(ks) + '.',
+    processoOficiaisP2S: (nome, m, ks) => 'O processo ' + nome + ' não foi ensinado: ' + rotulosChaves(ks) + ' ficaram como na P2S, sem marcar, e o Bambu ' +
+      'Studio usa os oficiais da ' + m + ' ao abrir (a linha de comando fatia com os da P2S). Para gravar os oficiais, ensine um projeto com esse processo.',
+    processoAutorP2S: itens => 'Ficaram os ajustes do autor no processo (feitos na P2S): ' + itens.join('; ') + '.',
+    perguntaFilamentoPPA: (p, nome, m) => 'O filamento ' + p + ' ("' + nome + '") é PPA: pede bico de aço endurecido e impressora fechada, e a ' + m +
+      ' (aberta, com bico de aço inox) não tem perfil para ele. A cópia ' + m + ' não sai com esse filamento. O que fazer na cópia ' + m + '?',
+    mudouFilamentoP2S: (qual, antes, depois, usuario) => qual + ': ' + (usuario ? 'o pai passou de ' : '') + antes + ' → ' + depois +
+      ' (mesmo material; ficam os ajustes do autor e o resto passa a ser o oficial da máquina).',
+    filamentoOficiaisP2S: (qual, nome, q) => qual + ': ' + q + (q === 1 ? ' valor da P2S trocado' : ' valores da P2S trocados') + ' pelos oficiais do ' + nome +
+      ' (perfil ensinado), como temperaturas de mesa e ventilação.',
+    filamentoSemOficialP2S: (qual, nome, m) => qual + ': o ' + nome + ' não foi ensinado; os valores da P2S (temperaturas de mesa, ventilação e outros) ' +
+      'ficaram no arquivo sem marcar e o Bambu Studio usa os oficiais da ' + m + ' ao abrir. Para gravar os oficiais, ensine um projeto com esse filamento.',
   });
 
   /* ======================================================================================================
@@ -2818,8 +2919,8 @@
      ====================================================================================================== */
   function maquinaDoConfig(c) {
     const modelo = texto(c.printer_model), nome = texto(c.printer_settings_id), bico = texto(c.nozzle_diameter);
-    let maquina = modelo === MAQ.A1.modelo ? 'A1' : modelo === MAQ.A1mini.modelo ? 'A1mini' : '';
-    if (!maquina && !modelo) maquina = /^Bambu Lab A1 mini\b/.test(nome) ? 'A1mini' : /^Bambu Lab A1\b/.test(nome) ? 'A1' : '';
+    let maquina = modelo === MAQ.A1.modelo ? 'A1' : modelo === MAQ.A1mini.modelo ? 'A1mini' : modelo === ORIGENS.P2S.modelo ? 'P2S' : '';
+    if (!maquina && !modelo) maquina = /^Bambu Lab A1 mini\b/.test(nome) ? 'A1mini' : /^Bambu Lab A1\b/.test(nome) ? 'A1' : /^Bambu Lab P2S\b/.test(nome) ? 'P2S' : '';
     const bicoOk = Math.abs(numero(bico) - 0.4) < 1e-6;
     return { maquina: maquina && bicoOk ? maquina : '', modelo: modelo || nome, bico, suportada: !!(maquina && bicoOk) };
   }
@@ -2832,6 +2933,7 @@
      mas o motor não conhece; { semPai } perfil do projeto, sem pai de sistema */
   function filamentoIrmao(nome, id, origem, destino) {
     const n = String(nome || '');
+    if (origem === 'P2S') return filamentoIrmaoP2S(n, id, destino);
     if (origem === destino) return { nome: n, mesmo: true };
     const ida = destino === 'A1mini' ? A1_PARA_MINI : MINI_PARA_A1, volta = destino === 'A1mini' ? MINI_PARA_A1 : A1_PARA_MINI;
     if (ida.has(n)) return { nome: ida.get(n) };
@@ -2839,6 +2941,78 @@
     if (destino === 'A1mini' && (FILAMENTOS_SO_A1.has(n) || IDS_SO_A1.has(String(id || '')))) return { semIrmao: true };
     if (/@BBL A1M?( 0\.4 nozzle)?$/.test(n)) return { desconhecido: true };
     return { semPai: true };
+  }
+  /* Irmão de um filamento da P2S (mesmo filament_id): na A1 pela tabela de nomes, na A1 mini o irmão A1M do da A1. Um nome da A1
+     ou da A1 mini num projeto da P2S (a impressora foi trocada sem trocar o filamento) segue como na troca A1 <-> A1 mini. */
+  function filamentoIrmaoP2S(n, id, destino) {
+    if (P2S_PARA_A1.has(n)) {
+      const a1 = P2S_PARA_A1.get(n);
+      if (destino === 'A1') return { nome: a1 };
+      return A1_PARA_MINI.has(a1) ? { nome: A1_PARA_MINI.get(a1) } : { semIrmao: true };
+    }
+    // PPA (só nas máquinas fechadas com bico de aço endurecido): sem irmão, e a cópia não sai com ele como está (ppa: sem "manter")
+    if (FILAMENTOS_SO_P2S.has(n) || IDS_SO_P2S.has(String(id || ''))) return { semIrmao: true, ppa: true };
+    if (A1_PARA_MINI.has(n) || FILAMENTOS_SO_A1.has(n)) return filamentoIrmao(n, id, 'A1', destino);
+    if (MINI_PARA_A1.has(n)) return filamentoIrmao(n, id, 'A1mini', destino);
+    if (/@BBL (P2S|A1M?)( 0\.\d nozzle)?$/.test(n)) return { desconhecido: true };
+    return { semPai: true };
+  }
+  /* Variantes de extrusora (Bambu Studio 2.x). A P2S tem 3 ("Direct Drive Standard", "... High Flow" e "... E3D High Flow") e o
+     projeto guarda uma posição por variante nas chaves que variam: processo (o tamanho de print_extruder_variant), filamento
+     (filament_extruder_variant e filament_self_index: uma posição por filamento e variante) e impressora (printer_extruder_variant;
+     os limites de movimento com 2 por variante). A A1 e a A1 mini só têm a "Direct Drive Standard": a cópia leva só a posição dela
+     (o bico das duas é o padrão). Muda c no lugar; devolve { chaves, avisos }. Sem variantes a mais, não muda nada. */
+  const GEOMETRIA_IMPRESSORA = new Set(['printable_area', 'bed_exclude_area', 'bed_heat_soak_area', 'wrapping_exclude_area', 'head_wrap_detect_zone',
+    'extruder_printable_area', 'extruder_printable_height', 'upward_compatible_machine', 'thumbnail_size', 'extruder_variant_list', 'default_filament_profile',
+    'bed_custom_texture', 'bed_custom_model']);
+  function colapsarVariantes(c, n) {
+    const chaves = [], avisos = [];
+    const lista = k => (Array.isArray(c[k]) ? c[k] : null);
+    const posicao = vs => { const i = vs.indexOf(VARIANTE_PADRAO); return i >= 0 ? i : 0; };
+    const pv = lista('print_extruder_variant');
+    if (pv && pv.length > 1) {
+      const i = posicao(pv), L = pv.length;
+      for (const k of Object.keys(c)) if (CHAVES_PROCESSO.has(k) && Array.isArray(c[k]) && c[k].length === L) { c[k] = [c[k][i]]; chaves.push(k); }
+    }
+    const iv = lista('printer_extruder_variant');
+    if (iv && iv.length > 1) {
+      const i = posicao(iv), L = iv.length;
+      for (const k of Object.keys(c)) {
+        if (!CHAVES_IMPRESSORA.has(k) || GEOMETRIA_IMPRESSORA.has(k) || !Array.isArray(c[k])) continue;
+        if (c[k].length === L) { c[k] = [c[k][i]]; chaves.push(k); } else if (c[k].length === 2 * L && /^machine_(max|min)_/.test(k)) { c[k] = c[k].slice(2 * i, 2 * i + 2); chaves.push(k); }
+      }
+    }
+    const fv = lista('filament_extruder_variant'), fs = lista('filament_self_index');
+    if (fv && fv.length > n) {
+      if (!fs || fs.length !== fv.length) throw falha(OTM_MSG.variantesDesconhecidas);
+      const escolha = [];
+      for (let f = 1; f <= n; f++) {
+        let j = -1;
+        for (let x = 0; x < fs.length; x++) {
+          if (String(fs[x]).trim() !== String(f)) continue;
+          if (j < 0) j = x;
+          if (String(fv[x]) === VARIANTE_PADRAO) { j = x; break; }
+        }
+        if (j < 0) throw falha(OTM_MSG.variantesDesconhecidas);
+        escolha.push(j);
+      }
+      const L = fv.length;
+      for (const k of Object.keys(c)) {
+        if (!(CHAVES_FILAMENTO.has(k) || k === 'filament_self_index') || !Array.isArray(c[k]) || c[k].length !== L) continue;
+        // a secagem no AMS e na câmara (filament_dev_*) tem várias posições por filamento que não são variantes (na interface, 2 ou 4
+        // por filamento; no ABS da 02.09, 3): 3 por filamento ali seria coincidência, não variante
+        if (/^filament_dev_/.test(k)) continue;
+        const v = c[k];
+        c[k] = escolha.map(j => v[j]);
+        chaves.push(k);
+      }
+    }
+    const vol = lista('nozzle_volume_type');
+    if (chaves.length && vol && vol.some(v => String(v) !== 'Standard')) {
+      avisos.push(OTM_MSG.variantePadrao(vol.join(', ')));
+      c.nozzle_volume_type = vol.map(() => 'Standard');
+    }
+    return { chaves, avisos };
   }
 
   /* ======================================================================================================
@@ -3275,8 +3449,46 @@
     }
     dif[n + 1] = new Set();
 
+    if (info.variantes && info.variantes.avisos.length) plano.avisos.push(...info.variantes.avisos);
+
     // 2) Processo (posição 0): na troca de máquina, o irmão com os valores oficiais que mudam (salvo se o autor mudou)
-    if (trocouMaquina) {
+    if (origem === 'P2S') {
+      // Da P2S: o irmão de mesmo nome ou, sem ele, o mais parecido da mesma camada, escolhido pela página e avisado no relatório
+      // (decisão do dono em 02/12/2026: sem pergunta, um clique a menos). Os valores: ficam os ajustes do autor (marcados) e o resto
+      // passa a ser o oficial do irmão. Com o processo ensinado, os oficiais vão para o arquivo; sem ele, ficam os da P2S sem marcar
+      // e o Bambu Studio troca pelos oficiais ao abrir. Nada novo é marcado.
+      const pai = ig ? ig[0] : '', nomeProc = texto(c.print_settings_id), ref0 = pai || nomeProc;
+      const mp = /^(.*) @BBL P2S$/.exec(ref0), op = mp && tem(PROCESSOS_P2S, mp[1]) ? PROCESSOS_P2S[mp[1]] : null;
+      if (!op) plano.riscos.push(OTM_MSG.processoSemIrmao(ref0, M.rotulo));
+      else {
+        const escolhido = op[0] + ' ' + M.sufixo, mesmoNome = op[0] === mp[1];
+        if (!mesmoNome) plano.avisos.push(OTM_MSG.processoEscolhidoP2S(ref0, escolhido, M.rotulo, op.slice(1).map(b => b + ' ' + M.sufixo)));
+        // escolhido: a página destaca a troca feita sem irmão de mesmo nome (o mais parecido, escolhido sozinho)
+        if (pai) { ig[0] = escolhido; plano.mudou.push({ chave: 'inherits_group', antes: pai, depois: escolhido, escolhido: !mesmoNome, texto: OTM_MSG.mudouProcessoPai(nomeProc, pai, escolhido) }); }
+        else {
+          c.print_settings_id = escolhido;
+          plano.mudou.push({ chave: 'print_settings_id', antes: nomeProc, depois: escolhido, escolhido: !mesmoNome,
+            texto: mesmoNome ? OTM_MSG.mudouProcesso(nomeProc, escolhido, M.rotulo) : OTM_MSG.mudouProcessoEscolhido(nomeProc, escolhido) });
+        }
+        const pe = eD.processos.find(p => p.nome === escolhido && !p.pai);
+        if (pe) {
+          const trocadas = [];
+          for (const k of Object.keys(pe.valores)) {
+            if (!CHAVES_PROCESSO.has(k) || PROCESSO_IDENTIDADE.has(k) || difOriginal[0].has(k) || !tem(c, k)) continue;
+            const antes = c[k], valor = pe.valores[k];
+            const depois = Array.isArray(antes) && !Array.isArray(valor) ? antes.map(() => valor) : clonarValor(valor);
+            if (!igual(antes, depois)) { c[k] = depois; trocadas.push(k); }
+          }
+          if (trocadas.length) plano.mudou.push({ chave: 'processo', antes: ref0, depois: escolhido, chaves: trocadas.sort(), texto: OTM_MSG.mudouOficiaisProcessoP2S(escolhido, trocadas.length, trocadas) });
+        } else {
+          const ficaram = PROCESSO_MUDA_P2S.filter(k => tem(c, k) && !difOriginal[0].has(k));
+          if (ficaram.length) plano.avisos.push(OTM_MSG.processoOficiaisP2S(escolhido, M.rotulo, ficaram));
+        }
+        const doAutor = [...difOriginal[0]].filter(k => PROCESSO_MUDA_P2S.includes(k)).sort();
+        if (doAutor.length) plano.avisos.push(OTM_MSG.processoAutorP2S(doAutor.map(k => rotulo(k) + ' ' + valorBR(c[k]))));
+      }
+      if (tem(c, 'print_compatible_printers')) c.print_compatible_printers = Array.isArray(c.print_compatible_printers) ? [M.impressora] : M.impressora;
+    } else if (trocouMaquina) {
       const pai = ig ? ig[0] : '', nomeProc = texto(c.print_settings_id);
       let ref = '';
       const irm = processoIrmao(pai || nomeProc, destino);
@@ -3348,7 +3560,8 @@
 
     // 3) Filamentos (posições 1..n): na troca de máquina, o nome do irmão; os valores do arquivo ficam e as chaves que
     //    diferem do pai novo entram na lista. Sem irmão (ou desconhecido) numa posição usada: pergunta.
-    const gTroca = agrupar(), gDif = agrupar(), gSemOficial = agrupar();
+    const gTroca = agrupar(), gDif = agrupar(), gSemOficial = agrupar(), gOficiaisP2S = agrupar();
+    const semOficialP2S = new Set();   // da P2S, posições sem o perfil ensinado do irmão (ficaram as temperaturas da P2S; passo 5)
     if (trocouMaquina) {
       for (let i = 0; i < n; i++) {
         if (substituir.has(i)) continue;   // o material pedido entra nesta posição (passo 4)
@@ -3360,16 +3573,36 @@
         if (irm.semIrmao || irm.desconhecido) {
           if (!usadas[i]) { plano.avisos.push(OTM_MSG.filamentoSemIrmaoNaoUsado(i + 1, ref, M.rotulo)); continue; }
           const idp = idPergunta('filamento', destino, i), r = respostas[idp];
+          // PPA de um projeto da P2S: a A1 e a A1 mini não imprimem PPA (bico de aço inox, impressora aberta): sem "manter", com o motivo
+          const ppa = !!irm.ppa;
           const opcoes = (eD ? eD.filamentos.map(f => ({ valor: 'ensinado:' + f.nome, rotulo: OTM_MSG.opcaoUsar(f.nome) })) : [])
-            .concat([{ valor: 'manter', rotulo: OTM_MSG.opcaoManter }, { valor: 'naoGerar', rotulo: OTM_MSG.opcaoNaoGerar(M.rotulo) }]);
-          if (r === 'manter') { plano.riscos.push(OTM_MSG.filamentoMantido(i + 1, ref, M.rotulo)); continue; }
+            .concat(ppa ? [] : [{ valor: 'manter', rotulo: OTM_MSG.opcaoManter }]).concat([{ valor: 'naoGerar', rotulo: OTM_MSG.opcaoNaoGerar(M.rotulo) }]);
+          if (r === 'manter' && !ppa) { plano.riscos.push(OTM_MSG.filamentoMantido(i + 1, ref, M.rotulo)); continue; }
           if (r === 'naoGerar') { plano.estado = 'semCopia'; plano.motivo = OTM_MSG.semCopiaEscolha(M.rotulo); return plano; }
           const escolhido = typeof r === 'string' && r.indexOf('ensinado:') === 0 && opcoes.some(o => o.valor === r) ? eD.filamentos.find(f => f.nome === r.slice(9)) : null;
           if (escolhido) { substituir.set(i, materialPronto({ f: escolhido, deOutra: false }, destino, E)); continue; }
-          plano.perguntas.push({ id: idp, maquina: destino, posicao: i + 1, texto: OTM_MSG.perguntaFilamento(i + 1, ref, M.rotulo, !!irm.semIrmao, motivoMesa(c, i, mesaProvavel(c, destino), destino)), opcoes });
+          plano.perguntas.push({ id: idp, maquina: destino, posicao: i + 1, texto: ppa ? OTM_MSG.perguntaFilamentoPPA(i + 1, ref, M.rotulo)
+            : OTM_MSG.perguntaFilamento(i + 1, ref, M.rotulo, !!irm.semIrmao, motivoMesa(c, i, mesaProvavel(c, destino), destino)), opcoes });
           continue;
         }
         if (pai) ig[i + 1] = irm.nome; else c.filament_settings_id[i] = irm.nome;
+        if (origem === 'P2S') {
+          // Da P2S (outra máquina: fechada, com ventoinha auxiliar e outro bico): ficam os ajustes do autor (marcados) e o resto
+          // passa a ser o oficial do irmão. Com o irmão ensinado (ou um filamento do usuário feito dele), os valores oficiais vão
+          // para o arquivo; sem ele, ficam os da P2S sem marcar e o Bambu Studio troca pelos oficiais ao abrir. Nada novo é marcado.
+          const ofP = oficiaisFilamento(irm.nome, destino, E);
+          if (ofP) {
+            let q = 0;
+            for (const k of Object.keys(ofP.valores)) {
+              if (!CHAVES_FILAMENTO.has(k) || FILAMENTO_IDENTIDADE.has(k) || ofP.fora.has(k) || difOriginal[i + 1].has(k)) continue;
+              const v = c[k];
+              if (Array.isArray(v) && v.length === n && String(v[i]) !== String(ofP.valores[k])) { v[i] = String(ofP.valores[k]); q++; }
+            }
+            if (q) gOficiaisP2S.por(irm.nome + '|' + q, i + 1, { nome: irm.nome, q });
+          } else { gSemOficial.por(irm.nome, i + 1, { nome: irm.nome }); semOficialP2S.add(i); }
+          gTroca.por((pai ? 'pai|' : 'nome|') + ref + '|' + irm.nome, i + 1, { chave: pai ? 'inherits_group' : 'filament_settings_id', antes: ref, depois: irm.nome, usuario: !!pai });
+          continue;
+        }
         const of = oficiaisFilamento(irm.nome, destino, E), detalhes = [];
         for (const k of FILAMENTO_MUDA_IRMAOS) {
           if (eGcode(k) || !Array.isArray(c[k]) || c[k].length !== n) continue;
@@ -3382,11 +3615,14 @@
         if (detalhes.length) gDif.por(detalhes.join('; '), i + 1, { detalhes });
         else if (!of) gSemOficial.por(irm.nome, i + 1, { nome: irm.nome });
       }
+      const p2s = origem === 'P2S';
       for (const g of gTroca.grupos()) {
-        plano.mudou.push({ chave: g.chave, posicoes: g.posicoes, antes: g.antes, depois: g.depois, texto: OTM_MSG.mudouFilamento(rotuloFilamentos(g.posicoes), g.antes, g.depois, g.usuario) });
+        plano.mudou.push({ chave: g.chave, posicoes: g.posicoes, antes: g.antes, depois: g.depois,
+          texto: (p2s ? OTM_MSG.mudouFilamentoP2S : OTM_MSG.mudouFilamento)(rotuloFilamentos(g.posicoes), g.antes, g.depois, g.usuario) });
       }
+      for (const g of gOficiaisP2S.grupos()) plano.mudou.push({ chave: 'filamento', posicoes: g.posicoes, depois: g.nome, texto: OTM_MSG.filamentoOficiaisP2S(rotuloFilamentos(g.posicoes), g.nome, g.q) });
       for (const g of gDif.grupos()) plano.avisos.push(OTM_MSG.filamentoDiferencas(rotuloFilamentos(g.posicoes), g.detalhes, M.rotulo));
-      for (const g of gSemOficial.grupos()) plano.avisos.push(OTM_MSG.filamentoSemOficial(rotuloFilamentos(g.posicoes), g.nome, M.rotulo));
+      for (const g of gSemOficial.grupos()) plano.avisos.push((p2s ? OTM_MSG.filamentoSemOficialP2S : OTM_MSG.filamentoSemOficial)(rotuloFilamentos(g.posicoes), g.nome, M.rotulo));
     }
 
     // 4) O filamento ensinado em cada posição escolhida (o material pedido ou a resposta de uma pergunta), com as cores
@@ -3423,7 +3659,13 @@
       const zero = v => v !== '' && isFinite(numero(v)) && numero(v) <= 0;
       const semTemperatura = mesa => usados.filter(i => zero(tempEm(c, mesa, i, false)) || zero(tempEm(c, mesa, i, true)));
       const naoAceita = mesa => destino === 'A1mini' && MESA_RUIM_MINI.test(nomeMesa(mesa));
-      const ruim = mesa => naoAceita(mesa) || semTemperatura(mesa).length > 0;
+      // Da P2S, PLA sem o perfil ensinado na Engineering Plate: o arquivo guarda a temperatura da P2S, mas o Bambu Studio põe a
+      // oficial da máquina ao abrir, e nos perfis 02.08 o PLA da A1 não tem temperatura nessa mesa (não fatia; os 02.09 têm). Sem
+      // o perfil, o motor não sabe a versão de quem abre: pergunta a mesa, como no caso do 0 °C (decisão do dono em 02/12/2026).
+      const tipos = Array.isArray(c.filament_type) ? c.filament_type : [];
+      const semOficialEng = mesa => (origem === 'P2S' && /^engineering plate$/i.test(nomeMesa(mesa))
+        ? usados.filter(i => semOficialP2S.has(i) && /^PLA/i.test(texto(tipos[i]))) : []);
+      const ruim = mesa => naoAceita(mesa) || semTemperatura(mesa).length > 0 || semOficialEng(mesa).length > 0;
       const mesaProjeto = texto(c.curr_bed_type);
       const projetoRuim = !!mesaProjeto && ruim(mesaProjeto);
       const placasRuins = info.mesasPlacas.filter(p => ruim(p.mesa));
@@ -3438,16 +3680,17 @@
           const nova = escolhida[1], chaveNova = escolhida[2];
           // o filamento do texto: o das peças que obrigou a troca (0 °C na mesa antiga), senão o primeiro das peças; nunca
           // o do suporte por ser o primeiro usado (o Bambu Studio esquenta a mesa pelo primeiro filamento das peças)
-          const pecas = usados.filter(i => info.usadasObjetos[i]), sem0 = semTemperatura(mesa);
+          const pecas = usados.filter(i => info.usadasObjetos[i]), sem0 = semTemperatura(mesa).length ? semTemperatura(mesa) : semOficialEng(mesa);
           const i0 = sem0.find(i => info.usadasObjetos[i]) != null ? sem0.find(i => info.usadasObjetos[i]) : pecas.length ? pecas[0] : sem0.length ? sem0[0] : usados[0];
           const mt0 = substituir.get(i0);
           // as temperaturas que passam a valer saem da cópia; as de antes, do arquivo (com o material pedido, as dele)
           const t1 = tempEm(c, nova, i0, true), t2 = tempEm(c, nova, i0, false);
           const outros = usados.filter(i => i !== i0 && (tempEm(c, nova, i, true) !== t1 || tempEm(c, nova, i, false) !== t2))
             .map(i => 'filamento ' + (i + 1) + ' ("' + texto(c.filament_settings_id[i]) + '"), ' + tempEm(c, nova, i, true) + ' e ' + tempEm(c, nova, i, false) + ' °C');
-          const temp = t1 + ' °C na primeira camada e ' + t2 + ' °C nas outras' + (mt0 ? ' (do ' + mt0.nome + ')'
-            : ' (na ' + mesa + ' eram ' + tempEm(info.config, mesa, i0, true) + ' e ' + tempEm(info.config, mesa, i0, false) + ' °C)') +
-            (outros.length ? '.' + OTM_MSG.outrosMesa(outros).replace(/\.$/, '') : '');
+          const temp = !mt0 && semOficialP2S.has(i0) ? OTM_MSG.tempOficialAoAbrir(M.rotulo)
+            : t1 + ' °C na primeira camada e ' + t2 + ' °C nas outras' + (mt0 ? ' (do ' + mt0.nome + ')'
+              : ' (na ' + mesa + ' eram ' + tempEm(info.config, mesa, i0, true) + ' e ' + tempEm(info.config, mesa, i0, false) + ' °C)') +
+              (outros.length ? '.' + OTM_MSG.outrosMesa(outros).replace(/\.$/, '') : '');
           if (projetoRuim) { const antes = c.curr_bed_type; c.curr_bed_type = nova; plano.mudou.push({ chave: 'curr_bed_type', antes, depois: nova, texto: OTM_MSG.mudouMesa(antes, nova, temp) }); }
           for (const p of placasRuins) {
             const valor = /_/.test(p.mesa) ? chaveNova : nova;
@@ -3459,8 +3702,9 @@
           plano.riscos.push(OTM_MSG.mesaSemOpcao(mesa));
           plano.naoPronta = true;
         } else {
-          const sem = naoAceita(mesa) ? [] : semTemperatura(mesa);
-          plano.perguntas.push({ id: idp, maquina: destino, texto: sem.length ? OTM_MSG.perguntaMesaFilamento(mesa, sem[0] + 1, texto(c.filament_settings_id[sem[0]]), M.rotulo) : OTM_MSG.perguntaMesa(mesa),
+          const sem = naoAceita(mesa) ? [] : semTemperatura(mesa), semP2S = naoAceita(mesa) || sem.length ? [] : semOficialEng(mesa);
+          plano.perguntas.push({ id: idp, maquina: destino, texto: sem.length ? OTM_MSG.perguntaMesaFilamento(mesa, sem[0] + 1, texto(c.filament_settings_id[sem[0]]), M.rotulo)
+            : semP2S.length ? OTM_MSG.perguntaMesaP2S(mesa, semP2S[0] + 1, texto(c.filament_settings_id[semP2S[0]]), M.rotulo) : OTM_MSG.perguntaMesa(mesa),
             opcoes: candidatas.map(o => ({ valor: o[0], rotulo: o[3] })).concat([{ valor: 'naoGerar', rotulo: OTM_MSG.opcaoNaoGerar(M.rotulo) }]) });
         }
       }
@@ -3730,11 +3974,13 @@
     const n = Array.isArray(config.filament_settings_id) ? config.filament_settings_id.length : 0;
     if (!n || !Array.isArray(config.filament_colour)) throw falha(OTM_MSG.semFilamentos);
     const cm = entrada.configModelo || null, objetos = objetosDe(cm), maq = maquinaDoConfig(config);
+    // variantes de extrusora a mais (a P2S tem 3): a configuração passa a ter só a "Direct Drive Standard", a das cópias
+    const variantes = maq.suportada ? colapsarVariantes(config, n) : { chaves: [], avisos: [] };
     const extras = { faixas: entrada.faixas || [], trocasCamada: entrada.trocasCamada || [], pinturas: entrada.pinturas || null };
     const u = posicoesUsadas(config, cm, n, extras);
     const dadas = Array.isArray(entrada.usadas) && entrada.usadas.length === n ? entrada.usadas.map(Boolean) : null;
     return {
-      config, quebra, avisos, n, configModelo: cm, objetos, maquina: maq.maquina, maquinaInfo: maq,
+      config, quebra, avisos, n, configModelo: cm, objetos, maquina: maq.maquina, maquinaInfo: maq, variantes,
       versao: entrada.versao || texto(config.version), usadas: dadas || u.todas,
       // usadas pelas peças (o material pedido entra só nelas) e só pelo suporte (ficam como estão)
       usadasObjetos: dadas ? dadas.map((x, i) => x && (u.objetos[i] || !u.suporte[i])) : u.objetos,
@@ -3787,7 +4033,7 @@
       modelo: { titulo: curto(md.Title || '', MAX_TEXTO_MODELO), designer: curto(md.Designer || '', MAX_TEXTO_MODELO), licenca: curto(md.License || '', MAX_TEXTO_MODELO),
         origem: curto(md.Origin || '', MAX_TEXTO_MODELO), aviso: OTM_MSG.avisoLicenca },
       impressora: {
-        nome: curto(texto(c.printer_settings_id)), modelo: curto(texto(c.printer_model)), maquina: info.maquina, rotulo: info.maquina ? MAQ[info.maquina].rotulo : '',
+        nome: curto(texto(c.printer_settings_id)), modelo: curto(texto(c.printer_model)), maquina: info.maquina, rotulo: rotuloDe(info.maquina),
         bico: texto(c.nozzle_diameter), mesa, usuario: !!(ig && ig[n + 1]), pai: ig ? curto(ig[n + 1]) : '', ajustesAutor: [...dif[n + 1]].sort(),
       },
       processo: {

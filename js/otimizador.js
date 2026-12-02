@@ -2,6 +2,8 @@
 /* Nexos — tela "Otimizador de arquivos" (versão 28). Recebe o projeto .3mf do Bambu Studio e entrega SEMPRE duas cópias, uma para a
    Bambu Lab A1 e outra para a A1 mini (bico 0,4), com a receita de economia do prompt do dono (regras otm* da Configuração). O arquivo
    original nunca muda: as cópias são arquivos novos, e a página NÃO fatia — ela diz o que foi conferido e o que falta.
+   Projeto da P2S (bico 0,4) também entra, só como origem: as duas cópias saem para a A1 e a A1 mini (o cartão diz "Arquivo da P2S"; o
+   processo sem irmão de mesmo nome é escolhido pelo motor e a cópia diz qual), e na aba Comparar o original da P2S compara com a cópia.
    O trabalho pesado fica no motor, num Web Worker do próprio site (js/otimizador-worker.js, sem rede), conversado por js/otm-cliente.js
    (otmCriarCliente). Toda mensagem do motor (cartão, o que mudou, riscos, avisos, perguntas) é texto tirado do 3MF: na tela, sempre por esc().
    Abas numa tela só, no padrão de Contas: Otimizar, Comparar e Ajustes; a aba vai para o endereço (#otimizador?aba=ajustes) por
@@ -31,6 +33,8 @@ const OTM_AVISO_ARQUIVO = { celular: 15 * OTM_MB, computador: 50 * OTM_MB };
 const OTM_ESPERA_ESCOLHA = 300;   // ms depois da última escolha antes de refazer as cópias (várias escolhas seguidas refazem uma vez só)
 const OTM_MAQ = { A1: { rotulo: 'A1', mesa: 256 }, A1mini: { rotulo: 'A1 mini', mesa: 180 } };
 const OTM_MAQUINAS = ['A1', 'A1mini'];
+/* Máquinas que só entram como ORIGEM (o projeto delas vira as duas cópias, A1 e A1 mini): a P2S com bico 0,4 (pedido do dono em 02/12/2026). */
+const OTM_ORIGENS = { P2S: { rotulo: 'P2S' } };
 const OTM_ETAPAS = { baixando: 'Baixando o Modelo 3D do produto', lendo: 'Lendo o arquivo', conferindo: 'Conferindo o pacote', pinturas: 'Procurando pinturas nas peças',
   analisado: 'Arquivo lido', copiaA1: 'Montando a cópia A1', copiaA1mini: 'Montando a cópia A1 mini', pronto: 'Conferindo e entregando as cópias' };
 const otmEscolhasPadrao = () => ({ camada: '', material: '', aplicarEmObjetos: [], manterPrimeiraCamada: false, girar: true, manterSuporte: false, respostas: {} });
@@ -557,7 +561,7 @@ function otmEntradaHTML() {
     const ensinadas = otmMaquinasEnsinadas(), falta = OTM_MAQUINAS.filter(m => !ensinadas.includes(m));
     const aviso = falta.length
       ? `<div class="otm-falta" id="otm-falta-ensinar"><p>${falta.length === 2 ? 'Nenhuma máquina ensinada ainda.' : 'A ' + OTM_MAQ[falta[0]].rotulo + ' ainda não foi ensinada.'}
-          A cópia da mesma máquina do arquivo sai com o perfil que veio nele; ${falta.length === 2 ? 'a outra espera' : 'a cópia ' + OTM_MAQ[falta[0]].rotulo + ' espera'} o ensinar.</p>
+          A cópia da mesma máquina do arquivo sai com o perfil que veio nele; ${falta.length === 2 ? 'a outra espera' : 'a cópia ' + OTM_MAQ[falta[0]].rotulo + ' espera'} o ensinar (num arquivo da P2S, ${falta.length === 2 ? 'as duas esperam' : 'ela espera'}).</p>
           <button type="button" class="btn ghost sm" onclick="otmTrocarAba('ajustes')">Ensinar em Ajustes</button></div>` : '';
     return `<div class="panel otm-entrada" id="otm-entrada">
       <div class="otm-caixa">${icone('otimizador')}
@@ -638,7 +642,10 @@ function otmCartaoHTML(a) {
   const aberto = otmCartaoAberto === null ? !otmEhCelular() : otmCartaoAberto;
   // arquivo de uma versão do Bambu Studio mais nova que a do perfil ensinado: o motor diz "Ensine de novo", e o botão leva até lá
   const deNovo = avisos.some(x => /Ensine de novo/.test(String(x)));
-  return `<div class="panel otm-cartao" id="otm-cartao"><h2>O que tem no arquivo</h2><p class="otm-resumo">${resumo}</p>
+  // projeto de uma máquina que só entra como origem (a P2S): as duas cópias saem para a A1 e a A1 mini, com os perfis ensinados das duas
+  const origem = a.suportada && OTM_ORIGENS[a.maquina] ? `<div class="otm-falta" id="otm-origem" data-maquina="${esc(a.maquina)}"><p><b>Arquivo da ${esc(OTM_ORIGENS[a.maquina].rotulo)}:</b> ` +
+    `as cópias saem para a A1 e a A1 mini.${otmMaquinasEnsinadas().length < 2 ? ' As duas usam o perfil ensinado da máquina: ensine as duas em Ajustes.' : ''}</p></div>` : '';
+  return `<div class="panel otm-cartao" id="otm-cartao"><h2>O que tem no arquivo</h2><p class="otm-resumo">${resumo}</p>${origem}
     ${avisos.length ? `<ul class="otm-lista otm-avisos">${avisos.slice(0, 8).map(x => `<li>${esc(otmTexto(x, 400))}</li>`).join('')}</ul>` : ''}
     ${deNovo ? `<div class="inline"><button type="button" class="btn ghost sm" id="otm-ensinar-de-novo" onclick="otmTrocarAba('ajustes')">Ensinar de novo em Ajustes</button></div>` : ''}
     <details class="otm-det"${aberto ? ' open' : ''} ontoggle="otmCartaoAberto = this.open"><summary>Ver tudo o que tem no arquivo</summary><dl class="otm-dl">${linhas.join('')}</dl>
@@ -709,12 +716,16 @@ function otmCopiaHTML(c) {
   else if (c.estado === 'erro') motivo = `<p class="neg">${esc(otmTexto(c.erro || c.motivo || 'A cópia não saiu.', 600))}</p>`;
   else if (c.motivo) motivo = `<p>${esc(otmTexto(c.motivo, 400))}</p>`;
   const naoCabe = c.estado === 'naoCabe' ? `<p class="otm-nao-cabe">Não cabe como está: arrume no Bambu Studio.</p>` : '';
+  // processo sem irmão de mesmo nome (projeto da P2S): o motor escolheu sozinho o mais parecido e a cópia diz qual (mudou[].escolhido)
+  const pe = otmLista(c.mudou).find(x => x && x.escolhido === true && typeof x.depois === 'string' && x.depois);
+  const escolhido = pe ? `<p class="otm-beneficio" data-escolhido="1"><b>Processo escolhido pela página:</b> ${esc(otmTexto(pe.depois, 120))}, o mais parecido da mesma camada` +
+    `${typeof pe.antes === 'string' && pe.antes ? ' (o ' + esc(otmTexto(pe.antes, 120)) + ' do arquivo não tem irmão de mesmo nome na ' + esc(M.rotulo) + ')' : ''}.</p>` : '';
   const imp = c.impressora && c.impressora.fonte ? `<p class="hint">Perfil da impressora: ${c.impressora.fonte === 'ensinado' ? 'o ensinado' : 'o que veio no arquivo'}${c.impressora.versao ? ' (Bambu Studio ' + esc(otmTexto(c.impressora.versao, 30)) + ')' : ''}.</p>` : '';
   const cel = otmEhCelular();
   const bloco = (titulo, itens, aberto, cls = '') => { const l = otmLista(itens).filter(x => x); return l.length ? `<details class="otm-det${cls}"${aberto ? ' open' : ''}><summary>${titulo} (${nf(l.length)})</summary><ul class="otm-lista">${l.slice(0, 40).map(x => `<li>${esc(otmTexto(x, 600))}</li>`).join('')}</ul></details>` : ''; };
   return `<div class="panel otm-copia" id="otm-copia-${esc(m)}" data-estado="${esc(c.estado)}">
     <div class="panel-head"><h2>Cópia ${esc(M.rotulo)} <small>bico 0,4 · mesa ${nf(M.mesa)} mm</small></h2>${selo(rotEstado, tipo)}</div>
-    ${naoCabe}${baixar}${perguntas}${motivo}${escada}${imp}${otmMesasHTML(c)}
+    ${naoCabe}${baixar}${perguntas}${motivo}${escolhido}${escada}${imp}${otmMesasHTML(c)}
     ${c.beneficio ? `<p class="otm-beneficio"><b>Benefício esperado:</b> ${esc(otmTexto(c.beneficio, 600))}</p>` : ''}
     ${bloco('O que muda nesta cópia', otmLista(c.mudou).map(x => x && x.texto), !cel)}
     ${bloco('Riscos', c.riscos, true, ' otm-riscos')}
@@ -780,7 +791,19 @@ function otmMesasHTML(c) {
    mesmo material e a mesma quantidade; a diferença leva o rótulo "previsão do Bambu Studio" e menos de 1 min e 0,5 g aparece como "igual".
    "Usar no produto" abre a janela do produto com o tempo e o filamento de uma peça (cadLerFatiado com a leitura pronta); com a A1 e a
    A1 mini, vale o maior tempo das duas (decisão 5). Salvar continua com a pessoa. */
-const otmRotMaquina = (maq, modelo) => (OTM_MAQ[maq] ? OTM_MAQ[maq].rotulo : otmTexto(modelo || 'outra impressora', 80));
+const otmRotMaquina = (maq, modelo) => (OTM_MAQ[maq] ? OTM_MAQ[maq].rotulo : OTM_ORIGENS[maq] ? OTM_ORIGENS[maq].rotulo : otmTexto(modelo || 'outra impressora', 80));
+/* O original da P2S contra uma cópia A1 ou A1 mini (decisão do dono em 02/12/2026): máquinas diferentes, mas comparáveis, com o rótulo
+   claro. O original é o arquivo da máquina de origem que não é cópia; a cópia é reconhecida pelo nome (motor.copia.ehCopia), como a
+   receita. { original, copia, texto } ou null (os outros casos de máquina diferente continuam recusados). */
+function otmParDeOrigem(a, b) {
+  const original = L => !!OTM_ORIGENS[L.motor.maquina] && !(L.motor.copia && L.motor.copia.ehCopia);
+  const copia = L => !!OTM_MAQ[L.motor.maquina] && !!(L.motor.copia && L.motor.copia.ehCopia);
+  const par = original(a) && copia(b) ? { original: a, copia: b, i: 1 } : original(b) && copia(a) ? { original: b, copia: a, i: 2 } : null;
+  if (!par) return null;
+  const o = otmRotMaquina(par.original.motor.maquina), c = otmRotMaquina(par.copia.motor.maquina);
+  par.texto = 'Máquinas diferentes: original na ' + o + ' (o ' + (par.i === 1 ? '1º' : '2º') + '), cópia na ' + c + ' (o ' + (par.i === 1 ? '2º' : '1º') + ').';
+  return par;
+}
 const otmG = g => nf(g, 1) + ' g';
 /* O nome sem o fim que o navegador e o Bambu Studio põem (" (1)", "_plate_1", ".gcode.3mf"): o mesmo nome da cópia que foi fatiada. */
 function otmBaseDoNome(n) {
@@ -863,10 +886,11 @@ function otmCompPecas(el) {
   const plano = otmPlanoProduto(), t = $('#otm-usar > p');
   if (plano && t) t.textContent = plano.explica;
 }
-/* O que impede comparar os dois (decididoPorNos 30): outra máquina (printer_model), outro material (tipo + tray_info_idx) ou outra quantidade. */
+/* O que impede comparar os dois (decididoPorNos 30): outra máquina (printer_model), outro material (tipo + tray_info_idx) ou outra quantidade.
+   Exceção: o original da P2S contra a cópia A1 ou A1 mini (otmParDeOrigem), que compara com o rótulo "máquinas diferentes". */
 function otmMotivosNaoCompara(a, b) {
   const m1 = a.motor, m2 = b.motor, r = [];
-  if (String(m1.modelo || '') !== String(m2.modelo || '')) r.push('As máquinas são diferentes: o 1º é da ' + otmRotMaquina(m1.maquina, m1.modelo) + ' e o 2º é da ' + otmRotMaquina(m2.maquina, m2.modelo) + '.');
+  if (String(m1.modelo || '') !== String(m2.modelo || '') && !otmParDeOrigem(a, b)) r.push('As máquinas são diferentes: o 1º é da ' + otmRotMaquina(m1.maquina, m1.modelo) + ' e o 2º é da ' + otmRotMaquina(m2.maquina, m2.modelo) + '.');
   if (String(m1.chaveMaterial || '') !== String(m2.chaveMaterial || '')) {
     r.push('Os materiais são diferentes: ' + otmTexto(m1.chaveMaterial || 'nenhum', 120) + ' no 1º e ' + otmTexto(m2.chaveMaterial || 'nenhum', 120) + ' no 2º.');
   }
@@ -934,9 +958,16 @@ function otmDiferencaHTML(a, b) {
     linhas += linha('Tempo por peça', horasFmt(t1 / pecas), horasFmt(t2 / pecas), dif((t2 - t1) * 60 / pecas, OTM_IGUAL_MIN, m => horasFmt(m / 60)));
     if (c1 != null && c2 != null) linhas += linha('Custo por peça', brl(c1 / pecas), brl(c2 / pecas), dif((c2 - c1) / pecas, 0.005, v => brl(v)));
   }
-  return `<div class="panel otm-dif" id="otm-dif"><h2>Diferença <small>previsão do Bambu Studio</small></h2>
+  const par = otmParDeOrigem(a, b);
+  // a cópia de referência (só o perfil da máquina, sem a receita): a diferença é só a da troca de máquina
+  const soMaquina = !!(par && par.copia.motor.copia.referencia);
+  const mesma = par ? `${esc(par.texto)} Mesmo material (${esc(otmTexto(a.motor.chaveMaterial || 'nenhum', 120))}) e ${esc(otmPlural(pecas, 'peça', 'peças'))}: ` +
+      (soMaquina ? 'a cópia é a de referência (sem a receita de economia): a diferença é só a da troca de máquina.' : 'a diferença junta a troca de máquina e a receita de economia.')
+    : `Mesma máquina (${esc(otmRotMaquina(a.motor.maquina, a.motor.modelo))}), mesmo material (${esc(otmTexto(a.motor.chaveMaterial || 'nenhum', 120))}) e ${esc(otmPlural(pecas, 'peça', 'peças'))}.`;
+  return `<div class="panel otm-dif" id="otm-dif"${par ? ' data-maquinas="diferentes"' : ''}><h2>Diferença <small>previsão do Bambu Studio</small></h2>
+    ${par ? `<p class="aviso" id="otm-dif-maquinas"><b>${esc(par.texto)}</b></p>` : ''}
     ${tabela(['', { t: '1º', r: 1 }, { t: '2º', r: 1 }, { t: 'Diferença', r: 1 }], linhas)}
-    <p class="hint">Mesma máquina (${esc(otmRotMaquina(a.motor.maquina, a.motor.modelo))}), mesmo material (${esc(otmTexto(a.motor.chaveMaterial || 'nenhum', 120))}) e ${esc(otmPlural(pecas, 'peça', 'peças'))}.
+    <p class="hint">${mesma}
       Tempo e filamento são a previsão do Bambu Studio ao fatiar: a impressão pode variar. Menos de 1 min e 0,5 g aparece como igual.</p>
     ${c1 != null ? '<p class="hint">O custo é só o da impressão: filamento, energia, máquina, gastos fixos e reserva para falhas. Mão de obra e insumos do produto ficam de fora.</p>' +
       avisoConferirCusto() : '<p class="hint">Cadastre os filamentos para ver o custo.</p>'}</div>`;
@@ -951,7 +982,8 @@ function otmPlanoProduto() {
   const maqDe = L => otmRotMaquina(L.motor.maquina, L.motor.modelo), porPeca = pl => pl.horas / Math.max(1, pl.pecas);
   const [a, b] = lidos;
   let placas, nome, explica, nota = '';
-  if (lidos.length === 2 && a.motor.maquina && b.motor.maquina && a.motor.maquina !== b.motor.maquina) {
+  // a A1 e a A1 mini juntas (o original da P2S com uma cópia cai no outro caso: vai a cópia, que é a otimizada)
+  if (lidos.length === 2 && OTM_MAQ[a.motor.maquina] && OTM_MAQ[b.motor.maquina] && a.motor.maquina !== b.motor.maquina) {
     const pa = placasDe(a), pb = placasDe(b);
     placas = [];
     for (let k = 0; k < Math.max(pa.length, pb.length); k++) { const x = pa[k], y = pb[k]; placas.push(!y || (x && porPeca(x) >= porPeca(y)) ? x : y); }
@@ -998,7 +1030,7 @@ function otmUsarNoProduto(id) {
 }
 function otmTelaComparar() {
   return `<div class="otm-comparar otm-solta" id="otm-comparar"><p class="otm-explica">Escolha dois arquivos fatiados no Bambu Studio (.gcode.3mf ou o projeto salvo depois de fatiar).
-      Para comparar: o original e a cópia, fatiados na mesma máquina, com o mesmo material e as mesmas peças. Para o produto: as cópias da A1 e da A1 mini, fatiadas.
+      Para comparar: o original e a cópia, fatiados na mesma máquina, com o mesmo material e as mesmas peças (o original da P2S compara com a cópia A1 ou A1 mini). Para o produto: as cópias da A1 e da A1 mini, fatiadas.
       ${otmEhToque() ? '' : 'Dá para arrastar os dois arquivos para cá.'}</p>
     <div class="otm-lugares">${otmLugarHTML(0)}${otmLugarHTML(1)}</div></div>${otmCompResultadoHTML()}`;
 }
@@ -1007,7 +1039,7 @@ function otmCompResultadoHTML() {
   if (!otmLidoPronto(a) && !otmLidoPronto(b)) return '';
   let h = '';
   if (otmLidoPronto(a) && otmLidoPronto(b)) {
-    const motivos = otmMotivosNaoCompara(a, b), duas = a.motor.maquina && b.motor.maquina && a.motor.maquina !== b.motor.maquina;
+    const motivos = otmMotivosNaoCompara(a, b), duas = OTM_MAQ[a.motor.maquina] && OTM_MAQ[b.motor.maquina] && a.motor.maquina !== b.motor.maquina;
     h += motivos.length ? `<div class="panel otm-aviso" id="otm-nao-compara"><h2>Não dá para comparar estes dois</h2><ul class="otm-lista">${motivos.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
       <p class="hint">Para comparar, fatie os dois na mesma máquina, com o mesmo material e as mesmas peças.${duas ? ' A A1 e a A1 mini servem juntas para o produto: vale o maior tempo das duas.' : ''}</p></div>`
       : otmDiferencaHTML(a, b);
