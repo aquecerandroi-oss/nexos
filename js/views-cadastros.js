@@ -7,7 +7,8 @@
    primeiro, o filtro e a barra). A calculadora da peça sob encomenda do orçamento (views-comercial.js) usa os mesmos campos, a mesma conta
    e o mesmo quadro do custo do produto (cadCamposCusto, cadPecaDaJanela e cadQuadroCusto) e o mesmo leitor do arquivo do fatiador.
    Tudo que é global neste arquivo começa com "cad". A matemática de custo, estoque e preço médio fica em calc.js.
-   O peso e o tempo do arquivo do fatiador vêm de lerArquivoFatiado(file), de fatiador.js, quando ele está carregado. */
+   O peso e o tempo do arquivo do fatiador vêm de lerArquivoFatiado(file), de fatiador.js, quando ele está carregado; do arquivo sem fatiar
+   (3MF de projeto, STL, ZIP de STL), de fpcPesoTempo(file), de fatiador-pc.js: o programa no PC ou a estimativa do motor. */
 
 const cadTiposFilamento = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon', 'Outro'];
 const cadUnidades = ['un', 'par', 'm', 'g', 'ml', 'folha'];
@@ -207,7 +208,7 @@ function cadCamposProduto(base, temInsumos) {
     { k: 'foto', type: 'file', label: 'Foto do produto', imagem: true, pasta: 'produtos', accept: 'image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp' },
     { k: 'arquivo', type: 'file', label: 'Modelo 3D (STL, 3MF…)', pasta: 'modelos', accept: '.stl,.3mf,.obj,.step,.stp,.gcode,.gco,.zip',
       /* arquivo do fatiador (.3mf, .gcode): o peso e o tempo são lidos enquanto ele é enviado */
-      ...(cc.leFatiado ? { hint: 'Com o arquivo .3mf ou .gcode do fatiador, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
+      ...(cc.leFatiado ? { hint: 'Com o arquivo .3mf, .gcode, .stl ou .zip, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
     ...(typeof otmCamposDoProduto === 'function' ? otmCamposDoProduto(base) : []),   // as cópias A1 e A1 mini guardadas pelo Otimizador, com Baixar
     { type: 'titulo', label: 'Impressão' },
     ...cc.fatiado,
@@ -348,7 +349,7 @@ function cadFormProduto(orig, base) {
 /* ---------- Arquivo do fatiador: peso e tempo de impressão ----------
    lerArquivoFatiado(file) fica em fatiador.js. Com uma placa, o tempo e os filamentos são preenchidos na hora; com
    várias, a pessoa escolhe a placa no quadro #cadFatiado. O que foi lido vale só para a janela que está aberta. */
-let cadFatiadoAtual = null;   // { form, nome, origem, placas, avisos, escolhida, pecas, lig }
+let cadFatiadoAtual = null;   // { form, nome, origem, placas, avisos, escolhida, pecas, lig, rotulo, partes }
 let cadFatiadoSeq = 0;        // cada leitura nova invalida a anterior que ainda não terminou
 const cadCorParecida = 100;   // distância de cor (vai de 0 a 441) até onde duas cores contam como parecidas
 const cadSemMovimento = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -360,8 +361,8 @@ const cadFatiadoDe = () => (FORM && FORM.o && FORM.o.fatiadoDe) || 'deste produt
 function cadBlocoFatiado() {
   return `<div class="inline">
       <button type="button" class="btn ghost sm" onclick="cadEscolherFatiado()">Ler peso e tempo do arquivo do fatiador</button>
-      <span class="hint" style="margin:0">Arquivo .3mf ou .gcode. Só lê: o arquivo não é enviado.</span>
-      <input type="file" id="cadFatiadoArq" hidden accept=".3mf,.gcode,.gco" onchange="event.stopPropagation(); cadArquivoFatiado(this)">
+      <span class="hint" style="margin:0">Arquivo .3mf, .gcode, .stl ou .zip, fatiado ou não. O arquivo não sai deste computador.</span>
+      <input type="file" id="cadFatiadoArq" hidden accept=".3mf,.gcode,.gco,.stl,.zip" onchange="event.stopPropagation(); cadArquivoFatiado(this)">
     </div>
     <div id="cadFatiado" class="calc cad-fatiado" hidden aria-live="polite"></div>`;
 }
@@ -373,7 +374,7 @@ function cadArquivoFatiado(el) {
 }
 /* Modelo 3D escolhido no formulário (aoEscolher do campo): se for arquivo do fatiador, lê o peso e o tempo. */
 function cadAoEscolherModelo(file) {
-  if (file && /\.(3mf|gcode|gco)$/i.test(String(file.name || ''))) return cadLerFatiado(file, false);
+  if (file && /\.(3mf|gcode|gco|stl|zip)$/i.test(String(file.name || ''))) return cadLerFatiado(file, false);
 }
 /* Lê o arquivo. manual: veio do botão "Ler peso e tempo" (erro em vermelho); senão, do campo Modelo 3D, onde um
    modelo que não foi fatiado também é um arquivo válido (o aviso é mais leve). pronto: a leitura já feita (o "Usar no produto" do
@@ -383,9 +384,22 @@ async function cadLerFatiado(file, manual, pronto) {
   const meuForm = FORM, seq = ++cadFatiadoSeq;
   cadFatiadoPintar(`<p class="inline"><span class="spin"></span><span>Lendo ${esc(file.name)}…</span></p>`);
   let r;
-  try { r = pronto || await lerArquivoFatiado(file); }
+  /* STL e ZIP de STL nunca vêm fatiados: vão direto para o programa no PC ou para a estimativa (js/fatiador-pc.js) */
+  const semFatiar = !pronto && typeof fpcPesoTempo === 'function' && /\.(stl|zip)$/i.test(String(file.name || ''));
+  try { r = pronto || (semFatiar ? { ok: false } : await lerArquivoFatiado(file)); }
   catch (e) { console.error(e); r = { ok: false, erro: 'Não foi possível ler este arquivo.' }; }
   if (FORM !== meuForm || seq !== cadFatiadoSeq) return;          // a janela fechou ou outra leitura começou
+  /* o .3mf que não traz o resultado do fatiamento (o projeto), o STL e o ZIP: o número exato do programa no PC (Bambu Studio deste computador)
+     quando ele está ligado; senão, a estimativa do motor, com o rótulo e a faixa. Arquivo fatiado que não deu para ler fica com o erro de antes. */
+  if (!pronto && !(r && r.ok) && typeof fpcPesoTempo === 'function' && (semFatiar || /\.3mf$/i.test(String(file.name || '')))) {
+    const p = await fpcPesoTempo(file, { aoEtapa: e => {
+      if (FORM === meuForm && seq === cadFatiadoSeq) cadFatiadoPintar(`<p class="inline"><span class="spin"></span><span>${e === 'pc'
+        ? `Fatiando ${esc(file.name)} no seu PC com o Bambu Studio… (pode levar alguns minutos)` : `Estimando ${esc(file.name)} sem fatiar…`}</span></p>`);
+    } });
+    if (FORM !== meuForm || seq !== cadFatiadoSeq) return;
+    if (p.ok) r = p;
+    else if (p.codigo !== 'fatiado' || !(r && r.erro)) r = { ok: false, erro: p.erro || (r && r.erro) };
+  }
   /* só valem as placas que trazem o tempo ou o peso */
   const placas = r && r.ok && Array.isArray(r.placas)
     ? r.placas.filter(pl => pl && typeof pl === 'object' && (num(pl.horas) > 0 || cadFilamentosDaPlaca(pl).length > 0))
@@ -404,11 +418,28 @@ async function cadLerFatiado(file, manual, pronto) {
   cadFatiadoAtual = {
     form: meuForm, nome: String(file.name || 'arquivo'), origem: String(r.origem || ''), placas,
     avisos: (Array.isArray(r.avisos) ? r.avisos : []).map(a => String(a ?? '')).filter(Boolean), escolhida: -1, pecas: 1, lig: [],
+    rotulo: String(r.rotulo || ''), partes: Array.isArray(r.partes) ? r.partes.filter(p => p && typeof p === 'object') : [],   // programa no PC ou estimativa
+    podePC: !!r.podePC, arquivo: r.podePC ? file : null, manual: !!manual,   // estimativa no computador: o botão "Calcular no meu PC" lê de novo com o programa
   };
   if (placas.length === 1) cadUsarPlaca(0);
   else { cadFatiadoRepintar(); toast(`O arquivo tem ${placas.length} placas. Escolha a ${cadFatiadoDe()} no formulário.`); }
   const box = cadNaJanela('#cadFatiado');
   if (box && box.scrollIntoView) box.scrollIntoView({ block: 'nearest', behavior: cadSemMovimento() ? 'auto' : 'smooth' });
+}
+/* "Calcular no meu PC" (estimativa no computador): pergunta ao programa no PC (js/fatiador-pc.js; espera o pedido de permissão do Chrome) e,
+   ligado, lê o mesmo arquivo de novo, agora com o número exato; desligado, avisa e a estimativa fica. */
+async function cadFatiadoNoPC(bt) {
+  const L = cadFatiadoAtual;
+  if (!L || !FORM || L.form !== FORM || !L.arquivo || typeof fpcEstado !== 'function') return;
+  if (bt) { bt.disabled = true; bt.textContent = 'Procurando o programa no PC…'; }
+  const est = await fpcEstado(true);
+  if (cadFatiadoAtual !== L || !FORM || L.form !== FORM) return;   // a janela fechou ou outra leitura começou
+  if (!est.ligado) {
+    if (bt && bt.isConnected) { bt.disabled = false; bt.textContent = 'Calcular no meu PC'; }
+    toast(est.programa && est.erro ? est.erro : FPC_SEM_RESPOSTA, 'warn');
+    return;
+  }
+  return cadLerFatiado(L.arquivo, L.manual);
 }
 /* Filamentos da placa que têm peso. Sem a divisão por filamento, o peso total da placa vale como um filamento só. */
 function cadFilamentosDaPlaca(pl) {
@@ -460,9 +491,10 @@ function cadUsarPlaca(i) {
   L.escolhida = k; L.pecas = Math.max(1, Math.round(num(pl.pecas)) || 1);   // as peças da placa, quando a leitura traz (o Otimizador)
   cadAplicarPlaca(false);
   const temTempo = num(pl.horas) > 0, temPeso = L.lig.some(x => x.alvo);
-  toast(temTempo && temPeso ? 'Tempo e filamento preenchidos com o arquivo do fatiador. Confira antes de salvar.'
-    : temTempo ? 'Tempo preenchido com o arquivo do fatiador. O peso do filamento não veio no arquivo.'
-      : temPeso ? 'Filamento preenchido com o arquivo do fatiador. O tempo não veio no arquivo.'
+  const fonte = L.origem === 'estimativa' ? 'com a estimativa sem fatiar (costuma variar)' : L.origem === 'pc' ? 'com o Bambu Studio do seu PC' : 'com o arquivo do fatiador';
+  toast(temTempo && temPeso ? `Tempo e filamento preenchidos ${fonte}. Confira antes de salvar.`
+    : temTempo ? `Tempo preenchido ${fonte}. O peso do filamento não veio no arquivo.`
+      : temPeso ? `Filamento preenchido ${fonte}. O tempo não veio no arquivo.`
         : 'Não deu para ligar os filamentos do arquivo aos filamentos cadastrados.');
 }
 /* Quantas peças a placa tem: o tempo e o peso preenchidos são divididos por elas. */
@@ -515,30 +547,38 @@ function cadFatiadoRepintar() {
   const nomePlaca = (pl, i) => esc(pl.nome || 'Placa ' + (i + 1));
   /* nome do arquivo (e da placa escolhida, quando há várias) numa linha que quebra: nomes longos não estouram no celular */
   const escolhida = L.escolhida >= 0 && L.placas.length > 1 ? ' · ' + nomePlaca(L.placas[L.escolhida], L.escolhida) : '';
-  const titulo = `<h4>Lido do arquivo do fatiador</h4>
-    <p class="muted txt-sm" style="margin:0 0 6px;overflow-wrap:anywhere">${esc(L.nome)}${cadOrigens[L.origem] ? ' · ' + esc(cadOrigens[L.origem]) : ''}${escolhida}</p>`;
+  /* arquivo sem fatiar (js/fatiador-pc.js): o título e o rótulo dizem de onde veio o número (o programa no PC ou a estimativa, com a faixa) */
+  const est = L.origem === 'estimativa', til = est ? '~' : '';
+  const titulo = `<h4>${est ? 'Estimado sem fatiar' : L.origem === 'pc' ? 'Fatiado no seu PC' : 'Lido do arquivo do fatiador'}</h4>
+    <p class="muted txt-sm" style="margin:0 0 6px;overflow-wrap:anywhere">${esc(L.nome)}${cadOrigens[L.origem] ? ' · ' + esc(cadOrigens[L.origem]) : ''}${escolhida}</p>` +
+    (L.rotulo ? `<p class="txt-sm${est ? ' aviso' : ''}" data-rotulo style="margin:0 0 6px">${esc(L.rotulo)}</p>` : '') +
+    (est && L.podePC && L.arquivo ? '<p style="margin:0 0 6px"><button type="button" class="btn ghost sm" data-fpc onclick="cadFatiadoNoPC(this)">Calcular no meu PC</button></p>' : '');
   const avisos = L.avisos.map(a => `<p class="aviso txt-sm">${esc(a)}</p>`).join('');
+  /* ZIP com várias partes: o peso (e o tempo) de cada uma sozinha */
+  const partes = (L.partes || []).length > 1 ? `<p class="hint" style="margin:8px 0 0">Cada parte sozinha:</p><ul class="lista" data-partes>${L.partes.map(p => `<li>
+      <div style="flex:1;min-width:0;overflow-wrap:anywhere"><b>${esc(p.nome || 'Parte')}</b>${p.erro ? `<div class="aviso txt-sm">${esc(p.erro)}</div>` : ''}</div>
+      ${p.erro ? '' : `<span class="nowrap">${[num(p.gramas) > 0 ? til + gramas(p.gramas) : '', num(p.horas) > 0 ? til + horasFmt(p.horas) : ''].filter(Boolean).join(' · ')}</span>`}</li>`).join('')}</ul>` : '';
   if (L.escolhida < 0) {
     const itens = L.placas.map((pl, i) => {
-      const resumo = [num(pl.horas) > 0 ? horasFmt(pl.horas) : '', num(pl.gramas) > 0 ? gramas(pl.gramas) : ''].filter(Boolean).join(' · ');
+      const resumo = [num(pl.horas) > 0 ? til + horasFmt(pl.horas) : '', num(pl.gramas) > 0 ? til + gramas(pl.gramas) : ''].filter(Boolean).join(' · ');
       return `<li><div style="flex:1;min-width:0"><b>${nomePlaca(pl, i)}</b>${resumo ? `<div class="muted txt-sm">${resumo}</div>` : ''}</div>
         <button type="button" class="btn ghost sm" data-i="${i}" onclick="cadUsarPlaca(this.dataset.i)">Usar esta</button></li>`;
     }).join('');
     return cadFatiadoPintar(`${titulo}<p class="hint" style="margin:0">O arquivo tem ${L.placas.length} placas. Escolha a ${cadFatiadoDe()}:</p>
-      <ul class="lista">${itens}</ul>${avisos}`);
+      <ul class="lista">${itens}</ul>${partes}${avisos}`);
   }
   const pl = L.placas[L.escolhida], n = L.pecas, porPeca = n > 1 ? ' por peça' : '';
   const peso = soma(L.lig, x => num(x.f.gramas));
   const ligados = L.lig.map(x => `<li><div style="flex:1;min-width:0">
-      <span class="nowrap">${cadRGB(x.f.cor) ? cor(x.f.cor) : ''}${esc(x.f.tipo || 'Filamento')} · ${gramas(num(x.f.gramas) / n)}</span> →
+      <span class="nowrap">${cadRGB(x.f.cor) ? cor(x.f.cor) : ''}${esc(x.f.tipo || 'Filamento')} · ${til}${gramas(num(x.f.gramas) / n)}</span> →
       ${x.alvo ? `${cadPonto(x.alvo.cor)}<b>${esc(x.alvo.nome)}</b>` : '<span class="neg">nenhum filamento cadastrado</span>'}
       ${x.incerto ? `<div class="aviso txt-sm">Confira: ${esc(x.porque.join(' e '))}.</div>` : ''}
     </div>${x.alvo && !x.incerto ? selo('Ok', 'ok') : selo('Confira', 'warn')}</li>`).join('');
   return cadFatiadoPintar(`${titulo}
     <div><span>Peças nesta placa</span><input data-pecas class="status" style="width:5.5em;text-align:right" type="text" inputmode="numeric" value="${n}" aria-label="Peças nesta placa" onchange="cadMudarPecas(this.value)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }"></div>
-    <div><span>Tempo de impressão${porPeca}</span><b>${num(pl.horas) > 0 ? horasFmt(num(pl.horas) / n) : 'não veio no arquivo'}</b></div>
-    <div><span>Filamento${porPeca}</span><b>${peso > 0 ? gramas(peso / n) : 'não veio no arquivo'}</b></div>
-    ${ligados ? `<ul class="lista">${ligados}</ul>` : ''}
+    <div><span>Tempo de impressão${porPeca}</span><b>${num(pl.horas) > 0 ? til + horasFmt(num(pl.horas) / n) : 'não veio no arquivo'}</b></div>
+    <div><span>Filamento${porPeca}</span><b>${peso > 0 ? til + gramas(peso / n) : 'não veio no arquivo'}</b></div>
+    ${ligados ? `<ul class="lista">${ligados}</ul>` : ''}${partes}
     <p class="hint">O tempo e os filamentos de uma peça já estão no formulário. Se a placa tem várias peças, escolha quantas: o sistema divide o tempo e o peso.</p>
     ${L.placas.length > 1 ? '<p class="mt"><button type="button" class="btn ghost sm" onclick="cadMostrarPlacas()">Usar outra placa</button></p>' : ''}
     ${avisos}`);

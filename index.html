@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="robots" content="noindex">
-<!-- O sistema só carrega arquivos dele mesmo e só conversa com o banco da Nexos (Supabase): nada de script ou envio de dados para outro lugar. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://teicmxlyydfisbuvpahg.supabase.co; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://teicmxlyydfisbuvpahg.supabase.co wss://teicmxlyydfisbuvpahg.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'">
+<!-- O sistema só carrega arquivos dele mesmo e só conversa com o banco da Nexos (Supabase): nada de script ou envio de dados para outro lugar.
+     A exceção é o programa no PC (http://127.0.0.1:47821): ele roda neste mesmo computador, então o arquivo não sai dele. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://teicmxlyydfisbuvpahg.supabase.co; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://teicmxlyydfisbuvpahg.supabase.co wss://teicmxlyydfisbuvpahg.supabase.co http://127.0.0.1:47821; object-src 'none'; base-uri 'self'; form-action 'self'">
 <title>Nexos 3D — Produção</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/favicon-64.png" type="image/png" sizes="64x64">
@@ -14,8 +15,8 @@
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preload" href="fonts/exo2.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="img/marca.webp" as="image" type="image/webp">
-<link rel="stylesheet" href="styles.css?v=29">
-<link rel="stylesheet" href="otimizador.css?v=29">
+<link rel="stylesheet" href="styles.css?v=30">
+<link rel="stylesheet" href="otimizador.css?v=30">
 </head>
 <body>
 <div id="app"></div>
@@ -24,24 +25,26 @@
 <!-- Biblioteca do Supabase (versão 2.119.2, licença MIT em js/vendor/supabase-LICENSE.txt), guardada junto do site:
      é o arquivo dist/umd/supabase.js do pacote oficial, sem depender de servidor de terceiros para o sistema abrir. -->
 <script src="js/vendor/supabase-2.119.2.js"></script>
-<script src="js/config.js?v=29"></script>
-<script src="js/banco-local.js?v=29"></script>
-<script src="js/base.js?v=29"></script>
-<script src="js/calc.js?v=29"></script>
-<script src="js/charts.js?v=29"></script>
-<script src="js/fatiador.js?v=29"></script>
-<script src="js/auth.js?v=29"></script>
-<script src="js/views-operacao.js?v=29"></script>
-<script src="js/views-cadastros.js?v=29"></script>
-<script src="js/pdf.js?v=29"></script>
-<script src="js/views-comercial.js?v=29"></script>
-<script src="js/views-gestao.js?v=29"></script>
-<script src="js/views-contas.js?v=29"></script>
+<script src="js/config.js?v=30"></script>
+<script src="js/banco-local.js?v=30"></script>
+<script src="js/base.js?v=30"></script>
+<script src="js/calc.js?v=30"></script>
+<script src="js/charts.js?v=30"></script>
+<script src="js/fatiador.js?v=30"></script>
+<!-- Peso e tempo do arquivo sem fatiar: o programa no PC (http://127.0.0.1:47821, só este computador) ou a estimativa do motor. -->
+<script src="js/fatiador-pc.js?v=30"></script>
+<script src="js/auth.js?v=30"></script>
+<script src="js/views-operacao.js?v=30"></script>
+<script src="js/views-cadastros.js?v=30"></script>
+<script src="js/pdf.js?v=30"></script>
+<script src="js/views-comercial.js?v=30"></script>
+<script src="js/views-gestao.js?v=30"></script>
+<script src="js/views-contas.js?v=30"></script>
 <!-- Otimizador de arquivos: o lado da página que conversa com o motor (js/otimizador-worker.js, aberto como Web Worker do próprio site) e a tela. -->
-<script src="js/otm-cliente.js?v=29"></script>
-<script src="js/otimizador.js?v=29"></script>
-<script src="js/shopee.js?v=29"></script>
-<script src="js/visual.js?v=29"></script>
+<script src="js/otm-cliente.js?v=30"></script>
+<script src="js/otimizador.js?v=30"></script>
+<script src="js/shopee.js?v=30"></script>
+<script src="js/visual.js?v=30"></script>
 <!-- O sistema só abre direto no próprio endereço: dentro de um quadro de outra página (golpe de clique) não desenha nada. -->
 <script>if (window.top === window.self) boot(); else document.body.textContent = 'Abra o Nexos direto no endereço do sistema.';</script>
 </body>

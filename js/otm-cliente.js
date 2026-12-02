@@ -21,6 +21,9 @@
      cliente.ensinar(arquivo, opcoes, ganchos)             -> { ok, ensinado: { maquina, perfil, json, avisos } }
      cliente.lerFatiado(arquivo, { receita, regras })      -> { ok, resultado } (o otmLerFatiado; não troca o arquivo atual)
      cliente.compararDevolvido(copia, salvo)               -> { ok, resultado } (o otmCompararDevolvido; não troca o arquivo atual)
+     cliente.estimar(arquivo, { celular, config, regras, ensinados, maquina, filamento, processo })
+                                                         -> { ok, resultado } (o otmEstimar: peso e tempo sem fatiar de um 3MF, STL ou
+                                                             ZIP de STL; o arquivo pode ser os bytes de uma cópia; não troca o arquivo atual)
      cliente.cancelar()                                    para tudo (terminate) e responde { ok: false, codigo: 'cancelado' }
      tempoLimite (ms): número maior que 0; acima de 2^31 − 1 (ou Infinity, "sem limite") vale 2^31 − 1 (uns 24 dias). */
 'use strict';
@@ -75,6 +78,23 @@
     return r;
   }
 
+  // as opções da estimativa: o aparelho e a configuração de uma cópia (objeto simples ou texto JSON); para STL e ZIP, as regras,
+  // os perfis ensinados, a máquina, o filamento e o processo
+  function opcoesEstimar(op) {
+    const r = {};
+    try {
+      if (op && typeof op === 'object') {
+        if (op.celular !== undefined) r.celular = !!op.celular;
+        if (typeof op.config === 'string' || (op.config && typeof op.config === 'object')) r.config = op.config;
+        if (op.regras && typeof op.regras === 'object') r.regras = op.regras;
+        const e = op.ensinados;
+        if (e && typeof e === 'object') { r.ensinados = {}; for (const m of ['A1', 'A1mini']) if (e[m] != null) r.ensinados[m] = e[m]; }
+        for (const k of ['maquina', 'filamento', 'processo']) if (typeof op[k] === 'string') r[k] = op[k];
+      }
+    } catch (e) { /* fica com o que deu para ler */ }
+    return r;
+  }
+
   function otmCriarCliente(criarWorker, opcoes) {
     const tempoPadrao = tempoDe(opcoes, 180000);
     let worker = null, temArquivo = false, arquivo = null, nome = '', seq = 0;
@@ -115,7 +135,7 @@
       } else if (d.tipo === 'progresso') chamar(p.ganchos.aoProgresso, d.etapa, d.fracao);
       else if (d.tipo === 'analise') { p.analise = d.resultado; chamar(p.ganchos.aoAnalise, d.resultado); }
       else if (d.tipo === 'ensinado') p.ensinado = d.resultado;
-      else if (d.tipo === 'lido') p.resultado = d.resultado;
+      else if (d.tipo === 'lido' || d.tipo === 'estimado') p.resultado = d.resultado;
       else if (d.tipo === 'copia') {
         p.copias[d.indice] = Object.assign({}, d.copia, { bytes: null });
         p.pedacos[d.indice] = new Array(d.pedacos > 0 ? d.pedacos : 0);
@@ -193,6 +213,10 @@
       lerFatiado: seguro((arq, op, ganchos) => {
         if (!arq) return { ok: false, erro: MSG.semArquivo };
         return pedir('lerFatiado', { arquivo: arq, nome: nomeDe(arq, op), opcoes: opcoesFatiado(op) }, ganchos, false);
+      }),
+      estimar: seguro((arq, op, ganchos) => {
+        if (!arq) return { ok: false, erro: MSG.semArquivo };
+        return pedir('estimar', { arquivo: arq, nome: nomeDe(arq, op), opcoes: opcoesEstimar(op) }, ganchos, false);
       }),
       compararDevolvido: seguro((entregue, devolvido, op, ganchos) => {
         if (!entregue || !devolvido) return { ok: false, erro: MSG.semArquivo };

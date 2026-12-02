@@ -62,6 +62,10 @@
 .otm-copias{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px;align-items:start}
 .otm-copias > *{min-width:0}
 .otm-copias.otm-velhas{opacity:.55}
+/* Filamento e tempo do original e de cada cópia (#otm-peso): a estimativa ou o número do programa no PC */
+.otm-peso.otm-velhas{opacity:.55}
+.otm-peso .lista li{align-items:center}
+.otm-peso .panel-head{gap:10px;flex-wrap:wrap}
 .otm-copia{margin:0}
 .otm-copia .panel-head h2 small{color:var(--muted);font:400 12.5px/1 "Segoe UI",system-ui,sans-serif;margin-left:6px;letter-spacing:0}
 .otm-baixar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:4px 0 12px}

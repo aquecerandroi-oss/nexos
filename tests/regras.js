@@ -7435,6 +7435,221 @@
       { rotulo, dif: dif.slice(0, 400) });
   });
 
+  // Peso e tempo do arquivo SEM fatiar (js/fatiador-pc.js, 02/12/2026): o cadastro de produto e a peça sob encomenda (cadLerFatiado) e a aba Otimizar.
+  // Arquivos SINTÉTICOS (o 3MF de projeto de cima, STL binário e de texto, ZIP de STL) e o programa no PC de mentira (fpcEstado e fpcFatiar trocados
+  // aqui e devolvidos no fim): nenhum pedido de rede de verdade.
+  const N42p = {
+    csp: 'Peso e tempo sem fatiar: a CSP libera só http://127.0.0.1:47821 a mais no connect-src e o js/fatiador-pc.js carrega com o mesmo ?v= dos outros',
+    nada: 'Peso e tempo sem fatiar: abrir as telas e gerar as cópias não procura o programa no PC (só um arquivo sem fatiar, o botão ou o programa já visto ligado procuram)',
+    projeto: 'Peso e tempo sem fatiar: o .3mf de projeto vira a estimativa no cadastro, com o título "Estimado sem fatiar", o rótulo "Estimativa sem fatiar: ~X g e ~Y (costuma variar até N% no peso e M% no tempo). Para o número exato, ligue o programa no PC ou envie o arquivo fatiado." e o tempo e o filamento preenchidos',
+    stl: 'Peso e tempo sem fatiar: STL binário e de texto estimam com as regras de Ajustes (o aviso diz de onde vieram as configurações), sem passar pelo leitor do fatiado',
+    zip: 'Peso e tempo sem fatiar: ZIP de STL preenche o total e mostra o peso e o tempo de cada parte',
+    pc: 'Peso e tempo sem fatiar: com o programa no PC ligado, o número exato com o título "Fatiado no seu PC" e o rótulo "Fatiado no seu PC pelo Bambu Studio 02.09.02.62" (o STL leva a máquina, as regras e partes "auto"; o 3MF vai como está)',
+    pcZip: 'Peso e tempo sem fatiar: o ZIP fatiado no PC em duas placas vira uma só ("Todas as partes", o total) com o peso de cada parte; nomes e avisos do programa aparecem como texto',
+    pcFalha: 'Peso e tempo sem fatiar: o programa no PC que não fatia, ou que não acha o Bambu Studio, cai na estimativa com o motivo nos avisos',
+    orcamento: 'Peso e tempo sem fatiar: a peça sob encomenda do orçamento ("Calcular peça sob encomenda") aceita .stl e .zip e estima do mesmo jeito',
+    otm: 'Peso e tempo sem fatiar: a aba Otimizar mostra o filamento e o tempo do original e de cada cópia (estimativa com a faixa) e "Calcular no meu PC" troca pelo número exato do programa no PC',
+    otmDesligado: 'Peso e tempo sem fatiar: "Calcular no meu PC" com o programa desligado avisa e deixa a estimativa',
+    // revisão de 02/12: no computador sem o programa nada tenta falar com o 127.0.0.1 (console e o pedido de "rede local" do Chrome)
+    naoVisto: 'Peso e tempo sem fatiar: com o programa nunca visto neste navegador, o arquivo sem fatiar NÃO procura o programa (estimativa com o botão "Calcular no meu PC")',
+    botao: 'Peso e tempo sem fatiar: o botão "Calcular no meu PC" do cadastro pergunta ao programa (pedido forçado) e troca a estimativa pelo número exato; desligado, avisa e a estimativa fica',
+    ocupado: 'Peso e tempo sem fatiar: com o programa ocupado com outro arquivo desta aba, o cadastro não espera na fila: estimativa com o aviso e o botão',
+    til: 'Peso e tempo sem fatiar: a estimativa de várias placas tem "~" na lista das placas e no filamento ligado, e o rótulo diz que o número é o total das placas',
+  };
+  const cubo42 = lado => ({ v: [[-lado / 2, -lado / 2, 0], [lado / 2, -lado / 2, 0], [lado / 2, lado / 2, 0], [-lado / 2, lado / 2, 0], [-lado / 2, -lado / 2, lado], [lado / 2, -lado / 2, lado], [lado / 2, lado / 2, lado], [-lado / 2, lado / 2, lado]],
+    t: [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]] });
+  const stlBin42 = (lado, nome) => {
+    const c = cubo42(lado), b = new DataView(new ArrayBuffer(84 + 50 * c.t.length));
+    b.setUint32(80, c.t.length, true);
+    c.t.forEach((tri, i) => tri.forEach((k, j) => c.v[k].forEach((x, e) => b.setFloat32(84 + 50 * i + 12 + 12 * j + 4 * e, x, true))));
+    return new File([b.buffer], nome, { type: 'application/octet-stream' });
+  };
+  const stlTxt42 = (lado, nome) => { const c = cubo42(lado); return 'solid ' + nome + '\n' + c.t.map(tri => ' facet normal 0 0 0\n  outer loop\n' + tri.map(k => '   vertex ' + c.v[k].join(' ') + '\n').join('') + '  endloop\n endfacet\n').join('') + 'endsolid ' + nome + '\n'; };
+  const pcOrig42 = { estado: fpcEstado, fatiar: fpcFatiar };
+  let pedidosPC42 = [], estados42 = 0;
+  // lembrado: o programa já respondeu neste navegador (só assim o arquivo sem fatiar procura o programa sozinho; sem isso, só o botão)
+  let forcados42 = 0;
+  const pcFalso42 = (resposta, estado, lembrado = true) => {
+    pedidosPC42 = []; estados42 = 0; forcados42 = 0; fpcVisto = null;
+    try { if (lembrado) localStorage.setItem('nexos.fatiadorPC', '1'); else localStorage.removeItem('nexos.fatiadorPC'); } catch (e) { /* sem guardar */ }
+    // como o de verdade, a resposta fica em fpcVisto (ligado há pouco = procurado sozinho)
+    fpcEstado = async forcar => { estados42++; if (forcar) forcados42++; fpcVisto = Object.assign({ ligado: true, programa: true, versaoBambu: '02.09.02.62', ocupado: false, erro: '' }, estado || {}, { em: Date.now() }); return fpcVisto; };
+    fpcFatiar = async (arq, nome, op) => { pedidosPC42.push({ nome, op, tam: arq && arq.size }); return typeof resposta === 'function' ? resposta(arq, nome, op) : resposta; };
+  };
+  const pcVolta42 = () => { fpcEstado = pcOrig42.estado; fpcFatiar = pcOrig42.fatiar; fpcVisto = null; try { localStorage.removeItem('nexos.fatiadorPC'); } catch (e) { /* sem guardar */ } };
+  const respPC42 = (g, s, extra) => Object.assign({ ok: true, tipoArquivo: 'stl', porPlaca: [{ placa: 1, tempoSeg: s, gramas: [{ posicao: 1, tipo: 'PLA', cor: '#FFFFFF', gramas: g, perfil: 'Generic PLA @BBL A1' }], gramasTotal: g }],
+    tempoSeg: s, gramasTotal: g, gramas: [{ posicao: 1, tipo: 'PLA', cor: '#FFFFFF', gramas: g }], avisos: [], base: 'fatiado no seu PC pelo Bambu Studio 02.09.02.62', versaoBambu: '02.09.02.62' }, extra || {});
+  const ROTULO_EST42 = /^Estimativa sem fatiar: ~\d+ g e ~(\d+ min|\d+h(\d\d)?) \(costuma variar até \d+% no peso e \d+% no tempo\)\. Para o número exato, ligue o programa no PC ou envie o arquivo fatiado\.$/;
+  const lerNoProduto42 = async arq => { cadFormProduto(null, null); await pausa(120); await cadLerFatiado(arq, true); await pausa(60);
+    return Object.assign(janela42() || {}, { titulo: txt42('#cadFatiado h4'), rotulo: txt42('#cadFatiado [data-rotulo]'), partes: $$('#cadFatiado [data-partes] li').map(li => li.textContent.replace(/\s+/g, ' ').trim()) }); };
+
+  await tenta([N42p.csp, N42p.nada], async () => {
+    const csp = ($('meta[http-equiv="Content-Security-Policy"]') || {}).content || '', conn = (/connect-src ([^;]*)/.exec(csp) || [])[1] || '';
+    const idx = await (await fetch('index.html', { cache: 'no-store' })).text();
+    ok(N42p.csp, conn.trim().split(/\s+/).join(' ') === "'self' https://teicmxlyydfisbuvpahg.supabase.co wss://teicmxlyydfisbuvpahg.supabase.co http://127.0.0.1:47821" &&
+      /<script src="js\/fatiador-pc\.js\?v=(\d+)"><\/script>/.test(idx) && (/fatiador-pc\.js\?v=(\d+)/.exec(idx) || [])[1] === String(VERSAO) && typeof fpcPesoTempo === 'function', conn);
+    try {
+      pcFalso42(respPC42(1, 60)); fpcVisto = null; localStorage.removeItem('nexos.fatiadorPC');
+      limpa42(); ir('produtos'); await pausa(80); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+      otmComecar(projeto42({ arquivo: 'peso42.3mf' }), { tipo: 'arquivo' });
+      await fim42();
+      for (let i = 0; i < 100 && $('#otm-peso .spin'); i++) await pausa(50);
+      ok(N42p.nada, estados42 === 0 && pedidosPC42.length === 0 && !!$('#otm-peso'), { estados42, pedidos: pedidosPC42.length });
+    } finally { pcVolta42(); }
+  });
+
+  await tenta([N42p.projeto, N42p.stl, N42p.zip], async () => {
+    try {
+      pcFalso42(null, { ligado: false, programa: false });
+      limpa42(); ir('produtos'); await pausa(80);
+      const j1 = await lerNoProduto42(projeto42({ arquivo: 'projeto42.3mf' }));
+      fechaJanela42(); await pausa(60);
+      ok(N42p.projeto, j1.titulo === 'Estimado sem fatiar' && ROTULO_EST42.test(j1.rotulo) && /projeto42\.3mf/.test(j1.quadro) && num(j1.horas) > 0 && j1.pesos.length === 1 &&
+        num(j1.pesos[0]) > 0 && estados42 === 1 && pedidosPC42.length === 0, j1);
+      const lerOrig = lerArquivoFatiado;
+      let lidas = 0;
+      lerArquivoFatiado = f => { lidas++; return lerOrig(f); };
+      let jb, jt;
+      try {
+        jb = await lerNoProduto42(stlBin42(20, 'cubo42.stl'));
+        fechaJanela42(); await pausa(60);
+        jt = await lerNoProduto42(new File([stlTxt42(20, 'cubo')], 'cubo42-texto.stl'));
+        fechaJanela42(); await pausa(60);
+      } finally { lerArquivoFatiado = lerOrig; }
+      ok(N42p.stl, lidas === 0 && jb.titulo === 'Estimado sem fatiar' && ROTULO_EST42.test(jb.rotulo) && /STL não traz as configurações do Bambu Studio: usei as regras do Otimizador \(Ajustes\)/.test(jb.quadro) &&
+        num(jb.horas) > 0 && jb.pesos.length === 1 && jt.rotulo === jb.rotulo && jt.horas === jb.horas && JSON.stringify(jt.pesos) === JSON.stringify(jb.pesos), { lidas, jb, jt });
+      const jz = await lerNoProduto42(new File(zip42([['pecas/cubo20.stl', stlTxt42(20, 'c20')], ['pecas/cubo10.stl', stlTxt42(10, 'c10')], ['leia-me.txt', 'duas partes']]), 'pecas42.zip'));
+      fechaJanela42(); await pausa(60);
+      ok(N42p.zip, jz.titulo === 'Estimado sem fatiar' && ROTULO_EST42.test(jz.rotulo) && jz.partes.length === 2 && /^cubo20 ~\d+ g · ~\d+ min$/.test(jz.partes[0]) && /^cubo10 ~\d+ g · ~\d+ min$/.test(jz.partes[1]) &&
+        /Cada parte sozinha/.test(jz.quadro) && num(jz.horas) > 0 && jz.pesos.length === 1, jz);
+    } finally { pcVolta42(); fechaJanela42(); }
+  });
+
+  await tenta([N42p.pc, N42p.pcZip, N42p.pcFalha], async () => {
+    try {
+      limpa42(); ir('produtos'); await pausa(80);
+      pcFalso42(respPC42(12.34, 2520));
+      const js = await lerNoProduto42(stlBin42(20, 'cubo42.stl'));
+      fechaJanela42(); await pausa(60);
+      const opS = (pedidosPC42[0] || {}).op || {};
+      pcFalso42(respPC42(30.5, 5400, { tipoArquivo: '3mf' }));
+      const j3 = await lerNoProduto42(projeto42({ arquivo: 'pc42.3mf' }));
+      fechaJanela42(); await pausa(60);
+      ok(N42p.pc, js.titulo === 'Fatiado no seu PC' && js.rotulo === 'Fatiado no seu PC pelo Bambu Studio 02.09.02.62' && js.horas === '0,7' && JSON.stringify(js.pesos) === '["12,3"]' &&
+        ['A1', 'A1mini'].includes(opS.maquina) && opS.partes === 'auto' && !!opS.regras && opS.regras.otmCamada !== undefined && (pedidosPC42.length === 1) &&
+        j3.titulo === 'Fatiado no seu PC' && j3.horas === '1,5' && JSON.stringify(j3.pesos) === '["30,5"]' && pedidosPC42[0].op === null && pedidosPC42[0].nome === 'pc42.3mf', { js, opS, j3, pedidos: pedidosPC42 });
+      const h = n => 'Parte <img src=x data-pc42="' + n + '">';
+      pcFalso42(Object.assign(respPC42(20, 3600, { tipoArquivo: 'zip' }), {
+        porPlaca: [{ placa: 1, tempoSeg: 2000, gramas: [{ posicao: 1, tipo: 'PLA', cor: '#FFFFFF', gramas: 12 }], gramasTotal: 12 }, { placa: 2, tempoSeg: 1600, gramas: [{ posicao: 1, tipo: 'PLA', cor: '#FFFFFF', gramas: 8 }], gramasTotal: 8 }],
+        partes: [{ nome: h(1), tempoSeg: 2000, gramasTotal: 12, gramas: [] }, { nome: h(2), erro: 'Não deu tempo de fatiar esta parte sozinha.' }], avisos: ['Aviso do Bambu Studio: <b data-pc42="3">x</b>'] }));
+      const jz = await lerNoProduto42(new File(zip42([['a.stl', stlTxt42(20, 'a')], ['b.stl', stlTxt42(10, 'b')]]), 'pc42.zip'));
+      const injetado = $$('#cadFatiado [data-pc42]').length;
+      fechaJanela42(); await pausa(60);
+      ok(N42p.pcZip, jz.titulo === 'Fatiado no seu PC' && jz.horas === '1' && JSON.stringify(jz.pesos) === '["20"]' && !/Escolha a/.test(jz.quadro) && jz.partes.length === 2 &&
+        jz.partes[0] === h(1) + ' 12 g · 33 min' && jz.partes[1].replace(/\s+/g, '') === (h(2) + 'Não deu tempo de fatiar esta parte sozinha.').replace(/\s+/g, '') &&
+        jz.quadro.includes('Aviso do Bambu Studio: <b data-pc42="3">x</b>') && injetado === 0, { jz, injetado });
+      pcFalso42({ ok: false, codigo: 'nao-cabe', erro: 'A peça não cabe na mesa da A1 (256 x 256 mm), nem girando.' });
+      const jf = await lerNoProduto42(stlBin42(20, 'falha42.stl'));
+      fechaJanela42(); await pausa(60);
+      pcFalso42(null, { ligado: false, programa: true, erro: 'O fatiador está ligado, mas não achou o Bambu Studio neste PC.' });
+      const jsb = await lerNoProduto42(stlBin42(20, 'sem-bambu42.stl'));
+      fechaJanela42(); await pausa(60);
+      ok(N42p.pcFalha, jf.titulo === 'Estimado sem fatiar' && ROTULO_EST42.test(jf.rotulo) && jf.quadro.includes('O programa no PC não fatiou este arquivo (A peça não cabe na mesa da A1 (256 x 256 mm), nem girando.). Ficou a estimativa.') &&
+        jsb.titulo === 'Estimado sem fatiar' && jsb.quadro.includes('O fatiador está ligado, mas não achou o Bambu Studio neste PC. Ficou a estimativa.') && pedidosPC42.length === 0, { jf, jsb });
+    } finally { pcVolta42(); fechaJanela42(); }
+  });
+
+  await tenta([N42p.orcamento], async () => {
+    try {
+      pcFalso42(null, { ligado: false, programa: false });
+      limpa42(); ir('orcamentos'); await pausa(80);
+      comEditarOrcamento(); await pausa(200);
+      comCalcularPeca(); await pausa(150);
+      // a calculadora abre por cima do orçamento: os campos dela ficam no FORM de agora (o primeiro form da janela é o do orçamento)
+      const fc = FORM && FORM.form, aceita = ((fc && fc.querySelector('#cadFatiadoArq')) || {}).accept || '';
+      await cadLerFatiado(stlBin42(20, 'peca42.stl'), true); await pausa(60);
+      const j = fc ? { horas: (campoDoForm(fc, 'horas') || {}).value, pesos: $$('[data-rows="materiais"] [data-col="pesoG"]', fc).map(x => x.value), quadro: txt42('#cadFatiado') } : {};
+      ok(N42p.orcamento, /\.stl/.test(aceita) && /\.zip/.test(aceita) && txt42('#cadFatiado h4') === 'Estimado sem fatiar' && ROTULO_EST42.test(txt42('#cadFatiado [data-rotulo]')) &&
+        num(j.horas) > 0 && j.pesos.length === 1 && /desta peça|Peças nesta placa/.test(j.quadro), { aceita, j });
+    } finally { pcVolta42(); fechar35(); await pausa(80); fechar35(); await pausa(80); }
+  });
+
+  await tenta([N42p.otm, N42p.otmDesligado], async () => {
+    try {
+      pcFalso42(null, { ligado: false, programa: false }, false);
+      limpa42(); ir('otimizador'); await pausa(60); otmTrocarAba('otimizar'); await pausa(40);
+      otmComecar(projeto42({ arquivo: 'otm-peso42.3mf' }), { tipo: 'arquivo' });
+      await fim42();
+      for (let i = 0; i < 200 && (!$('#otm-peso') || $('#otm-peso .spin')); i++) await pausa(50);
+      const linhas = () => $$('#otm-peso li').map(li => ({ k: li.dataset.k, origem: li.dataset.origem, t: li.textContent.replace(/\s+/g, ' ').trim() }));
+      const antes = linhas(), alvos = otmPesoAlvos().length;
+      $('#otm-peso-pc').click();
+      for (let i = 0; i < 40 && otmPesoPC; i++) await pausa(50);
+      await pausa(80);
+      const avisoDesligado = $$('#toasts .toast').map(t => t.textContent).some(t => /O programa no PC não respondeu/.test(t));
+      ok(N42p.otmDesligado, avisoDesligado && linhas().every(l => l.origem === 'estimativa') && pedidosPC42.length === 0, { avisoDesligado, linhas: linhas() });
+      pcFalso42(respPC42(9.87, 1500, { tipoArquivo: '3mf' }));
+      $('#otm-peso-pc').click();
+      for (let i = 0; i < 100 && otmPesoPC; i++) await pausa(50);
+      await pausa(80);
+      const depois = linhas();
+      ok(N42p.otm, alvos >= 2 && antes.length === alvos && antes[0].k === 'original' && antes.some(l => l.k === 'A1') &&
+        antes.every(l => l.origem === 'estimativa' && /Estimativa sem fatiar \(costuma variar até \d+% no peso e \d+% no tempo\)~\d+ g · ~(\d+ min|\d+h(\d\d)?)$/.test(l.t)) &&
+        depois.length === alvos && depois.every(l => l.origem === 'pc' && /Fatiado no seu PC pelo Bambu Studio 02\.09\.02\.62 ?10 g · 25 min$/.test(l.t)) && pedidosPC42.length === alvos &&
+        pedidosPC42.every(p => p.op === null) && !$('#otm-peso-pc') && /Números do Bambu Studio deste computador/.test(txt42('#otm-peso')), { antes, depois, pedidos: pedidosPC42 });
+    } finally { pcVolta42(); }
+  });
+
+  await tenta([N42p.naoVisto, N42p.botao, N42p.ocupado, N42p.til], async () => {
+    try {
+      limpa42(); ir('produtos'); await pausa(80);
+      // nunca visto neste navegador: o programa (de mentira, ligado) não é procurado; a estimativa vem com o botão
+      pcFalso42(respPC42(12.34, 2520), null, false);
+      cadFormProduto(null, null); await pausa(120);
+      await cadLerFatiado(stlBin42(20, 'nao-visto42.stl'), true); await pausa(60);
+      const nv = { titulo: txt42('#cadFatiado h4'), rotulo: txt42('#cadFatiado [data-rotulo]'), botao: !!$('#cadFatiado [data-fpc]'), estados: estados42, pedidos: pedidosPC42.length };
+      ok(N42p.naoVisto, nv.titulo === 'Estimado sem fatiar' && ROTULO_EST42.test(nv.rotulo) && nv.botao && nv.estados === 0 && nv.pedidos === 0, nv);
+      // o botão com o programa desligado: avisa; a estimativa e o botão ficam
+      const pcLigado42 = fpcEstado;
+      fpcEstado = async forcar => { estados42++; if (forcar) forcados42++; fpcVisto = { ligado: false, programa: false, em: Date.now() }; return fpcVisto; };
+      $$('#toasts .toast').forEach(t => t.remove());   // o aviso da aba Otimizar, de antes, não conta
+      $('#cadFatiado [data-fpc]').click();
+      for (let i = 0; i < 40 && (!$('#cadFatiado [data-fpc]') || $('#cadFatiado [data-fpc]').disabled); i++) await pausa(25);
+      await pausa(60);
+      const desl = { titulo: txt42('#cadFatiado h4'), botao: !!$('#cadFatiado [data-fpc]') && !$('#cadFatiado [data-fpc]').disabled, forcados: forcados42, pedidos: pedidosPC42.length,
+        aviso: $$('#toasts .toast').map(t => t.textContent).some(t => /O programa no PC não respondeu/.test(t)) };
+      // o botão com o programa ligado: o número exato no lugar da estimativa
+      fpcEstado = pcLigado42; forcados42 = 0;
+      $('#cadFatiado [data-fpc]').click();
+      for (let i = 0; i < 80 && txt42('#cadFatiado h4') !== 'Fatiado no seu PC'; i++) await pausa(25);
+      await pausa(60);
+      const lig = Object.assign(janela42() || {}, { titulo: txt42('#cadFatiado h4'), rotulo: txt42('#cadFatiado [data-rotulo]'), botao: !!$('#cadFatiado [data-fpc]'), forcados: forcados42, pedidos: pedidosPC42.length });
+      fechaJanela42(); await pausa(60);
+      ok(N42p.botao, desl.titulo === 'Estimado sem fatiar' && desl.botao && desl.aviso && desl.forcados === 1 && desl.pedidos === 0 && lig.titulo === 'Fatiado no seu PC' &&
+        lig.rotulo === 'Fatiado no seu PC pelo Bambu Studio 02.09.02.62' && !lig.botao && lig.forcados === 1 && lig.pedidos === 1 && lig.horas === '0,7', { desl, lig });
+      // ocupado: ligado e lembrado, mas com outro arquivo desta aba no programa: estimativa com o aviso e o botão, sem esperar na fila
+      pcFalso42(respPC42(12.34, 2520));
+      const filaAntes42 = fpcNaFila;
+      let oc;
+      fpcNaFila = 1;
+      try { oc = await lerNoProduto42(stlBin42(20, 'ocupado42.stl')); oc.botao = !!$('#cadFatiado [data-fpc]'); } finally { fpcNaFila = filaAntes42; }
+      fechaJanela42(); await pausa(60);
+      ok(N42p.ocupado, oc.titulo === 'Estimado sem fatiar' && ROTULO_EST42.test(oc.rotulo) && /O programa no PC está fatiando outro arquivo agora/.test(oc.quadro) && oc.botao && pedidosPC42.length === 0, oc);
+      // várias placas na estimativa: "~" na lista e no filamento ligado; o rótulo diz que o número é o total das placas
+      cadFormProduto(null, null); await pausa(120);
+      const fil42 = g => ({ tipo: 'PLA', cor: '#FFFFFF', gramas: g });
+      cadFatiadoAtual = { form: FORM, nome: 'duas42.3mf', origem: 'estimativa', placas: [{ nome: 'Placa 1', horas: 0.5, gramas: 10, filamentos: [fil42(10)] }, { nome: 'Placa 2', horas: 0.25, gramas: 5, filamentos: [fil42(5)] }],
+        avisos: [], escolhida: -1, pecas: 1, lig: [], rotulo: fpcRotuloEstimativa(15, 2700, { gramasPct: 10, tempoPct: 20 }, 2), partes: [], podePC: false, arquivo: null, manual: true };
+      cadFatiadoRepintar();
+      const lista = $$('#cadFatiado .lista li').map(li => li.textContent.replace(/\s+/g, ' ').trim()), rot = txt42('#cadFatiado [data-rotulo]');
+      cadUsarPlaca(1); await pausa(60);
+      const lig2 = $$('#cadFatiado .lista li').map(li => li.textContent.replace(/\s+/g, ' ').trim());
+      fechaJanela42(); await pausa(60);
+      ok(N42p.til, lista.length === 2 && lista.every(l => /~\d+ min · ~\d+ g/.test(l)) && /^Estimativa sem fatiar: ~15 g e ~45 min no total das 2 placas \(costuma variar até 10% no peso e 20% no tempo\)\./.test(rot) &&
+        lig2.length === 1 && /PLA · ~5 g/.test(lig2[0]), { lista, rot, lig2 });
+    } finally { pcVolta42(); fechaJanela42(); }
+  });
+
   // limpeza: o produto, os arquivos e as regras de antes da seção
   limpa42();
   window.confirm = confirma42;

@@ -1,5 +1,5 @@
 /* Nexos — Otimizador de Arquivos: o Web Worker inteiro, montado por testes/montar-worker.mjs a partir de
-   otm-pacote.js + otm-otimizar.js + otm-worker.js (nesta ordem). Não edite aqui: edite as partes e rode o montar-worker.mjs
+   otm-pacote.js + otm-otimizar.js + otm-estimar.js + otm-worker.js (nesta ordem). Não edite aqui: edite as partes e rode o montar-worker.mjs
    (o testes/rodar.mjs faz isso antes dos testes). */
 /* Nexos — motor do Otimizador de Arquivos, parte 1: o pacote 3MF (sem tela).
    Lê o .3mf do Bambu Studio, mede as peças, calcula onde elas ficam nas placas de outra mesa (A1 de 256 mm,
@@ -4878,9 +4878,1930 @@
   for (const k of Object.keys(API)) globalThis[k] = API[k];
 })();
 
+/* Nexos — motor do Otimizador de Arquivos: ESTIMATIVA de peso e tempo sem fatiar (parte nova; protótipo, 02/12/2026).
+   Para o botão "Ler peso e tempo do arquivo do fatiador" quando o .3mf é um projeto que ainda não foi fatiado: a página
+   não fatia (navegador, CSP sem WASM), então a conta sai da malha e das configurações gravadas no próprio 3MF e é
+   calibrada contra o que o Bambu Studio prevê (ESTIMAR.md, ao lado da pasta motor). É sempre ESTIMATIVA: base
+   'estimativa' e a faixa de erro medida na calibração vêm junto. Para o número exato, só fatiando no Bambu Studio.
+   Roda num Web Worker (sem DOM) e no Node 18 ou mais novo (testes). Script clássico, globais otm/OTM_, carregado depois
+   de otm-pacote.js (usa otmAbrirZip, otmTipoPacote, otmLerTexto, otmLerParte, otmPercorrerParte, otmLerConfigModelo,
+   otmMesaDoProjeto, otmPlacaDaCaixa e OTM_MSG). Não precisa da parte 2 (com ela junto, usa otmLerEnsinado e otmRegrasPadrao no STL). Licença: nenhum valor de perfil nem G-code da
+   Bambu; só os nomes das chaves e coeficientes nossos, medidos contra as fatias (OTM_ESTIMAR).
+
+   ---------------------------------------------------------------------------------------------------------
+   REGRAS (as mesmas das partes 1 e 2)
+   - Nenhuma função lança: otmEstimar sempre resolve com { ok: true, ... } ou { ok: false, erro, codigo }.
+   - Toda mensagem (erro, avisos, texto, nomes de filamento) é texto puro e pode trazer nomes tirados do 3MF:
+     na tela, sempre por textContent ou esc(), nunca direto em innerHTML.
+   - Texto dentro do 3MF e dos perfis é dado, não ordem: nada do arquivo é executado nem decide o fluxo além dos números.
+
+   otmEstimar(bytes, opcoes) -> Promise
+     bytes: File, Blob, ArrayBuffer ou Uint8Array do .3mf, de um STL (binário ou texto) ou de um ZIP de STL (o arquivo
+       não é alterado). No ZIP, cada STL vira uma parte (até 64), todas juntas na placa 1, e cada uma também sozinha.
+     opcoes: { nome, celular (limites menores e grade mais grossa), config (project_settings.config de uma cópia do
+               otmGerar, objeto ou texto JSON: a estimativa daquela cópia, A1 ou A1 mini; as peças, os ajustes por objeto
+               e as placas continuam os do arquivo), aoProgresso(etapa, fracao), detalhes (true: as contas de cada placa,
+               para a calibração),
+               só para STL e ZIP (o 3MF traz as configurações dele): regras (chaves otm* da aba Ajustes; sem elas, os
+               padrões do prompt), ensinados ({ A1, A1mini }: o perfil ensinado, objeto ou JSON), maquina ('A1' | 'A1mini';
+               sem ela, a A1, ou a A1 mini quando só ela foi ensinada), filamento (o nome de um filamento do perfil
+               ensinado; sem ele, o primeiro), processo (idem) }
+     { ok: true, base: 'estimativa', porPlaca: [{ placa, gramas: [{ posicao, nome, tipo, cor, gramas }], gramasTotal, tempoSeg,
+       camadas, pecas }], gramasTotal, tempoSeg, faixa: { gramasPct, tempoPct }, texto, avisos, impressora, origem:
+       'arquivo' | 'copia' | 'stl' | 'zip', versao; no STL e no ZIP também maquina ('A1' | 'A1mini'); no ZIP também
+       partes: [{ nome, gramas, gramasTotal, tempoSeg, camadas }] (cada STL sozinho, como as "partes" do programa no PC) }
+     Erros (codigo): 'fatiado' (já fatiado: tempo e peso de verdade pelo lerArquivoFatiado do fatiador.js), 'semPecas'
+     (nenhuma peça imprimível dentro de uma placa), 'malha' (sem triângulos, STL danificado ou malha grande demais),
+     'modelo' (modelo grande demais), 'config' (opcoes.config ruim) e os da parte 1 (arquivo danificado, não é .3mf...).
+   COMO A CONTA FUNCIONA (resumo; detalhes e números em ESTIMAR.md)
+     1) Malha: vértices e triângulos de cada peça (os dois formatos do 3MF, componentes, transformações com escala e
+        espelho), apoiada na mesa. Peças fora das placas e não imprimíveis ficam de fora; modificadores, bloqueadores e
+        reforços de suporte não contam; parte negativa desconta.
+     2) Fatias: cada peça é cortada nas alturas das camadas dela (primeira camada, camada do objeto, camada variável e
+        faixas de altura), como o fatiador faz, no meio de cada camada. De cada corte saem a área exata, o perímetro, os
+        contornos (ilhas e furos), as quinas e as saliências, e uma grade (bitmap) que diz o que fica embaixo e em cima.
+     3) Linhas: paredes (a faixa das paredes, limitada pela área), topo e fundo (o que não tem peça a N camadas acima ou
+        abaixo, pela grade, como o fatiador), pontes, preenchimento (a densidade do padrão), suporte (colunas embaixo das
+        saliências, normal ou árvore), aba (brim) e torre de purga e purga entre cores.
+     4) Peso: volume × fluxo do filamento × densidade do filamento (filament_density), por posição de filamento.
+     5) Tempo: comprimento / velocidade de cada tipo de linha (com o limite de vazão do filamento e a aceleração em cada
+        segmento), tempo mínimo de camada, deslocamentos, troca de camada, troca de cor e o começo e o fim da impressão;
+        coeficientes calibrados contra a previsão do Bambu Studio (OTM_ESTIMAR).
+   --------------------------------------------------------------------------------------------------------- */
+'use strict';
+
+(function () {
+  /* ======================================================================================================
+     Coeficientes (calibrados: ESTIMAR.md). Números nossos, medidos contra as fatias do Bambu Studio.
+     ====================================================================================================== */
+  const OTM_ESTIMAR = Object.freeze({
+    versao: 1,
+    calibrado: '02/12/2026 · Bambu Studio 02.09.02.62 (fatias novas) e 02.08.02.61 refatiadas no 02.09 · 99 placas de ajuste',
+    // por impressora: começo e fim da impressão (G-code inicial e final e a carga do filamento, s), o que roda em toda
+    // camada (troca de camada e o bloco de cada camada, s), cada ilha a mais na camada (s), troca de cor (s fixos + s por
+    // mm³ de purga) e a purga do G-code inicial (mm de filamento). Impressora que não está aqui usa 'outra' (média).
+    maquinas: Object.freeze({
+      'Bambu Lab A1': Object.freeze({ inicio: 394, porCamada: 2.465, porIlha: 0.808, purgaMm: 21.74, troca: 63.6, porTroca: 0.182 }),
+      'Bambu Lab A1 mini': Object.freeze({ inicio: 386.7, porCamada: 0.679, porIlha: 0.808, purgaMm: 21.74, troca: 63.6, porTroca: 0.182 }),
+      outra: Object.freeze({ inicio: 390.4, porCamada: 1.572, porIlha: 0.808, purgaMm: 21.74, troca: 63.6, porTroca: 0.182 }),
+    }),
+    // multiplicadores do tempo de cada tipo de linha sobre a conta física (comprimento, velocidade, aceleração por trecho);
+    // juntaCurva = velocidade nas juntas do preenchimento curvo (giroide...), mm/s; porCamadaSuporte = deslocamentos a mais
+    // numa camada com suporte (s); torrePorCamada = s por camada da torre de purga; viagemConta = os deslocamentos da
+    // camada contam no tempo mínimo de camada
+    tempo: Object.freeze({ paredeExterna: 1.295, paredeInterna: 1.121, solido: 1.116, topo: 0.988, fundo: 0.973, ponte: 1.094, esparso: 0.824,
+      suporte: 0.945, viagem: 1, viagemConta: 1, juntaCurva: 45, porCamadaSuporte: 4.389, torrePorCamada: 6 }),
+    // material: multiplicadores do volume de cada tipo de linha (mínimos quadrados contra o G-code), ponte (linha grossa),
+    // faixa sólida dos topos inclinados (só acima da inclinação fvsMinNz), sólido que entra no esparso na borda (mm),
+    // âncoras do preenchimento, suporte (árvore: mm × área de contato; normal: contato e colunas), jangada e torre
+    material: Object.freeze({ parede: 0.945, solido: 0.894, esparso: 0.972, ponte: 1.317, faixaTopo: 1, fvsMinNz: 0.45, alarga: 0.8, ancora: 1,
+      arvoreContato: 2.4, normalContato: 3.85, normalColuna: 0.0228, jangada: 1.8, torrePorCamada: 1.8, torrePorTroca: 53.5,
+      // correção do total (mediana verdade/estimativa nas placas de ajuste sem suporte e de uma cor)
+      global: 1.05 }),
+    // pontes: espaço entre as linhas (mm)
+    ponteEspaco: 0.45,
+    // preenchimento esparso: volume relativo de cada padrão para a mesma densidade
+    padrao: Object.freeze({ gyroid: 1, grid: 1, rectilinear: 1, 'zig-zag': 1, line: 1, cubic: 1, triangles: 1, 'tri-hexagon': 1,
+      honeycomb: 1.08, '3dhoneycomb': 1, adaptivecubic: 0.75, supportcubic: 0.6, lightning: 0.3, crosshatch: 1, concentric: 1,
+      'quarter-cubic': 1, 'cross-zag': 1, 'locked-zag': 1, 'zig-zag-cross': 1, hilbertcurve: 1, archimedeanchords: 1, octagramspiral: 1 }),
+    // faixa de erro para o texto da tela (percentil 90 do erro absoluto medido em cada tipo de arquivo, arredondado para
+    // cima): base = A1 ou A1 mini, sem suporte, uma cor; e o que cada coisa a mais pede. stlSemPerfilTempo: STL sem perfil
+    // ensinado (valores comuns): o tempo mínimo de camada do filamento de verdade não é conhecido (medido contra o programa
+    // no PC em 6 formas: peso até 5%, tempo até −28%; com o perfil ensinado, peso até 5% e tempo até 7%)
+    faixa: Object.freeze({ gramasPct: 10, tempoPct: 20, suporteGramas: 20, suporteTempo: 30, coresGramas: 15, coresTempo: 15,
+      materialSuporteGramas: 50, outraTempo: 55, stlSemPerfilTempo: 30 }),
+  });
+
+  /* ======================================================================================================
+     Mensagens (texto puro; a página põe por textContent)
+     ====================================================================================================== */
+  const M0 = typeof OTM_MSG === 'object' && OTM_MSG ? OTM_MSG : {};
+  const MSG = {
+    estErro: 'Não consegui estimar este arquivo.',
+    estFatiado: 'Este arquivo já está fatiado: use o tempo e o peso gravados nele (leitura do arquivo fatiado).',
+    estSemPecas: 'Não achei peças para estimar: nenhuma peça imprimível dentro de uma placa.',
+    estSemMalha: 'As peças deste arquivo não têm triângulos: não dá para estimar o peso nem o tempo.',
+    estMalhaGrande: 'A malha deste arquivo é grande demais para estimar aqui. Simplifique a malha no Bambu Studio ou fatie lá.',
+    estMalhaGrandeCelular: 'A malha deste arquivo é grande demais para estimar no celular. Abra no computador ou fatie no Bambu Studio.',
+    estConfig: 'As configurações da cópia vieram estragadas: não dá para estimar esta cópia.',
+    estSemConfig: 'O arquivo não traz as configurações do Bambu Studio: usei valores comuns (camada 0,2 mm, 2 paredes, 15% de preenchimento, PLA).',
+    estPrusa: 'Arquivo do PrusaSlicer: usei valores comuns do Bambu Studio (camada 0,2 mm, 2 paredes, 15%, PLA), não os do arquivo.',
+    estCopia: 'Estimativa com as configurações da cópia (as peças e as placas são as do arquivo).',
+    estOutraImpressora: nome => 'O tempo foi calculado com as velocidades do próprio arquivo, feito para a ' + nome + '; numa A1 ou A1 mini ele muda.',
+    estFora: n => (n === 1 ? '1 peça está fora das placas e ficou de fora da conta.' : n + ' peças estão fora das placas e ficaram de fora da conta.'),
+    estNaoImprimivel: n => (n === 1 ? '1 peça está marcada como não imprimível e ficou de fora.' : n + ' peças estão marcadas como não imprimíveis e ficaram de fora.'),
+    estAberta: nome => 'A malha de "' + nome + '" tem furos ou lados soltos: o peso dela pode sair errado.',
+    estModificador: nome => 'O objeto "' + nome + '" tem modificadores (ajustes numa parte dele): eles não entram na conta.',
+    estFaixas: 'Faixas de altura com ajustes próprios: só a altura da camada delas entra na conta.',
+    estPintura: 'Peças com pintura de cores: a divisão do peso entre os filamentos é aproximada.',
+    estArvore: 'Suporte em árvore: o peso e o tempo do suporte são a parte mais incerta da conta.',
+    estSuporte: 'Suporte ligado: o peso e o tempo do suporte são aproximados.',
+    estCores: n => 'Impressão com ' + n + ' cores na mesma placa: a purga e a torre entram na conta, mas variam com a ordem das cores.',
+    estMaterialSuporte: 'Material de suporte numa posição própria: a torre de purga costuma sair bem maior que a conta, e o peso pode passar do estimado.',
+    estPorObjeto: 'Impressão objeto por objeto: o tempo de cada objeto foi somado.',
+    estVaso: 'Modo vaso: só a parede e o fundo entram na conta.',
+    estGrade: 'Peça grande: a grade da conta ficou mais grossa (até 1 mm) e a estimativa, menos precisa.',
+    estAfundada: nome => 'A peça "' + nome + '" está abaixo da mesa: a parte de baixo foi cortada, como o fatiador faz.',
+    estFlutuando: nome => 'A peça "' + nome + '" estava acima da mesa: foi apoiada na mesa, como o fatiador faz.',
+    estTexto: (g, t, pg, pt) => 'Estimativa sem fatiar: ~' + g + ' e ~' + t + ' (costuma variar até ' + pg + '% no peso e ' + pt +
+      '% no tempo). Para o número exato, ligue o programa no PC ou envie o arquivo fatiado.',
+    // STL e ZIP de STL (sem as configurações do Bambu Studio)
+    estStlRuim: 'Este STL está danificado ou vazio: não achei triângulos nele.',
+    estStlGrande: 'Este STL é grande demais para estimar aqui. Fatie no Bambu Studio ou use o programa no PC.',
+    estZipSemStl: 'Este arquivo compactado não tem STL nem 3MF dentro.',
+    estZipLimite: n => 'Só as primeiras ' + n + ' partes do ZIP entraram na conta.',
+    estStlRegras: (rot, fil) => 'STL não traz as configurações do Bambu Studio: usei as regras do Otimizador (Ajustes) e o perfil ensinado da ' + rot +
+      (fil ? ' (' + fil + ')' : '') + '.',
+    estStlPadrao: rot => 'STL não traz as configurações do Bambu Studio: usei as regras do Otimizador (Ajustes) e valores comuns da ' + rot +
+      ' (PLA), sem perfil ensinado.',
+    estStlMesa: (nome, rot, l) => 'A peça "' + nome + '" passa da mesa da ' + rot + ' (' + l + ' mm): no Bambu Studio ela não cabe como está.',
+    estZipMesas: 'As partes juntas não cabem numa mesa: no Bambu Studio elas vão para mais de uma placa, e cada placa a mais soma uns 6 min.',
+    // malha sem volume (só pontos repetidos, chata ou minúscula): sem isso a conta saía "~0 g e ~7 min" (só o começo da impressão)
+    estStlSemVolume: zip => (zip ? 'Os STL deste ZIP não têm volume para imprimir: as malhas estão vazias, chatas ou pequenas demais.'
+      : 'Este STL não tem volume para imprimir: a malha está vazia, chata ou pequena demais.'),
+  };
+  const msg = k => M0[k] || MSG[k];
+
+  /* ======================================================================================================
+     Pequenos
+     ====================================================================================================== */
+  function falha(m, codigo) { const e = new Error(m); e.otmAmigavel = true; e.otmCodigo = codigo || ''; return e; }
+  function erroDe(e) {
+    if (e && e.otmAmigavel) return { ok: false, erro: String(e.message).slice(0, 2000), codigo: e.otmCodigo || '' };
+    return { ok: false, erro: MSG.estErro, codigo: '' };
+  }
+  function paraBlob(x) {
+    if (x && typeof x.slice === 'function' && typeof x.size === 'number' && typeof x.arrayBuffer === 'function') return x;
+    if (x instanceof ArrayBuffer || (x != null && ArrayBuffer.isView(x))) return new Blob([x]);
+    throw falha(M0.semArquivo || 'Nenhum arquivo foi escolhido.');
+  }
+  const cortar = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+  const lim = (v, a, b) => (v < a ? a : v > b ? b : v);
+  function progresso(op, etapa, fracao) { try { if (op && typeof op.aoProgresso === 'function') op.aoProgresso(etapa, fracao); } catch (e) { /* a página cuida */ } }
+
+  /* Valores do project_settings.config: texto ou lista de texto. i = posição (filamento); listas por variante de bico
+     (k × n entradas) usam a primeira variante de cada filamento. */
+  function bruto(c, k, i, n) {
+    if (!c) return undefined;
+    const v = c[k];
+    if (Array.isArray(v)) {
+      if (!v.length) return undefined;
+      let j = i || 0;
+      if (n > 0 && v.length > n && v.length % n === 0) j = j * (v.length / n);
+      return v[Math.min(Math.max(j, 0), v.length - 1)];
+    }
+    return v;
+  }
+  function num(c, k, def, i, n) {
+    const v = bruto(c, k, i, n);
+    if (v == null) return def;
+    const x = parseFloat(String(v).replace(',', '.'));
+    return isFinite(x) ? x : def;
+  }
+  const ehPct = (c, k, i, n) => /%\s*$/.test(String(bruto(c, k, i, n) == null ? '' : bruto(c, k, i, n)));
+  const texto = (c, k, def, i, n) => { const v = bruto(c, k, i, n); return v == null ? def : String(v); };
+  const ligado = (c, k) => /^\s*(1|true)\s*$/i.test(texto(c, k, '0'));
+
+  /* Configuração efetiva de um objeto: o projeto com os ajustes do objeto por cima (metadados do model_settings). */
+  const NAO_AJUSTE = new Set(['name', 'extruder', 'matrix', 'source_file', 'source_object_id', 'source_volume_id', 'source_offset_x',
+    'source_offset_y', 'source_offset_z', 'source_in_inches', 'source_in_meters', 'face_count', 'mesh_stat', 'id', 'subtype']);
+  function configObjeto(base, meta) {
+    if (!meta) return base;
+    let c = null;
+    for (const k in meta) {
+      if (NAO_AJUSTE.has(k) || !Object.prototype.hasOwnProperty.call(meta, k)) continue;
+      if (!c) c = Object.assign(Object.create(null), base);
+      const atual = base ? base[k] : undefined;
+      c[k] = Array.isArray(atual) ? atual.map(() => String(meta[k])) : String(meta[k]);
+    }
+    return c || base;
+  }
+
+  // Valores comuns quando o arquivo não traz configuração (números de uso geral, não de um perfil da Bambu)
+  const PADRAO = Object.freeze({
+    layer_height: '0.2', initial_layer_print_height: '0.2', wall_loops: '2', top_shell_layers: '4', bottom_shell_layers: '3',
+    top_shell_thickness: '0.8', bottom_shell_thickness: '0', sparse_infill_density: '15%', sparse_infill_pattern: 'grid',
+    line_width: '0.42', outer_wall_line_width: '0.42', inner_wall_line_width: '0.45', sparse_infill_line_width: '0.45',
+    internal_solid_infill_line_width: '0.42', top_surface_line_width: '0.42', initial_layer_line_width: '0.5', support_line_width: '0.42',
+    nozzle_diameter: ['0.4'], filament_diameter: ['1.75'], filament_density: ['1.24'], filament_type: ['PLA'], filament_flow_ratio: ['0.98'],
+    filament_max_volumetric_speed: ['12'], outer_wall_speed: '200', inner_wall_speed: '300', sparse_infill_speed: '270',
+    internal_solid_infill_speed: '250', top_surface_speed: '200', gap_infill_speed: '250', bridge_speed: '50', travel_speed: '500',
+    initial_layer_speed: '50', initial_layer_infill_speed: '105', support_speed: '150', support_interface_speed: '80',
+    default_acceleration: '6000', outer_wall_acceleration: '5000', inner_wall_acceleration: '0', top_surface_acceleration: '2000',
+    travel_acceleration: '10000', initial_layer_acceleration: '500', sparse_infill_acceleration: '100%',
+    slow_down_layer_time: ['4'], slow_down_min_speed: ['20'], slow_down_for_layer_cooling: ['1'], enable_support: '0',
+    support_type: 'normal(auto)', support_threshold_angle: '30', enable_prime_tower: '0', printer_model: '', curr_bed_type: 'Textured PEI Plate',
+  });
+
+  /* ======================================================================================================
+     Malha: leitor em fluxo (bytes), vértices E triângulos, nos dois formatos do Bambu (malha no modelo raiz ou em
+     3D/Objects/*.model com p:path). Sem DOM: varre os bytes procurando as tags.
+     ====================================================================================================== */
+  function numeroBytes(b, i, f) {
+    while (i < f && (b[i] === 32 || b[i] === 9 || b[i] === 10 || b[i] === 13)) i++;
+    let s = 1, v = 0, k = i, dig = false;
+    if (b[k] === 45) { s = -1; k++; } else if (b[k] === 43) k++;
+    while (k < f && b[k] >= 48 && b[k] <= 57) { v = v * 10 + (b[k] - 48); k++; dig = true; }
+    if (k < f && b[k] === 46) {
+      k++;
+      let d = 0, esc = 1;
+      while (k < f && b[k] >= 48 && b[k] <= 57) { if (esc < 1e17) { d = d * 10 + (b[k] - 48); esc *= 10; } k++; dig = true; }
+      v += d / esc;
+    }
+    if (dig && k < f && (b[k] === 101 || b[k] === 69)) {
+      k++;
+      let se = 1, e = 0;
+      if (b[k] === 45) { se = -1; k++; } else if (b[k] === 43) k++;
+      while (k < f && b[k] >= 48 && b[k] <= 57) { e = e * 10 + (b[k] - 48); k++; if (e > 400) break; }
+      v *= Math.pow(10, se * e);
+    }
+    return dig ? s * v : NaN;
+  }
+  function inteiroBytes(b, i, f) {
+    while (i < f && (b[i] === 32 || b[i] === 9)) i++;
+    let v = 0, dig = false;
+    while (i < f && b[i] >= 48 && b[i] <= 57) { v = v * 10 + (b[i] - 48); i++; dig = true; if (v > 4294967295) return -1; }
+    return dig ? v : -1;
+  }
+  const txtBytes = (b, i, f) => { let s = ''; for (let k = i; k < f; k++) s += String.fromCharCode(b[k]); return s; };
+  function utf8Bytes(b, i, f) { try { return new TextDecoder('utf-8').decode(b.subarray(i, f)); } catch (e) { return txtBytes(b, i, f); } }
+  function desescapar(s) {
+    return String(s).replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, n) => {
+      const l = n.toLowerCase();
+      if (l === 'lt') return '<'; if (l === 'gt') return '>'; if (l === 'amp') return '&'; if (l === 'quot') return '"'; if (l === 'apos') return "'";
+      const c = l.charAt(1) === 'x' ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10);
+      return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : '';
+    });
+  }
+  /* Caminho de uma parte -> chave do zip.mapa (minúsculas, sem barra no começo). */
+  function chaveParte(alvo) {
+    let s = String(alvo == null ? '' : alvo).trim().replace(/\\/g, '/');
+    if (/%[0-9a-f]{2}/i.test(s)) { try { s = decodeURIComponent(s); } catch (e) { /* fica */ } }
+    const partes = [];
+    for (const p of s.split('/')) { if (p === '' || p === '.') continue; if (p === '..') partes.pop(); else partes.push(p); }
+    return partes.join('/').toLowerCase();
+  }
+  function lerTransform(s) {
+    if (s == null) return [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    const v = String(s).trim().split(/\s+/);
+    if (v.length !== 12) return null;
+    const r = v.map(Number);
+    return r.every(isFinite) ? r : null;
+  }
+  function compor(A, B) {   // aplica B e depois A
+    const r = new Array(12);
+    for (let j = 0; j < 4; j++) {
+      const x = B[3 * j], y = B[3 * j + 1], z = B[3 * j + 2], t = j === 3 ? 1 : 0;
+      r[3 * j] = A[0] * x + A[3] * y + A[6] * z + t * A[9];
+      r[3 * j + 1] = A[1] * x + A[4] * y + A[7] * z + t * A[10];
+      r[3 * j + 2] = A[2] * x + A[5] * y + A[8] * z + t * A[11];
+    }
+    return r;
+  }
+  const det3 = T => T[0] * (T[4] * T[8] - T[7] * T[5]) - T[3] * (T[1] * T[8] - T[7] * T[2]) + T[6] * (T[1] * T[5] - T[4] * T[2]);
+  const UNIDADES = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
+
+  /* Estados de uma pintura de cor (o mesmo formato que a parte 2 decodifica): devolve a máscara das extrusoras pintadas
+     (bit n = extrusora n; bit 0 = a do próprio objeto) ou -1 quando o texto não é do formato conhecido. */
+  const HEX = '0123456789ABCDEF';
+  function mascaraPintura(b, i, f) {
+    if (f <= i) return 0;
+    let pos = f - 1, pend = 1, masc = 0;
+    const prox = () => { if (pos < i) return -1; const c = b[pos--]; const ch = String.fromCharCode(c).toUpperCase(); return HEX.indexOf(ch); };
+    while (pend > 0) {
+      const g = prox();
+      if (g < 0) return -1;
+      pend--;
+      const lados = g & 3;
+      if (lados) { pend += lados + 1; if (pend > 4096) return -1; continue; }
+      let est = g >> 2;
+      if (est === 3) { const z = prox(); if (z < 0 || z === 15) return -1; est = z + 3; }
+      masc |= 1 << Math.min(est, 15);
+    }
+    return pos < i ? masc : -1;
+  }
+
+  function novoObjeto(id) {
+    return { id, tipo: '', comps: [], nv: 0, nt: 0, vx: null, tri: null, pint: null, nome: '' };
+  }
+  function crescer(arr, Tipo, min) {
+    if (arr && arr.length >= min) return arr;
+    const n = Math.max(min, arr ? arr.length * 2 : 3 * 4096);
+    const novo = new Tipo(n);
+    if (arr) novo.set(arr);
+    return novo;
+  }
+
+  /* Lê um arquivo de modelo. guardar(id) diz se a malha do objeto interessa (as outras só são contadas). */
+  async function lerArquivoModelo(zip, nome, guardar, conta, limiteBytes) {
+    const r = { chave: chaveParte(nome), objetos: new Map(), itens: [], fator: 1, prefixoP: 'p', metadados: Object.create(null) };
+    let resto = null, obj = null, guarda = false, modo = 0, pilha = 0;
+    const TAG = b => b;
+    void TAG;
+    function atributosGerais(b, i, f) {   // tag inteira -> { nome: valor } (texto já desescapado)
+      const a = Object.create(null);
+      let k = i;
+      while (k < f) {
+        while (k < f && (b[k] === 32 || b[k] === 9 || b[k] === 10 || b[k] === 13)) k++;
+        const n0 = k;
+        while (k < f && b[k] !== 61 && b[k] !== 32 && b[k] !== 62 && b[k] !== 47) k++;
+        const nomeA = txtBytes(b, n0, k);
+        while (k < f && b[k] === 32) k++;
+        if (b[k] !== 61) { k++; continue; }
+        k++;
+        while (k < f && b[k] === 32) k++;
+        const q = b[k];
+        if (q !== 34 && q !== 39) { k++; continue; }
+        const v0 = ++k;
+        while (k < f && b[k] !== q) k++;
+        if (nomeA && !(nomeA in a)) a[nomeA] = desescapar(utf8Bytes(b, v0, k));
+        k++;
+      }
+      return a;
+    }
+    function vertice(b, i, f) {
+      let x = NaN, y = NaN, z = NaN, k = i;
+      while (k < f) {
+        while (k < f && b[k] !== 61) k++;
+        if (k >= f) break;
+        const c = b[k - 1];
+        let q = k + 1;
+        while (q < f && b[q] !== 34 && b[q] !== 39) q++;
+        const aspa = b[q], v0 = q + 1;
+        let v1 = v0;
+        while (v1 < f && b[v1] !== aspa) v1++;
+        const val = numeroBytes(b, v0, v1);
+        if (c === 120) x = val; else if (c === 121) y = val; else if (c === 122) z = val;
+        k = v1 + 1;
+      }
+      if (!guarda) { obj.nv++; return; }
+      if (!(isFinite(x) && isFinite(y) && isFinite(z))) throw falha(M0.invalido || MSG.estErro);
+      obj.vx = crescer(obj.vx, Float32Array, 3 * obj.nv + 3);
+      obj.vx[3 * obj.nv] = x; obj.vx[3 * obj.nv + 1] = y; obj.vx[3 * obj.nv + 2] = z;
+      obj.nv++;
+    }
+    function triangulo(b, i, f) {
+      if (!guarda) { obj.nt++; return; }
+      let v1 = -1, v2 = -1, v3 = -1, k = i, pint = 0;
+      while (k < f) {
+        while (k < f && b[k] !== 61) k++;
+        if (k >= f) break;
+        // nome do atributo: de trás para frente até o espaço
+        let n1 = k; while (n1 > i && b[n1 - 1] === 32) n1--;
+        let n0 = n1; while (n0 > i && b[n0 - 1] !== 32 && b[n0 - 1] !== 9 && b[n0 - 1] !== 10) n0--;
+        let q = k + 1;
+        while (q < f && b[q] !== 34 && b[q] !== 39) q++;
+        const aspa = b[q], a0 = q + 1;
+        let a1 = a0;
+        while (a1 < f && b[a1] !== aspa) a1++;
+        const len = n1 - n0;
+        if (len === 2 && b[n0] === 118) {
+          const d = b[n0 + 1];
+          if (d === 49) v1 = inteiroBytes(b, a0, a1); else if (d === 50) v2 = inteiroBytes(b, a0, a1); else if (d === 51) v3 = inteiroBytes(b, a0, a1);
+        } else if (len === 11 && b[n0] === 112 && b[n0 + 6] === 99) {   // paint_color
+          const m = mascaraPintura(b, a0, a1);
+          pint = m < 0 ? 0x8000 : m;
+        }
+        k = a1 + 1;
+      }
+      if (v1 < 0 || v2 < 0 || v3 < 0) throw falha(M0.invalido || MSG.estErro);
+      obj.tri = crescer(obj.tri, Uint32Array, 3 * obj.nt + 3);
+      obj.tri[3 * obj.nt] = v1; obj.tri[3 * obj.nt + 1] = v2; obj.tri[3 * obj.nt + 2] = v3;
+      if (pint) {
+        if (!obj.pint) obj.pint = new Uint16Array(Math.max(1024, obj.tri.length / 3));
+        else if (obj.pint.length <= obj.nt) obj.pint = crescer(obj.pint, Uint16Array, obj.tri.length / 3);
+        obj.pint[obj.nt] = pint;
+      }
+      obj.nt++;
+      if (++conta.triangulos > conta.limite) throw falha(conta.msg, 'malha');
+    }
+    function tag(b, i, f) {   // b[i] = '<', b[f] = '>'
+      const c1 = b[i + 1];
+      if (c1 === 118 && b[i + 2] === 101 && b[i + 3] === 114 && b[i + 4] === 116) {   // vert...
+        if (b[i + 5] === 101 && b[i + 6] === 120) { if (obj) vertice(b, i + 7, f); return; }   // vertex
+        if (b[i + 5] === 105) { modo = 1; return; }   // vertices
+        return;
+      }
+      if (c1 === 116 && b[i + 2] === 114 && b[i + 3] === 105 && b[i + 8] === 101) {   // triangle(s)
+        if (b[i + 9] === 115) { modo = 2; return; }   // triangles
+        if (obj) triangulo(b, i + 9, f);
+        return;
+      }
+      if (c1 === 47) {   // fechamento
+        if (b[i + 2] === 111 && b[i + 3] === 98 && b[i + 4] === 106) { obj = null; guarda = false; }   // </object>
+        else if (b[i + 2] === 118 || b[i + 2] === 116) modo = 0;
+        pilha = Math.max(0, pilha - 1);
+        return;
+      }
+      if (c1 === 111 && b[i + 2] === 98 && b[i + 3] === 106 && b[i + 4] === 101) {   // object
+        const a = atributosGerais(b, i + 7, f);
+        const id = /^\d{1,10}$/.test(String(a.id || '').trim()) ? Number(a.id) : -1;
+        if (id < 0) throw falha(M0.invalido || MSG.estErro);
+        obj = novoObjeto(id);
+        obj.nome = cortar(a.name || '', 200);
+        r.objetos.set(id, obj);
+        guarda = guardar(id);
+        if (b[f - 1] === 47) { obj = null; guarda = false; }
+        return;
+      }
+      if (c1 === 99 && b[i + 2] === 111 && b[i + 3] === 109 && b[i + 4] === 112 && b[i + 9] === 116) {   // component(s)
+        if (b[i + 10] === 115) { if (obj) obj.tipo = 'componentes'; return; }
+        if (!obj) return;
+        const a = atributosGerais(b, i + 10, f);
+        let caminho = null;
+        for (const k in a) if (/:path$/i.test(k) || k === 'path') caminho = a[k];
+        const T = lerTransform(a.transform);
+        const id = /^\d{1,10}$/.test(String(a.objectid || '').trim()) ? Number(a.objectid) : -1;
+        if (id < 0 || !T) throw falha(M0.invalido || MSG.estErro);
+        obj.tipo = 'componentes';
+        if (obj.comps.length < 4096) obj.comps.push({ objectid: id, arquivo: caminho ? chaveParte(caminho) : r.chave, T });
+        return;
+      }
+      if (c1 === 109 && b[i + 2] === 101 && b[i + 3] === 115 && b[i + 4] === 104) { if (obj) obj.tipo = 'malha'; return; }   // mesh
+      if (c1 === 109 && b[i + 2] === 111 && b[i + 3] === 100 && b[i + 4] === 101 && b[i + 5] === 108) {   // model
+        const a = atributosGerais(b, i + 6, f);
+        const u = String(a.unit || 'millimeter').toLowerCase();
+        r.fator = UNIDADES[u] || 1;
+        return;
+      }
+      if (c1 === 105 && b[i + 2] === 116 && b[i + 3] === 101 && b[i + 4] === 109) {   // item
+        const a = atributosGerais(b, i + 5, f);
+        let caminho = null;
+        for (const k in a) if (/:path$/i.test(k)) caminho = a[k];
+        const id = /^\d{1,10}$/.test(String(a.objectid || '').trim()) ? Number(a.objectid) : -1;
+        const T = lerTransform(a.transform);
+        if (r.itens.length < 4096 && id >= 0 && T) {
+          const pr = a.printable;
+          r.itens.push({ objectid: id, T, arquivo: caminho ? chaveParte(caminho) : null, printable: pr == null ? true : !/^\s*(0|false)\s*$/i.test(pr) });
+        }
+        return;
+      }
+    }
+    function processar(b, final) {
+      let p = 0;
+      const n = b.length;
+      for (;;) {
+        const i = b.indexOf(60, p);
+        if (i < 0) { p = n; break; }
+        if (i + 12 > n && !final) { p = i; break; }
+        const c1 = b[i + 1];
+        if (c1 === 33) {   // <!-- --> ou <![CDATA[ ]]>
+          const ehCom = b[i + 2] === 45;
+          let j = i + 4;
+          for (;;) {
+            j = b.indexOf(62, j);
+            if (j < 0) break;
+            if (ehCom ? (b[j - 1] === 45 && b[j - 2] === 45) : (b[j - 1] === 93 && b[j - 2] === 93)) break;
+            j++;
+          }
+          if (j < 0) { if (final) throw falha(M0.invalido || MSG.estErro); p = i; break; }
+          p = j + 1;
+          continue;
+        }
+        let f = b.indexOf(62, i + 1);
+        if (f < 0) { if (final) throw falha(M0.invalido || MSG.estErro); p = i; break; }
+        if (c1 === 63) { p = f + 1; continue; }
+        // aspas podem ter '>' dentro: confere a paridade das aspas até o '>'
+        let aspas = 0;
+        for (let k = i + 1; k < f; k++) if (b[k] === 34) aspas++;
+        while (aspas % 2 === 1) {
+          const g = b.indexOf(62, f + 1);
+          if (g < 0) { f = -1; break; }
+          for (let k = f; k < g; k++) if (b[k] === 34) aspas++;
+          f = g;
+        }
+        if (f < 0) { if (final) throw falha(M0.invalido || MSG.estErro); p = i; break; }
+        if (modo === 0 || c1 === 118 || c1 === 116 || c1 === 47) tag(b, i, f);
+        p = f + 1;
+      }
+      return p;
+    }
+    const pedaco = p => {
+      let b = p;
+      if (resto && resto.length) { b = new Uint8Array(resto.length + p.length); b.set(resto); b.set(p, resto.length); }
+      const usado = processar(b, false);
+      resto = usado < b.length ? b.slice(usado) : null;
+      if (resto && resto.length > 8 * 1024 * 1024) throw falha(M0.invalido || MSG.estErro);
+    };
+    const res = await otmPercorrerParte(zip, nome, pedaco, { limite: limiteBytes });
+    if (!res.ok) throw falha(res.erro, res.codigo);
+    if (resto && resto.length) processar(resto, true);
+    void pilha;
+    return r;
+  }
+
+  /* ======================================================================================================
+     Fatias de uma peça: contornos (área, perímetro, ilhas, quinas, saliência) e grade por camada
+     ====================================================================================================== */
+  /* Camadas de um objeto: [{ z (topo), h }]. alturas: perfil de camada variável [z, h, z, h...] ou null; faixas:
+     [{ min, max, h }] com altura própria. */
+  function camadasDoObjeto(H, h0, h, perfil, faixas) {
+    const r = [];
+    if (!(H > 0)) return r;
+    const hMin = 0.04;
+    let z = Math.min(h0, H);
+    r.push({ z, h: z });
+    const alturaEm = zz => {
+      if (perfil && perfil.length >= 4) {
+        let hh = perfil[1];
+        for (let k = 0; k + 1 < perfil.length; k += 2) if (perfil[k] <= zz + 1e-6) hh = perfil[k + 1];
+        if (hh > 0.02) return hh;
+      }
+      if (faixas) for (const fx of faixas) if (zz >= fx.min - 1e-6 && zz < fx.max - 1e-6 && fx.h > 0.02) return fx.h;
+      return h;
+    };
+    let guarda = 0;
+    while (z < H - 1e-4 && guarda++ < 100000) {
+      let hh = alturaEm(z);
+      if (!(hh > 0.02)) hh = 0.2;
+      if (z + hh > H - hMin * 0.5) hh = H - z;
+      if (hh < hMin && r.length > 1) { r[r.length - 1].z = H; r[r.length - 1].h += hh; break; }
+      z += hh;
+      r.push({ z, h: hh });
+    }
+    return r;
+  }
+
+  /* Prepara a geometria de uma peça (instância) no mundo: vértices em Float64Array, triângulos orientados para fora,
+     a extrusora e a pintura de cada triângulo. partes: [{ malha, M, neg, extrusora }]. */
+  function montarPeca(partes) {
+    let nv = 0, nt = 0;
+    for (const p of partes) { nv += p.malha.nv; nt += p.malha.nt; }
+    const V = new Float64Array(3 * nv), T = new Uint32Array(3 * nt), EX = new Uint8Array(nt), NEG = new Uint8Array(nt);
+    let PI = null;
+    let bv = 0, bt = 0;
+    const caixa = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+    let abertas = 0;
+    for (const p of partes) {
+      const m = p.malha, A = p.M, vx = m.vx, tri = m.tri;
+      for (let k = 0; k < m.nv; k++) {
+        const x = vx[3 * k], y = vx[3 * k + 1], z = vx[3 * k + 2];
+        const X = A[0] * x + A[3] * y + A[6] * z + A[9], Y = A[1] * x + A[4] * y + A[7] * z + A[10], Z = A[2] * x + A[5] * y + A[8] * z + A[11];
+        V[3 * (bv + k)] = X; V[3 * (bv + k) + 1] = Y; V[3 * (bv + k) + 2] = Z;
+        if (!p.neg) {
+          if (X < caixa.x0) caixa.x0 = X; if (X > caixa.x1) caixa.x1 = X;
+          if (Y < caixa.y0) caixa.y0 = Y; if (Y > caixa.y1) caixa.y1 = Y;
+          if (Z < caixa.z0) caixa.z0 = Z; if (Z > caixa.z1) caixa.z1 = Z;
+        }
+      }
+      const vira = (det3(A) < 0) !== !!p.neg;
+      for (let t = 0; t < m.nt; t++) {
+        let a = tri[3 * t], b = tri[3 * t + 1], c = tri[3 * t + 2];
+        if (a >= m.nv || b >= m.nv || c >= m.nv) { a = b = c = 0; abertas++; }
+        if (vira) { const s = b; b = c; c = s; }
+        T[3 * (bt + t)] = a + bv; T[3 * (bt + t) + 1] = b + bv; T[3 * (bt + t) + 2] = c + bv;
+        EX[bt + t] = p.extrusora;
+        NEG[bt + t] = p.neg ? 1 : 0;
+        if (m.pint && m.pint[t]) { if (!PI) PI = new Uint16Array(nt); PI[bt + t] = m.pint[t]; }
+      }
+      bv += m.nv; bt += m.nt;
+    }
+    return { V, T, EX, NEG, PI, nv, nt, caixa, ruins: abertas };
+  }
+
+  /* Volume (tetraedros com sinal), área e a área das faces de baixo por inclinação. */
+  function medirPeca(P) {
+    const V = P.V, T = P.T;
+    let vol = 0, area = 0;
+    for (let t = 0; t < P.nt; t++) {
+      const a = 3 * T[3 * t], b = 3 * T[3 * t + 1], c = 3 * T[3 * t + 2];
+      const ax = V[a], ay = V[a + 1], az = V[a + 2], bx = V[b], by = V[b + 1], bz = V[b + 2], cx = V[c], cy = V[c + 1], cz = V[c + 2];
+      vol += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
+      const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      area += Math.sqrt(nx * nx + ny * ny + nz * nz) / 2;
+    }
+    return { volume: vol, area };
+  }
+
+  /* Arestas sem par (malha aberta): conta rápida por chave de aresta. */
+  function arestasSoltas(P) {
+    if (P.nt > 3000000) return 0;
+    const mapa = new Map();
+    const T = P.T, N = P.nv + 1;
+    for (let t = 0; t < P.nt; t++) {
+      for (let e = 0; e < 3; e++) {
+        const a = T[3 * t + e], b = T[3 * t + (e + 1) % 3];
+        if (a === b) continue;
+        const k = a < b ? a * N + b : b * N + a, s = a < b ? 1 : -1;
+        mapa.set(k, (mapa.get(k) || 0) + s);
+      }
+    }
+    let soltas = 0;
+    for (const v of mapa.values()) if (v !== 0) soltas++;
+    return soltas;
+  }
+
+  /* Fatia uma peça. Devolve uma camada por altura com: área, perímetro, ilhas (contornos com área positiva), furos,
+     quinas, comprimento de parede em saliência por quarto (1/4..4/4), comprimento por extrusora (pintura), e as frações
+     da grade: topo, fundo, ponte, área de suporte. cfg = configuração efetiva do objeto. */
+  function fatiarPeca(P, camadas, cfg, op) {
+    const V = P.V, T = P.T, nt = P.nt;
+    const n = camadas.length;
+    // triângulos ordenados pela menor altura
+    const zmin = new Float64Array(nt), zmax = new Float64Array(nt);
+    for (let t = 0; t < nt; t++) {
+      const a = V[3 * T[3 * t] + 2], b = V[3 * T[3 * t + 1] + 2], c = V[3 * T[3 * t + 2] + 2];
+      zmin[t] = Math.min(a, b, c); zmax[t] = Math.max(a, b, c);
+    }
+    const ordem = new Uint32Array(nt);
+    for (let t = 0; t < nt; t++) ordem[t] = t;
+    ordem.sort((p, q) => zmin[p] - zmin[q]);
+    const ativos = [];
+    let prox = 0;
+    // grade (bitmap)
+    const cx = P.caixa, larg = Math.max(0.1, cx.x1 - cx.x0), prof = Math.max(0.1, cx.y1 - cx.y0);
+    const orcamento = op.celular ? 4e6 : 1.6e7;
+    let px = Math.sqrt(larg * prof * Math.max(1, n) / orcamento);
+    px = lim(px, op.celular ? 0.35 : 0.25, 1.0);
+    if (Math.sqrt(larg * prof * Math.max(1, n) / orcamento) > 1.0) op.gradeGrossa = true;
+    const nx = Math.ceil(larg / px) + 3, ny = Math.ceil(prof / px) + 3, NPX = nx * ny;
+    const gx0 = cx.x0 - px, gy0 = cx.y0 - px;
+    // janela de bits por pixel: bit 0 = camada mais nova fatiada; avalia a camada que ficou kt camadas atrás
+    const espessura = (k, esp, h) => Math.max(k, esp > 0 ? Math.ceil(esp / Math.max(h, 0.04) - 1e-6) : 0);
+    const hsOrd = camadas.slice(1).map(c => c.h).sort((a, b) => a - b);
+    const hRef = hsOrd.length ? hsOrd[Math.floor(hsOrd.length / 2)] : (camadas[0] ? camadas[0].h : 0.2);
+    let kt = espessura(Math.round(num(cfg, 'top_shell_layers', 4)), num(cfg, 'top_shell_thickness', 0), hRef);
+    let kb = espessura(Math.round(num(cfg, 'bottom_shell_layers', 3)), num(cfg, 'bottom_shell_thickness', 0), hRef);
+    const vaso = ligado(cfg, 'spiral_mode');
+    if (vaso) kt = 0;
+    kt = lim(kt, 0, 20); kb = lim(kb, 0, 20);
+    if (kt + kb > 30) kb = 30 - kt;   // a janela de bits tem 32 posições
+    const JAN = new Uint32Array(NPX);
+    const ultimoCheio = new Int32Array(NPX).fill(-1);   // última camada (já avaliada) em que o pixel tinha peça
+    const atual = new Uint8Array(NPX), interior = new Uint8Array(NPX), aux = new Uint8Array(NPX), aux2 = new Uint8Array(NPX);
+    const estado = new Uint8Array(NPX);   // classe do pixel na camada avaliada antes: 0 fora do miolo, 1 esparso, 2 sólido
+    const classe = new Uint8Array(NPX);   // a mesma classe na camada avaliada agora
+    function erodir(m, passos) {   // cruz e quadrado alternados (aproxima um disco)
+      for (let passo = 0; passo < passos; passo++) {
+        aux2.set(m);
+        const quadrado = passo % 2 === 1;
+        for (let j = 1; j < ny - 1; j++) {
+          const base = j * nx;
+          for (let ii = 1; ii < nx - 1; ii++) {
+            const p = base + ii;
+            if (!aux2[p]) continue;
+            if (!aux2[p - 1] || !aux2[p + 1] || !aux2[p - nx] || !aux2[p + nx] ||
+              (quadrado && (!aux2[p - nx - 1] || !aux2[p - nx + 1] || !aux2[p + nx - 1] || !aux2[p + nx + 1]))) m[p] = 0;
+          }
+        }
+        for (let ii = 0; ii < nx; ii++) { m[ii] = 0; m[(ny - 1) * nx + ii] = 0; }
+        for (let j = 0; j < ny; j++) { m[j * nx] = 0; m[j * nx + nx - 1] = 0; }
+      }
+    }
+    function dilatar(m, passos, teto) {   // dilata em cruz, sem passar de teto (o miolo antes da abertura)
+      for (let passo = 0; passo < passos; passo++) {
+        aux2.set(m);
+        for (let j = 1; j < ny - 1; j++) {
+          const base = j * nx;
+          for (let ii = 1; ii < nx - 1; ii++) {
+            const p = base + ii;
+            if (aux2[p] || !teto[p]) continue;
+            if (aux2[p - 1] || aux2[p + 1] || aux2[p - nx] || aux2[p + nx]) m[p] = 1;
+          }
+        }
+      }
+    }
+    const mascTopo = kt > 0 ? (((1 << kt) >>> 0) - 1) >>> 0 : 0;
+    // suporte
+    const sup = ligado(cfg, 'enable_support') || num(cfg, 'raft_layers', 0) > 0;
+    const angSup = num(cfg, 'support_threshold_angle', 30) > 0 ? num(cfg, 'support_threshold_angle', 30) : 30;
+    const cosSup = Math.cos(angSup * Math.PI / 180);
+    const soMesa = ligado(cfg, 'support_on_build_plate_only');
+    const supDif = new Float64Array(n + 2);   // área de suporte por camada (diferenças)
+    let supInterface = 0, supColunas = 0;
+    // saliências (faces de baixo, mais deitadas que o limite) por camada: [área projetada, cx, cy]
+    const salPorCamada = [];
+    if (sup) {
+      const zt = camadas.map(c => c.z);
+      for (let t = 0; t < nt; t++) {
+        const a = 3 * T[3 * t], b = 3 * T[3 * t + 1], c = 3 * T[3 * t + 2];
+        const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+        const nX = uy * vz - uz * vy, nY = uz * vx - ux * vz, nZ = ux * vy - uy * vx;
+        const nn = Math.sqrt(nX * nX + nY * nY + nZ * nZ);
+        if (!(nn > 0) || nZ >= 0 || -nZ / nn < cosSup) continue;
+        const zc = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
+        if (zc < (camadas[0] ? camadas[0].z : 0.2) + 1e-6) continue;   // no chão
+        // camada desta face (a primeira com topo acima do centro)
+        let lo = 0, hi = zt.length - 1;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (zt[mid] < zc) lo = mid + 1; else hi = mid; }
+        (salPorCamada[lo] || (salPorCamada[lo] = [])).push(-nZ / 2, (V[a] + V[b] + V[c]) / 3, (V[a + 1] + V[b + 1] + V[c + 1]) / 3);
+      }
+    }
+    // espessura das paredes, para tirar a faixa das paredes da grade
+    const nParedes = vaso ? 1 : Math.max(0, Math.round(num(cfg, 'wall_loops', 2)));
+    const bico = num(cfg, 'nozzle_diameter', 0.4);
+    const largura = k => { const v = num(cfg, k, 0); const pct = ehPct(cfg, k); const lw = num(cfg, 'line_width', 0.42); return v > 0 ? (pct ? v / 100 * bico : v) : (lw > 0 ? lw : bico * 1.05); };
+    const wO = largura('outer_wall_line_width'), wI = largura('inner_wall_line_width');
+    const espParedes = nParedes > 0 ? wO + (nParedes - 1) * wI : 0;
+    const passosErosao = Math.max(1, Math.round(espParedes / px));
+    const res = [];
+    // segmentos da camada atual
+    let sx1 = new Float64Array(4096), sy1 = new Float64Array(4096), sx2 = new Float64Array(4096), sy2 = new Float64Array(4096);
+    let sIni = new Float64Array(4096), sFim = new Float64Array(4096), sTri = new Uint32Array(4096);
+    const ehPintada = !!P.PI;
+    const NV1 = P.nv + 1;
+    for (let i = 0; i < n + kt; i++) {
+      // ---- fatia a camada i (se existe) e põe na janela
+      if (i < n) {
+        const c = camadas[i], zc = c.z - c.h / 2;
+        while (prox < nt && zmin[ordem[prox]] <= zc) { ativos.push(ordem[prox]); prox++; }
+        let ns = 0;
+        let w = 0;
+        for (let r = 0; r < ativos.length; r++) {
+          const t = ativos[r];
+          if (zmax[t] < zc) continue;
+          ativos[w++] = t;
+          if (zmax[t] <= zc) continue;   // todo abaixo (ou tocando)
+          const ia = T[3 * t], ib = T[3 * t + 1], ic = T[3 * t + 2];
+          const za = V[3 * ia + 2], zb = V[3 * ib + 2], zcc = V[3 * ic + 2];
+          const aa = za > zc, ab = zb > zc, ac = zcc > zc;
+          if (aa === ab && ab === ac) continue;
+          // aresta que desce (de cima para baixo) e a que sobe, na ordem a->b->c->a
+          let dI = -1, dJ = -1, uI = -1, uJ = -1;
+          const ver = (p, q, ap, aq) => { if (ap && !aq) { dI = p; dJ = q; } else if (!ap && aq) { uI = p; uJ = q; } };
+          ver(ia, ib, aa, ab); ver(ib, ic, ab, ac); ver(ic, ia, ac, aa);
+          if (dI < 0 || uI < 0) continue;
+          const corte = (p, q) => {
+            const zp = V[3 * p + 2], zq = V[3 * q + 2], s = (zc - zp) / (zq - zp);
+            return [V[3 * p] + s * (V[3 * q] - V[3 * p]), V[3 * p + 1] + s * (V[3 * q + 1] - V[3 * p + 1])];
+          };
+          const A1 = corte(dI, dJ), A2 = corte(uI, uJ);
+          if (ns >= sx1.length) {
+            const g = x => { const nn = new (x.constructor)(x.length * 2); nn.set(x); return nn; };
+            sx1 = g(sx1); sy1 = g(sy1); sx2 = g(sx2); sy2 = g(sy2); sIni = g(sIni); sFim = g(sFim); sTri = g(sTri);
+          }
+          sx1[ns] = A1[0]; sy1[ns] = A1[1]; sx2[ns] = A2[0]; sy2[ns] = A2[1];
+          sIni[ns] = dI < dJ ? dI * NV1 + dJ : dJ * NV1 + dI;
+          sFim[ns] = uI < uJ ? uI * NV1 + uJ : uJ * NV1 + uI;
+          sTri[ns] = t;
+          ns++;
+        }
+        ativos.length = w;
+        // ---- contornos: encadeia pelos lados (aresta onde um segmento termina = onde o próximo começa)
+        let area = 0, perim = 0, ilhas = 0, furos = 0, quinas = 0, abertos = 0, aIlhas = 0, aFuros = 0, pIlhas = 0, pFuros = 0;
+        const sal = [0, 0, 0, 0];
+        let fvs = 0;
+        const porExt = new Map();
+        const comeco = new Map();
+        for (let s = 0; s < ns; s++) comeco.set(sIni[s], s);
+        const usado = new Uint8Array(ns);
+        const hCam = c.h;
+        for (let s0 = 0; s0 < ns; s0++) {
+          if (usado[s0]) continue;
+          let s = s0, a = 0, L = 0, q = 0, k = 0, fechado = false;
+          let dxAnt = 0, dyAnt = 0, primeiroDx = 0, primeiroDy = 0;
+          while (s !== undefined && !usado[s] && k < 10000000) {
+            usado[s] = 1; k++;
+            const x1 = sx1[s], y1 = sy1[s], x2 = sx2[s], y2 = sy2[s];
+            a += (x1 * y2 - x2 * y1) / 2;
+            const dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy);
+            L += len;
+            if (len > 1e-9) {
+              if (k === 1) { primeiroDx = dx / len; primeiroDy = dy / len; } else {
+                const cos = (dxAnt * dx + dyAnt * dy) / len;
+                if (cos < 0.5) q++;   // vira mais de 60 graus
+              }
+              dxAnt = dx / len; dyAnt = dy / len;
+            }
+            // saliência da parede: inclinação da face do triângulo
+            const t = sTri[s];
+            const ia = 3 * T[3 * t], ib = 3 * T[3 * t + 1], ic = 3 * T[3 * t + 2];
+            const ux = V[ib] - V[ia], uy = V[ib + 1] - V[ia + 1], uz = V[ib + 2] - V[ia + 2], vx = V[ic] - V[ia], vy = V[ic + 1] - V[ia + 1], vz = V[ic + 2] - V[ia + 2];
+            const nX = uy * vz - uz * vy, nY = uz * vx - ux * vz, nZ = ux * vy - uy * vx;
+            const nn = Math.sqrt(nX * nX + nY * nY + nZ * nZ);
+            if (nn > 0 && nZ < 0 && len > 0) {
+              const sz = -nZ / nn, hor = Math.sqrt(Math.max(1e-12, 1 - sz * sz));
+              const frac = hCam * (sz / hor) / wO;   // parte da linha sem apoio
+              if (frac > 0.25) sal[frac >= 1 ? 3 : frac >= 0.75 ? 2 : frac >= 0.5 ? 1 : 0] += len;
+            } else if (nn > 0 && nZ > OTM_ESTIMAR.material.fvsMinNz * nn && len > 0 && kt > 0) {
+              // topo inclinado: o fatiador põe sólido numa faixa de kt × deslocamento por camada logo dentro das paredes
+              // ("floating vertical shell"); a grade só vê o que passa da faixa das paredes
+              const sz = nZ / nn, hor = Math.sqrt(Math.max(1e-12, 1 - sz * sz));
+              fvs += len * Math.min(kt * hCam * sz / hor, espParedes);
+            }
+            if (ehPintada || P.EX[t] !== 1) {
+              let ex = P.EX[t];
+              const pm = ehPintada ? P.PI[t] : 0;
+              if (pm && pm !== 0x8000) {
+                let cont = 0;
+                for (let e = 0; e < 16; e++) if (pm & (1 << e)) cont++;
+                for (let e = 0; e < 16; e++) if (pm & (1 << e)) { const ee = e === 0 ? ex : e; porExt.set(ee, (porExt.get(ee) || 0) + len / cont); }
+              } else porExt.set(ex, (porExt.get(ex) || 0) + len);
+            } else porExt.set(1, (porExt.get(1) || 0) + len);
+            const nxt = comeco.get(sFim[s]);
+            if (nxt === s0) { fechado = true; const cos = dxAnt * primeiroDx + dyAnt * primeiroDy; if (cos < 0.5) q++; break; }
+            s = nxt;
+          }
+          area += a; perim += L; quinas += q;
+          if (!fechado) abertos++;
+          if (a > 1e-6) { ilhas++; aIlhas += a; pIlhas += L; } else if (a < -1e-6) { furos++; aFuros -= a; pFuros += L; }
+        }
+        res.push({ z: c.z, h: c.h, area: Math.max(0, area), perim, ilhas, furos, aIlhas, aFuros, pIlhas, pFuros, quinas, abertos, sal, porExt, fvs,
+          fTopoSup: 0, fSol: 0, fFundoSup: 0, fPonteExt: 0, fPonteInt: 0, fEsp: 0, fFino: 0, nInterior: 0, supArea: 0 });
+        // ---- grade: preenchimento pela regra do enrolamento (nonzero), linha a linha
+        atual.fill(0);
+        if (ns) {
+          const cont = new Int32Array(ny + 1);
+          for (let s = 0; s < ns; s++) {
+            const ya = sy1[s], yb = sy2[s];
+            if (ya === yb) continue;
+            let j0 = Math.ceil((Math.min(ya, yb) - gy0) / px - 0.5), j1 = Math.ceil((Math.max(ya, yb) - gy0) / px - 0.5) - 1;
+            j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
+            for (let j = j0; j <= j1; j++) cont[j + 1]++;
+          }
+          for (let j = 0; j < ny; j++) cont[j + 1] += cont[j];
+          const tot = cont[ny];
+          const xs = new Float64Array(tot), ds = new Int8Array(tot), pos = cont.slice(0, ny);
+          for (let s = 0; s < ns; s++) {
+            const xa = sx1[s], ya = sy1[s], xb = sx2[s], yb = sy2[s];
+            if (ya === yb) continue;
+            let j0 = Math.ceil((Math.min(ya, yb) - gy0) / px - 0.5), j1 = Math.ceil((Math.max(ya, yb) - gy0) / px - 0.5) - 1;
+            j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
+            const d = yb > ya ? -1 : 1;
+            for (let j = j0; j <= j1; j++) {
+              const yc = gy0 + (j + 0.5) * px, s2 = (yc - ya) / (yb - ya);
+              const k = pos[j]++;
+              xs[k] = xa + s2 * (xb - xa); ds[k] = d;
+            }
+          }
+          for (let j = 0; j < ny; j++) {
+            const a0 = cont[j], a1 = cont[j + 1];
+            if (a1 - a0 < 2) continue;
+            // ordena o trecho (inserção: poucos cruzamentos por linha)
+            for (let k = a0 + 1; k < a1; k++) {
+              const xv = xs[k], dv = ds[k];
+              let m = k - 1;
+              while (m >= a0 && xs[m] > xv) { xs[m + 1] = xs[m]; ds[m + 1] = ds[m]; m--; }
+              xs[m + 1] = xv; ds[m + 1] = dv;
+            }
+            let wind = 0;
+            for (let k = a0; k < a1 - 1; k++) {
+              wind += ds[k];
+              if (wind > 0) {
+                const i0 = Math.max(0, Math.ceil((xs[k] - gx0) / px - 0.5)), i1 = Math.min(nx - 1, Math.ceil((xs[k + 1] - gx0) / px - 0.5) - 1);
+                const base = j * nx;
+                for (let ii = i0; ii <= i1; ii++) atual[base + ii] = 1;
+              }
+            }
+          }
+        }
+        for (let p = 0; p < NPX; p++) JAN[p] = ((JAN[p] << 1) | atual[p]) >>> 0;
+      } else {
+        for (let p = 0; p < NPX; p++) JAN[p] = (JAN[p] << 1) >>> 0;
+      }
+      // ---- avalia a camada e = i - kt (já tem as kt camadas de cima na janela)
+      const e = i - kt;
+      if (e < 0 || e >= n) continue;
+      const bitE = kt;   // posição da camada e na janela
+      // miolo = peça erodida pela faixa das paredes (cruz e quadrado alternados), depois aberto (erode e dilata 1
+      // pixel): o que some na abertura é estreito demais para o preenchimento (vira parede ou preenchimento de vão)
+      for (let p = 0; p < NPX; p++) interior[p] = (JAN[p] >>> bitE) & 1;
+      erodir(interior, passosErosao);
+      let nE1 = 0;
+      for (let p = 0; p < NPX; p++) nE1 += interior[p];
+      aux.set(interior);
+      erodir(interior, 1);
+      dilatar(interior, 1, aux);
+      const mascFundo = kb > 0 ? ((((1 << kb) >>> 0) - 1) << (bitE + 1)) >>> 0 : 0;
+      const bitCima = bitE - 1, bitBaixo = bitE + 1;
+      let nI = 0, nTopoSup = 0, nSol = 0, nFundoSup = 0, nPonteExt = 0, nPonteInt = 0, nEsp = 0, nCheio = 0;
+      for (let p = 0; p < NPX; p++) {
+        const jv = JAN[p];
+        if ((jv >>> bitE) & 1) nCheio++;
+        if (!interior[p]) { classe[p] = 0; continue; }
+        nI++;
+        const topo = kt > 0 && ((jv & mascTopo) >>> 0) !== mascTopo;
+        const fundo = e < kb || (kb > 0 && ((jv & mascFundo) >>> 0) !== mascFundo);
+        if (fundo) {
+          if (e === 0) nFundoSup++;
+          else if (!((jv >>> bitBaixo) & 1)) nPonteExt++;   // sobre o ar: ponte
+          else nSol++;
+          classe[p] = 2;
+        } else if (topo) {
+          if (bitCima >= 0 && !((jv >>> bitCima) & 1)) nTopoSup++;
+          else if (estado[p] === 1) nPonteInt++;   // primeira camada sólida sobre o preenchimento: ponte interna
+          else nSol++;
+          classe[p] = 2;
+        } else { nEsp++; classe[p] = 1; }
+      }
+      // borda entre o sólido e o esparso (o fatiador alarga o sólido para dentro do esparso)
+      let borda = 0;
+      for (let j = 0; j < ny - 1; j++) {
+        const base = j * nx;
+        for (let ii = 0; ii < nx - 1; ii++) {
+          const p = base + ii, a = classe[p], b = classe[p + 1], c2 = classe[p + nx];
+          if ((a === 1 && b === 2) || (a === 2 && b === 1)) borda++;
+          if ((a === 1 && c2 === 2) || (a === 2 && c2 === 1)) borda++;
+        }
+      }
+      estado.set(classe);
+      const R = res[e];
+      R.nInterior = nI; R.nCheio = nCheio; R.borda = borda * px;
+      R.fFino = nE1 > 0 ? lim(1 - nI / nE1, 0, 1) : (R.area > 0 ? 1 : 0);
+      if (nI) {
+        R.fTopoSup = nTopoSup / nI; R.fSol = nSol / nI; R.fFundoSup = nFundoSup / nI; R.fPonteExt = nPonteExt / nI;
+        R.fPonteInt = nPonteInt / nI; R.fEsp = nEsp / nI;
+      } else {   // grade grossa demais para o miolo: tudo sólido nas camadas de topo e fundo, senão esparso
+        const ehFundo = e < kb, ehTopo = e >= n - kt;
+        R.fFundoSup = e === 0 ? 1 : 0; R.fSol = !R.fFundoSup && (ehFundo || ehTopo) ? 1 : 0; R.fEsp = R.fFundoSup || R.fSol ? 0 : 1;
+        R.fTopoSup = 0; R.fPonteExt = 0; R.fPonteInt = 0;
+      }
+      // suporte: colunas embaixo das saliências desta camada até a peça de baixo (ou a mesa)
+      const lista = salPorCamada[e];
+      if (lista) {
+        for (let k = 0; k < lista.length; k += 3) {
+          const A = lista[k], ii = Math.floor((lista[k + 1] - gx0) / px), jj = Math.floor((lista[k + 2] - gy0) / px);
+          if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+          const de = ultimoCheio[jj * nx + ii];
+          if (soMesa && de >= 0) continue;
+          const a0 = de + 1, a1 = e - 1;
+          if (a1 < a0) continue;
+          supDif[a0] += A; supDif[a1 + 1] -= A;
+          supInterface += A; supColunas++;
+          if (a1 >= 0 && res[a1]) res[a1].contatoAqui = (res[a1].contatoAqui || 0) + A;
+        }
+      }
+      for (let p = 0; p < NPX; p++) if ((JAN[p] >>> bitE) & 1) ultimoCheio[p] = e;
+    }
+    let acc = 0;
+    let supTotal = 0;
+    for (let e = 0; e < n; e++) { acc += supDif[e]; res[e].supArea = Math.max(0, acc); supTotal += res[e].supArea; }
+    return { camadas: res, px, kt, kb, supInterface, supColunas, supTotal, vaso };
+  }
+
+  /* ======================================================================================================
+     Linhas, peso e tempo de cada camada de um objeto
+     ====================================================================================================== */
+  function tempoSegmento(c, v, a, vj) {   // trecho de comprimento c entre duas juntas a vj (0 = parado nas pontas)
+    if (!(c > 0) || !(v > 0)) return 0;
+    if (!(a > 0)) return c / v;
+    const j = vj > 0 ? Math.min(vj, v) : 0;
+    if (c >= (v * v - j * j) / a) return c / v + (v - j) * (v - j) / (a * v);
+    return 2 * (Math.sqrt(j * j + a * c) - j) / a;
+  }
+  /* Trecho típico do preenchimento esparso (mm entre paradas): o giroide e a colmeia são curvas em trechos curtos, que
+     a aceleração não deixa chegar à velocidade (medido nos G-codes: 4,5 mm a 3%, 2,4 mm a 10%, 1 mm a 40%); os padrões
+     de linhas retas vão de parede a parede (metade da corda média do miolo). */
+  function trechoPadrao(padrao, d, corda) {
+    const dd = Math.max(0.01, d || 0.15), meia = Math.max(0.5, corda * 0.5);
+    if (/gyroid/i.test(padrao)) return Math.min(meia, lim(4.5 * Math.pow(dd / 0.03, -0.557), 0.6, 10));
+    if (/honeycomb/i.test(padrao)) return Math.min(meia, lim(1.6 * Math.pow(dd / 0.25, -0.5), 0.6, 10));
+    if (/crosshatch/i.test(padrao)) return Math.min(meia, lim(2.6 * Math.pow(dd / 0.2, -0.5), 0.6, 10));
+    if (/lightning|hilbert|archimedean|octagram/i.test(padrao)) return Math.min(meia, 2);
+    return Math.max(1, meia);
+  }
+  function tempoLinhas(L, v, a, trecho, vj) {   // L mm em trechos de "trecho" mm
+    if (!(L > 0)) return 0;
+    const t = Math.max(trecho, 0.5);
+    return (L / t) * tempoSegmento(t, v, a, vj);
+  }
+
+  /* Parâmetros do objeto (larguras, velocidades, acelerações, densidade, material) */
+  function parametros(cfg, nFil) {
+    const bico = num(cfg, 'nozzle_diameter', 0.4);
+    const lw = num(cfg, 'line_width', 0) > 0 ? (ehPct(cfg, 'line_width') ? num(cfg, 'line_width', 105) / 100 * bico : num(cfg, 'line_width', 0.42)) : bico * 1.05;
+    const larg = k => { const v = num(cfg, k, 0); return v > 0 ? (ehPct(cfg, k) ? v / 100 * bico : v) : lw; };
+    const acel0 = num(cfg, 'default_acceleration', 6000) > 0 ? num(cfg, 'default_acceleration', 6000) : 6000;
+    const acelMax = num(cfg, 'machine_max_acceleration_extruding', 0) > 0 ? num(cfg, 'machine_max_acceleration_extruding', 0) : 20000;
+    const acel = k => {
+      const v = num(cfg, k, 0);
+      const r = v > 0 ? (ehPct(cfg, k) ? v / 100 * acel0 : v) : acel0;
+      return Math.min(r, acelMax);
+    };
+    const vel = (k, def) => { const v = num(cfg, k, def); return v > 0 ? v : def; };
+    const dens = String(texto(cfg, 'sparse_infill_density', '15%')).replace('%', '');
+    return {
+      bico, wO: larg('outer_wall_line_width'), wI: larg('inner_wall_line_width'), wS: larg('sparse_infill_line_width'),
+      wSol: larg('internal_solid_infill_line_width'), wT: larg('top_surface_line_width'), w0: larg('initial_layer_line_width'),
+      wSup: larg('support_line_width'),
+      paredes: Math.max(0, Math.round(num(cfg, 'wall_loops', 2))),
+      densidade: lim(parseFloat(dens) / 100 || 0, 0, 1), padrao: texto(cfg, 'sparse_infill_pattern', 'grid'),
+      vO: vel('outer_wall_speed', 200), vI: vel('inner_wall_speed', 300), vS: vel('sparse_infill_speed', 270),
+      vSol: vel('internal_solid_infill_speed', 250), vT: vel('top_surface_speed', 200), vGap: vel('gap_infill_speed', 250),
+      vPonte: vel('bridge_speed', 50), vSup: vel('support_speed', 150), vSupI: vel('support_interface_speed', 80),
+      v0: vel('initial_layer_speed', 50), v0i: vel('initial_layer_infill_speed', 105), vViagem: vel('travel_speed', 500),
+      vSal: [num(cfg, 'overhang_1_4_speed', 0), num(cfg, 'overhang_2_4_speed', 50), num(cfg, 'overhang_3_4_speed', 30), num(cfg, 'overhang_4_4_speed', 10)],
+      salLigado: !/^\s*(0|false)\s*$/i.test(texto(cfg, 'enable_overhang_speed', '1')),
+      aO: acel('outer_wall_acceleration'), aI: acel('inner_wall_acceleration'), aS: acel('sparse_infill_acceleration'),
+      aSol: acel('internal_solid_infill_acceleration'), aT: acel('top_surface_acceleration'), a0: acel('initial_layer_acceleration'),
+      aViagem: Math.min(num(cfg, 'travel_acceleration', 10000) > 0 ? num(cfg, 'travel_acceleration', 10000) : 10000,
+        num(cfg, 'machine_max_acceleration_travel', 0) > 0 ? num(cfg, 'machine_max_acceleration_travel', 0) : 20000),
+      aDef: Math.min(acel0, acelMax),
+      vMaxMaq: num(cfg, 'machine_max_speed_x', 0) > 0 ? num(cfg, 'machine_max_speed_x', 0) : 1000,
+      suporte: ligado(cfg, 'enable_support') || num(cfg, 'raft_layers', 0) > 0,
+      arvore: /tree/i.test(texto(cfg, 'support_type', 'normal(auto)')),
+      espacoSup: num(cfg, 'support_base_pattern_spacing', 2.5) > 0 ? num(cfg, 'support_base_pattern_spacing', 2.5) : 2.5,
+      espacoSupI: num(cfg, 'support_interface_spacing', 0.5) >= 0 ? num(cfg, 'support_interface_spacing', 0.5) : 0.5,
+      criticas: ligado(cfg, 'support_critical_regions_only'),
+      ancora: (() => {   // comprimento da âncora do preenchimento (mm): sparse_infill_anchor (% da largura ou mm), até o máximo
+        const w = larg('sparse_infill_line_width');
+        const a = num(cfg, 'sparse_infill_anchor', 400), mx = num(cfg, 'sparse_infill_anchor_max', 20);
+        // sem a chave (STL sem perfil, 3MF sem configuração): o padrão é 400% da largura, não 400 mm
+        const mm = bruto(cfg, 'sparse_infill_anchor') == null || ehPct(cfg, 'sparse_infill_anchor') ? a / 100 * w : a;
+        return Math.max(0, Math.min(mm, mx > 0 ? mx : mm));
+      })(),
+      camadasSupI: Math.max(0, Math.round(num(cfg, 'support_interface_top_layers', 2))),
+      passarFerro: !/^\s*(no ironing|none|0|)\s*$/i.test(texto(cfg, 'ironing_type', 'no ironing')),
+      vFerro: vel('ironing_speed', 30), espFerro: num(cfg, 'ironing_spacing', 0.1) > 0 ? num(cfg, 'ironing_spacing', 0.1) : 0.1,
+      brim: texto(cfg, 'brim_type', 'auto_brim'), larguraBrim: Math.max(0, num(cfg, 'brim_width', 5)),
+      nFil,
+    };
+  }
+
+  const espacamento = (w, h) => Math.max(0.05, w - h * (1 - Math.PI / 4));
+
+  /* Tempo das camadas de uma placa: em cada camada, as linhas (tv: paredes externa e interna, esparso, sólido, topo,
+     fundo, ponte, suporte, passar a ferro) com os multiplicadores calibrados, os deslocamentos (por camada e por ilha), o
+     tempo mínimo de camada do filamento (o fatiador desacelera as linhas até ele, sem passar da velocidade mínima) e as
+     trocas de cor (tempo fixo mais a purga). A calibração usa a mesma conta. */
+  function tempoDasCamadas(camadas, K, km) {
+    const T = K.tempo, mult = [T.paredeExterna, T.paredeInterna, T.esparso, T.solido, T.topo, T.fundo, T.ponte, T.suporte, 1];
+    let soma = 0, trocas = 0;
+    for (const c of camadas) {
+      let t = 0;
+      for (let k = 0; k < 9; k++) t += c.tv[k] * mult[k];
+      // no modo vaso a parede sobe sem parar: sem troca de camada nem deslocamento entre camadas
+      const tViagem = c.vaso ? 0 : (km.porCamada + km.porIlha * c.ilhas + (c.tv[7] > 0 ? T.porCamadaSuporte : 0)) * T.viagem;
+      let tc = t;
+      if (c.tMin > 0 && t + tViagem * T.viagemConta < c.tMin) tc = Math.max(t, Math.min(c.tMin - tViagem * T.viagemConta, c.tLento / Math.max(c.vMin, 1)));
+      soma += tc + tViagem;
+      if (c.tr > 0) trocas += c.tr * (km.troca + km.porTroca * c.purga);
+    }
+    return { camadas: soma, trocas };
+  }
+
+  /* Contas de um objeto (todas as camadas): devolve por camada { z, h, t (s, sem tempo mínimo), vol: { porExtrusora },
+     linhas (mm extrudados), ilhas } e os totais por tipo de linha (para a calibração). */
+  function contarObjeto(fat, cfg, par, extrusoraBase, filamentos, totais) {
+    const out = [];
+    const K = OTM_ESTIMAR;
+    const kPad = K.padrao[par.padrao] != null ? K.padrao[par.padrao] : 1;
+    const nC = fat.camadas.length;
+    // suporte do objeto: árvore ~ área de contato; normal ~ contato e volume das colunas (calibrado), repartido nas camadas
+    let supColuna = 0;
+    for (const C of fat.camadas) supColuna += C.supArea * C.h;
+    const contato = fat.supInterface || 0;
+    const volSupObjeto = !par.suporte ? 0 : par.arvore ? K.material.arvoreContato * contato
+      : K.material.normalContato * contato + K.material.normalColuna * supColuna;
+    for (let e = 0; e < nC; e++) {
+      const C = fat.camadas[e];
+      const h = C.h, prim = e === 0;
+      const ext0 = extrusoraBase;
+      const fil = filamentos[Math.max(0, Math.min(filamentos.length - 1, ext0 - 1))];
+      const mvs = fil.mvs > 0 ? fil.mvs : 12;
+      const capV = (v, w) => Math.min(v, mvs / (espacamento(w, h) * h), par.vMaxMaq);
+      // paredes: faixa = perímetro × espessura com o desconto das voltas (ilhas e furos), limitada à área
+      const nP = fat.vaso ? 1 : par.paredes;
+      const wO = prim ? par.w0 : par.wO, wI = prim ? par.w0 : par.wI;
+      const sO = espacamento(wO, h), sI = espacamento(wI, h);
+      let compO = 0, compI = 0, faixa = 0;
+      if (nP > 0 && C.perim > 0) {
+        const chi = C.ilhas - C.furos;
+        compO = Math.max(0, C.perim - 2 * Math.PI * chi * sO / 2);
+        for (let k = 1; k < nP; k++) compI += Math.max(0, C.perim - 2 * Math.PI * chi * (sO + (k - 0.5) * sI));
+        faixa = compO * sO + compI * sI;
+        if (faixa > C.area && faixa > 0) { const f = C.area / faixa; compO *= f; compI *= f; faixa = C.area; }
+      }
+      // miolo estreito demais para o preenchimento vira parede (o Arachne alarga as paredes ou preenche o vão)
+      const miolo0 = Math.max(0, C.area - faixa);
+      const fino = fat.vaso ? 0 : miolo0 * lim(C.fFino || 0, 0, 1);
+      faixa += fino;
+      const interior = miolo0 - fino;
+      // topo, fundo, pontes, esparso (frações da grade) e a faixa sólida dos topos inclinados
+      let aTopoSup = 0, aSol = 0, aFundo = 0, aPonte = 0, aEsp = 0;
+      if (fat.vaso) {
+        if (e < fat.kb) aFundo = interior;   // fundo do vaso
+      } else if (prim) aFundo = interior;
+      else {
+        aTopoSup = interior * C.fTopoSup;
+        aSol = interior * C.fSol;
+        aFundo = interior * (C.fFundoSup || 0);
+        aPonte = interior * (C.fPonteExt + C.fPonteInt);
+        aEsp = interior * C.fEsp;
+        const fvs = Math.min(aEsp, (C.fvs || 0) * K.material.faixaTopo);
+        aEsp -= fvs; aSol += fvs;
+        const alarga = Math.min(aEsp, (C.borda || 0) * K.material.alarga);   // o sólido entra um pouco no esparso
+        aEsp -= alarga; aSol += alarga;
+      }
+      const dens = fat.vaso ? 0 : par.densidade;
+      // volumes (mm³)
+      const volParede = faixa * h * K.material.parede;
+      const volSol = (aSol + aTopoSup + aFundo) * h * K.material.solido;
+      const volPonte = aPonte * h * K.material.ponte;
+      // âncoras do preenchimento ao longo das paredes (cobrem parte do contorno do miolo)
+      const sAnc = espacamento(prim ? par.w0 : par.wS, h);
+      // (com o preenchimento cheio não sobra parede livre para âncora: cai com a densidade)
+      const cobre = dens > 0 ? Math.min(1, par.ancora * dens / (Math.max(par.wS, 0.1) * Math.SQRT2)) * Math.max(0, 1 - dens) : 0;
+      const contornoEsp = interior > 0 ? C.perim * Math.min(1, aEsp / interior) : 0;
+      const volAnc = contornoEsp * cobre * sAnc * h * K.material.ancora;
+      const volEsp = aEsp * h * dens * kPad * K.material.esparso + volAnc;
+      // suporte desta camada
+      let volSup = 0, compSup = 0;
+      if (par.suporte && C.supArea > 0 && supColuna > 0) {
+        const sS = espacamento(par.wSup, h);
+        volSup = volSupObjeto * (C.supArea * h / supColuna);
+        compSup = volSup / (sS * h);
+      }
+      // comprimentos para o tempo
+      const sS = espacamento(prim ? par.w0 : par.wS, h), sSol = espacamento(prim ? par.w0 : par.wSol, h), sT = espacamento(par.wT, h);
+      const compSol = aSol / sSol, compTopo = aTopoSup / sT, compFundo = aFundo / sSol;
+      const compPonte = aPonte / K.ponteEspaco;
+      const compEsp = volEsp / (sS * h);
+      // tempos (física: comprimento / velocidade, aceleração por trecho)
+      const T = K.tempo;
+      const ilhas = Math.max(1, C.ilhas);
+      const vO = capV(prim ? par.v0 : par.vO, wO), vI = capV(prim ? par.v0 : par.vI, wI);
+      const aO = prim ? par.a0 : par.aO, aI = prim ? par.a0 : par.aI;
+      const voltas = ilhas + C.furos;
+      const trechoParede = C.perim > 0 ? C.perim / Math.max(1, C.quinas + voltas) : 1;
+      let tO = 0;
+      if (compO > 0) {
+        // parede em saliência mais devagar (quartos 2/4..4/4); o resto na velocidade da parede externa
+        let resto = compO;
+        if (par.salLigado && !prim) for (let q = 1; q < 4; q++) {
+          const ls = Math.min(resto, C.sal[q] * (compO / Math.max(C.perim, 1e-9)));
+          const vq = par.vSal[q] > 0 ? Math.min(par.vSal[q], vO) : vO;
+          tO += tempoLinhas(ls, vq, aO, trechoParede);
+          resto -= ls;
+        }
+        tO += tempoLinhas(resto, vO, aO, trechoParede);
+      }
+      const tI = tempoLinhas(compI, vI, aI, trechoParede);
+      // preenchimento: trechos do tamanho da largura típica do miolo
+      const corda = interior > 0 && C.perim > 0 ? Math.max(1, Math.PI * interior / Math.max(C.perim, 1e-9)) : 2;
+      const vS = capV(prim ? par.v0i : par.vS, prim ? par.w0 : par.wS), vSol = capV(prim ? par.v0i : par.vSol, prim ? par.w0 : par.wSol);
+      const vT = capV(par.vT, par.wT), vPonte = capV(par.vPonte, par.bico);
+      const acS = prim ? par.a0 : par.aS, acSol = prim ? par.a0 : par.aSol;
+      const curvo = /gyroid|honeycomb|crosshatch|lightning|hilbert|archimedean|octagram/i.test(par.padrao);
+      const tEsp = tempoLinhas(compEsp, vS, acS, trechoPadrao(par.padrao, dens, corda), curvo ? K.tempo.juntaCurva : 0);
+      const tSol = tempoLinhas(compSol, vSol, acSol, corda);
+      const tTopo = tempoLinhas(compTopo, vT, par.aT, corda);
+      const tFundo = tempoLinhas(compFundo, prim ? capV(par.v0i, par.w0) : vSol, prim ? par.a0 : acSol, corda);
+      const tPonte = tempoLinhas(compPonte, vPonte, par.aDef, corda);
+      const tSup = compSup > 0 ? tempoLinhas(compSup, capV(par.vSup, par.wSup), par.aDef, 5) : 0;
+      const tFerro = par.passarFerro && aTopoSup > 0 ? tempoLinhas(aTopoSup / par.espFerro, par.vFerro, par.aT, corda) : 0;
+      const tExtr = tO * T.paredeExterna + tI * T.paredeInterna + tEsp * T.esparso + tSol * T.solido + tTopo * T.topo + tFundo * T.fundo +
+        tPonte * T.ponte + tSup * T.suporte + tFerro;
+      // material por extrusora (pintura: a parte pintada vai para a outra extrusora, pela fração do contorno)
+      const volTotal = volParede + volSol + volPonte + volEsp;
+      const porExt = new Map();
+      let somaExt = 0;
+      for (const v of C.porExt.values()) somaExt += v;
+      if (somaExt > 0 && (C.porExt.size > 1 || !C.porExt.has(ext0))) {
+        for (const [ex, l] of C.porExt) {
+          const e2 = ex === 1 && !C.porExt.has(ext0) && ext0 !== 1 ? ext0 : ex;
+          porExt.set(e2, (porExt.get(e2) || 0) + volTotal * l / somaExt);
+        }
+      } else porExt.set(ext0, volTotal);
+      const supExt = Math.round(num(cfg, 'support_filament', 0)) > 0 ? Math.round(num(cfg, 'support_filament', 0)) : ext0;
+      const supExtI = Math.round(num(cfg, 'support_interface_filament', 0)) > 0 ? Math.round(num(cfg, 'support_interface_filament', 0)) : supExt;
+      if (volSup > 0) {
+        const vI = supExtI !== supExt && C.contatoAqui ? Math.min(volSup, C.contatoAqui * par.camadasSupI * h * 0.45) : 0;
+        porExt.set(supExt, (porExt.get(supExt) || 0) + volSup - vI);
+        if (vI > 0) porExt.set(supExtI, (porExt.get(supExtI) || 0) + vI);
+      }
+      out.push({ z: C.z, h, vaso: fat.vaso && e >= fat.kb, t: tExtr, tv: [tO, tI, tEsp, tSol, tTopo, tFundo, tPonte, tSup, tFerro], tLento: (compO + compI + compEsp + compSol + compTopo + compFundo + compPonte + compSup), ilhas, voltas,
+        porExt, extrusoras: new Set(porExt.keys()), area: C.area, perim: C.perim });
+      if (totais) {
+        totais.volParede += volParede; totais.volSol += volSol; totais.volPonte += volPonte; totais.volEsp += volEsp; totais.volSup += volSup;
+        totais.tO += tO; totais.tI += tI; totais.tEsp += tEsp; totais.tSol += tSol; totais.tTopo += tTopo; totais.tFundo += tFundo;
+        totais.tPonte += tPonte; totais.tSup += tSup; totais.compO += compO; totais.compI += compI; totais.compEsp += compEsp;
+        totais.compSol += compSol + compTopo + compFundo; totais.compSup += compSup; totais.ilhas += ilhas; totais.camadasObj++;
+        totais.aTopo += aTopoSup; totais.aFundo += aFundo; totais.aPonte += aPonte; totais.aSol += aSol; totais.aEsp += aEsp; totais.faixa += faixa;
+        totais.interior += interior; totais.area += C.area; totais.perim += C.perim;
+        totais.supColuna += C.supArea * h; totais.volAnc += volAnc; totais.fvs += (C.fvs || 0) * h; totais.borda += (C.borda || 0) * h;
+      }
+    }
+    if (totais) totais.supContato += fat.supInterface || 0;
+    // jangada (raft): camadas embaixo da peça, na área da primeira camada alargada, no filamento do suporte
+    const nJ = Math.max(0, Math.round(num(cfg, 'raft_layers', 0)));
+    if (nJ > 0 && fat.camadas[0] && fat.camadas[0].area > 0) {
+      const C0 = fat.camadas[0], exp = Math.max(0, num(cfg, 'raft_expansion', 1.5));
+      const areaJ = C0.area + C0.perim * exp + Math.PI * exp * exp * Math.max(1, C0.ilhas);
+      const hJ = C0.h, sJ = espacamento(par.wSup, hJ), volJ = areaJ * hJ * K.material.jangada;
+      const extJ = Math.round(num(cfg, 'support_filament', 0)) > 0 ? Math.round(num(cfg, 'support_filament', 0)) : extrusoraBase;
+      const compJ = volJ / (sJ * hJ), tJ = tempoLinhas(compJ, par.v0, par.a0, Math.max(5, Math.sqrt(areaJ)));
+      const camadasJ = [];
+      for (let k = 0; k < nJ; k++) {
+        camadasJ.push({ z: C0.z - (nJ - k) * 0.001, h: hJ, vaso: false, t: tJ / nJ, tv: [0, 0, 0, 0, 0, 0, 0, tJ / nJ, 0], tLento: compJ / nJ,
+          ilhas: Math.max(1, C0.ilhas), voltas: 1, porExt: new Map([[extJ, volJ / nJ]]), extrusoras: new Set([extJ]), area: areaJ, perim: C0.perim });
+      }
+      out.unshift(...camadasJ);
+      if (totais) { totais.volSup += volJ; totais.tSup += tJ; }
+    }
+    return out;
+  }
+
+  /* ======================================================================================================
+     STL (binário e texto) e ZIP de STL: só a malha, sem configurações. Elas saem das regras do dono (aba Ajustes do
+     Otimizador, chaves otm*; sem elas, os padrões do prompt) e do perfil ensinado da máquina, quando há (o mesmo que
+     o programa no PC usa para fatiar um STL). Sem perfil ensinado: valores comuns da A1 (PLA).
+     ====================================================================================================== */
+  const MAX_PARTES_ZIP = 64;
+  const MAQ_STL = Object.freeze({ A1: { modelo: 'Bambu Lab A1', rotulo: 'A1', mesa: 256 }, A1mini: { modelo: 'Bambu Lab A1 mini', rotulo: 'A1 mini', mesa: 180 } });
+  // as regras do prompt (as mesmas do OTM_REGRAS_PADRAO da parte 2), para quando a parte 2 não está junto
+  const REGRAS_PROMPT = Object.freeze({ otmCamada: 0.28, otmPrimeiraCamada: 0.2, otmParedes: 2, otmPreenchimento: 3, otmPadrao: 'gyroid', otmTopo: 3, otmBase: 2,
+    otmEspessuraTopo: 0.8, otmEspessuraBase: 0 });
+  // regra -> chave do Bambu Studio, com os limites que o motor aceita (REGRAS_VALIDAS da parte 2)
+  const REGRAS_STL = [['otmCamada', 'layer_height', 0.04, 1], ['otmPrimeiraCamada', 'initial_layer_print_height', 0.04, 1], ['otmParedes', 'wall_loops', 1, 50, 'int'],
+    ['otmPreenchimento', 'sparse_infill_density', 0, 100, '%'], ['otmTopo', 'top_shell_layers', 0, 100, 'int'], ['otmBase', 'bottom_shell_layers', 0, 100, 'int'],
+    ['otmEspessuraTopo', 'top_shell_thickness', 0, 50], ['otmEspessuraBase', 'bottom_shell_thickness', 0, 50]];
+
+  /* O nome de uma parte para a tela: o nome do arquivo sem a pasta e sem a extensão. */
+  function nomeDaParte(n) {
+    const s = String(n == null ? '' : n).replace(/\\/g, '/').split('/').pop().replace(/\.(stl|zip|3mf)$/i, '');
+    return cortar(s || 'peça', 200);
+  }
+  /* É STL? Pelo começo do arquivo (84 bytes) e o tamanho: binário (84 + 50 × triângulos) ou texto ("solid"). */
+  function ehStl(cab, tamanho, nome) {
+    if (!cab || cab.length < 6 || !(tamanho >= 15)) return false;
+    if (cab.length >= 84) {
+      const n = (cab[80] | (cab[81] << 8) | (cab[82] << 16) | (cab[83] << 24)) >>> 0;
+      if (n > 0 && 84 + 50 * n === tamanho) return true;
+    }
+    let i = 0;
+    while (i < cab.length && (cab[i] === 32 || cab[i] === 9 || cab[i] === 10 || cab[i] === 13)) i++;
+    if (txtBytes(cab, i, Math.min(cab.length, i + 5)).toLowerCase() === 'solid') return true;
+    return /\.stl$/i.test(String(nome || '')) && tamanho >= 134;
+  }
+  /* Soldador de vértices: o STL repete os três vértices de cada triângulo, e a conta dos contornos precisa dos lados
+     compartilhados (o mesmo ponto com o mesmo número). Tabela de espalhamento pelos bits do Float32 (−0 vira 0). */
+  function soldador(previstos) {
+    let cap = 1024;
+    while (cap < 2 * previstos && cap < 1 << 28) cap *= 2;
+    let tab = new Int32Array(cap).fill(-1), vx = new Float32Array(3 * Math.max(1024, previstos)), nv = 0;
+    const f = new Float32Array(3), u = new Uint32Array(f.buffer);
+    const espalhar = () => {
+      let h = Math.imul(u[0] ^ (u[0] >>> 16), 0x85ebca6b) ^ Math.imul(u[1] ^ (u[1] >>> 13), 0xc2b2ae35) ^ Math.imul(u[2] ^ (u[2] >>> 15), 0x27d4eb2f);
+      h ^= h >>> 15;
+      return h;
+    };
+    function dobrar() {
+      cap *= 2;
+      tab = new Int32Array(cap).fill(-1);
+      for (let v = 0; v < nv; v++) {
+        f[0] = vx[3 * v]; f[1] = vx[3 * v + 1]; f[2] = vx[3 * v + 2];
+        let i = espalhar() & (cap - 1);
+        while (tab[i] >= 0) i = (i + 1) & (cap - 1);
+        tab[i] = v;
+      }
+    }
+    return {
+      indice(x, y, z) {
+        f[0] = x + 0; f[1] = y + 0; f[2] = z + 0;
+        // 1e300 passa no isFinite do número lido, mas vira Infinity no Float32: STL estragado
+        if (!(isFinite(f[0]) && isFinite(f[1]) && isFinite(f[2]))) throw falha(MSG.estStlRuim, 'malha');
+        let i = espalhar() & (cap - 1);
+        for (;;) {
+          const v = tab[i];
+          if (v < 0) break;
+          if (vx[3 * v] === f[0] && vx[3 * v + 1] === f[1] && vx[3 * v + 2] === f[2]) return v;
+          i = (i + 1) & (cap - 1);
+        }
+        vx = crescer(vx, Float32Array, 3 * nv + 3);
+        vx[3 * nv] = f[0]; vx[3 * nv + 1] = f[1]; vx[3 * nv + 2] = f[2];
+        tab[i] = nv;
+        nv++;
+        if (2 * nv > cap) dobrar();
+        return nv - 1;
+      },
+      malha(tri, nt, nome) {
+        const o = novoObjeto(1);
+        o.tipo = 'malha'; o.nv = nv; o.nt = nt; o.vx = vx; o.tri = tri; o.nome = cortar(nome, 200);
+        return o;
+      },
+    };
+  }
+  function stlBinario(b, conta, nome) {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const max = Math.floor((b.byteLength - 84) / 50);
+    let n = dv.getUint32(80, true);
+    if (!(n > 0) || n > max) n = max;
+    if (!(n > 0)) throw falha(MSG.estStlRuim, 'malha');
+    if (conta.triangulos + n > conta.limite) throw falha(conta.msg, 'malha');
+    conta.triangulos += n;
+    const s = soldador(Math.ceil(n * 0.5) + 8), tri = new Uint32Array(3 * n);
+    for (let t = 0, o = 96, k = 0; t < n; t++, o += 50) {
+      for (let j = 0; j < 3; j++) {
+        const x = dv.getFloat32(o + 12 * j, true), y = dv.getFloat32(o + 12 * j + 4, true), z = dv.getFloat32(o + 12 * j + 8, true);
+        if (!(isFinite(x) && isFinite(y) && isFinite(z))) throw falha(MSG.estStlRuim, 'malha');
+        tri[k++] = s.indice(x, y, z);
+      }
+    }
+    return s.malha(tri, n, nome);
+  }
+  function stlTexto(b, conta, nome) {
+    const n = b.length, s = soldador(Math.ceil(n / 400) + 8);
+    let tri = new Uint32Array(3 * Math.max(1024, Math.ceil(n / 250))), k = 0, pos = 0;
+    const branco = c => c === 32 || c === 9 || c === 10 || c === 13;
+    const numero = p => {
+      while (p < n && branco(b[p])) p++;
+      let q = p;
+      while (q < n && !branco(b[q])) q++;
+      pos = q;
+      return q > p ? numeroBytes(b, p, q) : NaN;
+    };
+    for (let i = 0; i + 6 < n; i++) {
+      // "vertex" (maiúsculas ou minúsculas) entre espaços
+      if ((b[i] | 32) !== 118 || (b[i + 1] | 32) !== 101 || (b[i + 2] | 32) !== 114 || (b[i + 3] | 32) !== 116 || (b[i + 4] | 32) !== 101 || (b[i + 5] | 32) !== 120) continue;
+      if ((i > 0 && !branco(b[i - 1])) || !branco(b[i + 6])) continue;
+      const x = numero(i + 6), y = numero(pos), z = numero(pos);
+      if (!(isFinite(x) && isFinite(y) && isFinite(z))) throw falha(MSG.estStlRuim, 'malha');
+      tri = crescer(tri, Uint32Array, k + 1);
+      tri[k++] = s.indice(x, y, z);
+      if (k % 3 === 0 && ++conta.triangulos > conta.limite) throw falha(conta.msg, 'malha');
+      i = pos - 1;
+    }
+    const nt = Math.floor(k / 3);
+    return s.malha(tri, nt, nome);
+  }
+  /* Lê um STL (binário, texto, ou binário que começa com "solid" no cabeçalho). */
+  function lerStl(b, conta, nome) {
+    if (!b || b.length < 15) throw falha(MSG.estStlRuim, 'malha');
+    if (b.length >= 84) {
+      const n = (b[80] | (b[81] << 8) | (b[82] << 16) | (b[83] << 24)) >>> 0;
+      if (n > 0 && 84 + 50 * n === b.length) return stlBinario(b, conta, nome);
+    }
+    let i = 0;
+    while (i < b.length && i < 512 && (b[i] === 32 || b[i] === 9 || b[i] === 10 || b[i] === 13)) i++;
+    if (txtBytes(b, i, Math.min(b.length, i + 5)).toLowerCase() === 'solid') {
+      const antes = conta.triangulos;
+      const m = stlTexto(b, conta, nome);
+      if (m.nt > 0) return m;
+      conta.triangulos = antes;
+    }
+    if (b.length >= 134) return stlBinario(b, conta, nome);
+    throw falha(MSG.estStlRuim, 'malha');
+  }
+  /* O perfil ensinado (aba Ajustes) de uma máquina, conferido pela parte 2 quando ela está junto; senão, só a forma. */
+  function perfilEnsinado(p, maquina) {
+    if (p == null || p === '') return null;
+    if (typeof otmLerEnsinado === 'function') {
+      const r = otmLerEnsinado(p);
+      return r && r.ok && r.perfil && r.perfil.maquina === maquina ? r.perfil : null;
+    }
+    let o = p;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { return null; } }
+    if (!o || typeof o !== 'object' || o.maquina !== maquina || !o.impressora || typeof o.impressora !== 'object' || !Array.isArray(o.processos) || !Array.isArray(o.filamentos)) return null;
+    return o;
+  }
+  /* A configuração de um STL: máquina (opcoes.maquina; sem ela, a A1, ou a A1 mini quando só ela foi ensinada), o perfil
+     ensinado (impressora, o processo e o filamento: opcoes.filamento pelo nome, senão o primeiro) e as regras por cima. */
+  function configDoStl(op) {
+    const ens = op.ensinados && typeof op.ensinados === 'object' ? op.ensinados : {};
+    let maquina = op.maquina === 'A1' || op.maquina === 'A1mini' ? op.maquina : '';
+    if (!maquina) maquina = !ens.A1 && ens.A1mini ? 'A1mini' : 'A1';
+    const M = MAQ_STL[maquina];
+    const c = Object.assign({}, PADRAO, { printer_settings_id: M.modelo + ' 0.4 nozzle', printable_area: ['0x0', M.mesa + 'x0', M.mesa + 'x' + M.mesa, '0x' + M.mesa],
+      printable_height: String(M.mesa), filament_settings_id: ['Generic PLA'] });
+    const perfil = perfilEnsinado(ens[maquina], maquina);
+    let aviso;
+    if (perfil) {
+      const copiar = v => {
+        if (!v || typeof v !== 'object') return;
+        for (const k of Object.keys(v)) {
+          const x = v[k];
+          if (typeof x === 'string') c[k] = x;
+          else if (Array.isArray(x) && x.length && x.every(y => typeof y === 'string')) c[k] = x.slice();
+        }
+      };
+      copiar(perfil.impressora);
+      const proc = perfil.processos.find(p => p && op.processo && p.nome === op.processo) || perfil.processos[0];
+      if (proc) copiar(proc.valores);
+      const fil = perfil.filamentos.find(f => f && op.filamento && f.nome === op.filamento) || perfil.filamentos[0];
+      if (fil) { copiar(fil.valores); c.filament_settings_id = [cortar(fil.nome, 200)]; }
+      aviso = MSG.estStlRegras(M.rotulo, fil ? cortar(fil.nome, 80) : '');
+    } else aviso = MSG.estStlPadrao(M.rotulo);
+    c.printer_model = M.modelo;   // o perfil não troca a máquina
+    // cada regra: a do dono quando vale; fora do limite (ou estranha), a do prompt
+    const padrao = typeof otmRegrasPadrao === 'function' ? otmRegrasPadrao() : REGRAS_PROMPT;
+    const dono = op.regras && typeof op.regras === 'object' ? op.regras : {};
+    const numero = (v, a, b) => {
+      if (v === '' || v == null || typeof v === 'object') return NaN;
+      const x = Number(String(v).replace(',', '.'));
+      return isFinite(x) && x >= a && x <= b ? x : NaN;
+    };
+    for (const [k, chave, a, b, tipo] of REGRAS_STL) {
+      let v = numero(dono[k], a, b);
+      if (!isFinite(v)) v = numero(padrao[k], a, b);
+      if (!isFinite(v)) continue;
+      c[chave] = tipo === 'int' ? String(Math.round(v)) : tipo === '%' ? String(v) + '%' : String(v);
+    }
+    const desenho = [dono.otmPadrao, padrao.otmPadrao].find(v => typeof v === 'string' && /^[a-z0-9-]{1,30}$/i.test(v));
+    if (desenho) c.sparse_infill_pattern = desenho;
+    return { config: c, maquina, aviso, comPerfil: !!perfil };
+  }
+  /* A estimativa de um ou mais STL (lista: [{ nome, ler: async () => bytes }]); zip: cada parte também sozinha. */
+  async function estimarStls(lista, op, zip, avisosAntes) {
+    const avisos = avisosAntes.slice();
+    const cs = configDoStl(op), M = MAQ_STL[cs.maquina];
+    avisos.push(cs.aviso);
+    const conta = { triangulos: 0, limite: op.celular ? 4000000 : 16000000, msg: op.celular ? MSG.estMalhaGrandeCelular : MSG.estMalhaGrande };
+    progresso(op, 'malha', 0.08);
+    const pecas = [];
+    let areaJuntas = 0;
+    for (let i = 0; i < lista.length; i++) {
+      const it = lista[i];
+      const malha = lerStl(await it.ler(), conta, it.nome);
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      const vx = malha.vx;
+      for (let k = 0; k < malha.nv; k++) {
+        const x = vx[3 * k], y = vx[3 * k + 1], z = vx[3 * k + 2];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      }
+      if (!(malha.nt > 0) || !(x1 >= x0)) throw falha(MSG.estStlRuim, 'malha');
+      // no centro da mesa, apoiada nela (o Bambu Studio faz assim ao abrir um STL)
+      const T = [1, 0, 0, 0, 1, 0, 0, 0, 1, M.mesa / 2 - (x0 + x1) / 2, M.mesa / 2 - (y0 + y1) / 2, -z0];
+      if (x1 - x0 > M.mesa + 0.01 || y1 - y0 > M.mesa + 0.01 || z1 - z0 > M.mesa + 0.01) avisos.push(MSG.estStlMesa(it.nome, M.rotulo, M.mesa));
+      areaJuntas += (x1 - x0 + 5) * (y1 - y0 + 5);
+      pecas.push({ indice: i, objectid: i + 1, nome: it.nome, partes: [{ malha, M: T, neg: false, extrusora: 1, nome: it.nome }], placa: 1, oc: null, z0: 0, z1: z1 - z0 });
+      progresso(op, 'malha', 0.08 + 0.27 * (i + 1) / lista.length);
+    }
+    if (zip && pecas.length > 1 && areaJuntas > M.mesa * M.mesa) avisos.push(MSG.estZipMesas);
+    const r = contar({ op, config: cs.config, origem: zip ? 'zip' : 'stl', avisos, pecas, cm: null, perfis: new Map(), faixas: new Map(), partes: zip,
+      tempoMin: cs.comPerfil ? 0 : OTM_ESTIMAR.faixa.stlSemPerfilTempo });
+    if (r.ok) r.maquina = cs.maquina;
+    return r;
+  }
+
+  /* ======================================================================================================
+     A estimativa
+     ====================================================================================================== */
+  function maquinaDe(config) {
+    const m = texto(config, 'printer_model', '');
+    return OTM_ESTIMAR.maquinas[m] ? { nome: m, k: OTM_ESTIMAR.maquinas[m] } : { nome: m, k: OTM_ESTIMAR.maquinas.outra };
+  }
+  function formatarGramas(g) {
+    if (!(g >= 0)) return '0 g';
+    if (g >= 1000) return String(Math.round(g / 10) / 100).replace('.', ',') + ' kg';
+    if (g >= 10) return Math.round(g) + ' g';
+    return String(Math.round(g * 10) / 10).replace('.', ',') + ' g';
+  }
+  function formatarTempo(s) {
+    const m = Math.max(1, Math.round(s / 60));
+    const h = Math.floor(m / 60), r = m % 60;
+    if (!h) return r + ' min';
+    return r ? h + ' h ' + r + ' min' : h + ' h';
+  }
+
+  async function estimar(bytes, opcoes) {
+    const op = opcoes && typeof opcoes === 'object' ? opcoes : {};
+    const blob = paraBlob(bytes);
+    const nome = String(op.nome || blob.name || 'arquivo.3mf');
+    progresso(op, 'lendo', 0.02);
+    // STL solto (binário ou texto): não é ZIP; as configurações saem das regras e do perfil ensinado
+    const cab = new Uint8Array(await blob.slice(0, 84).arrayBuffer());
+    if (!(cab[0] === 0x50 && cab[1] === 0x4b) && ehStl(cab, blob.size, nome)) {
+      if (blob.size > (op.celular ? 128 : 1024) * 1048576) return { ok: false, erro: op.celular ? MSG.estMalhaGrandeCelular : MSG.estStlGrande, codigo: 'malha' };
+      return estimarStls([{ nome: nomeDaParte(nome), ler: async () => new Uint8Array(await blob.arrayBuffer()) }], op, false, []);
+    }
+    const az = await otmAbrirZip(blob);
+    if (!az.ok) return { ok: false, erro: az.erro, codigo: az.codigo || '' };
+    const zip = az.zip;
+    const tp = await otmTipoPacote(zip, nome);
+    if (!tp.ok) return { ok: false, erro: tp.erro, codigo: tp.codigo || '' };
+    if (tp.tipo === 'fatiado') return { ok: false, erro: MSG.estFatiado, codigo: 'fatiado' };
+    const avisos = [];
+    // modelo raiz
+    let raizNome = null;
+    if (zip.mapa.has('_rels/.rels')) {
+      const t = await otmLerTexto(zip, '_rels/.rels');
+      if (t.ok) {
+        const re = /<Relationship\b([^>]*)>/gi;
+        let m;
+        while ((m = re.exec(t.texto))) {
+          const tipo = /\bType\s*=\s*["']([^"']*)["']/i.exec(m[1]), alvo = /\bTarget\s*=\s*["']([^"']*)["']/i.exec(m[1]);
+          if (tipo && alvo && /\/3dmodel$/i.test(tipo[1])) { raizNome = chaveParte(desescapar(alvo[1])); break; }
+        }
+      }
+    }
+    if (!raizNome || !zip.mapa.has(raizNome)) raizNome = zip.mapa.has('3d/3dmodel.model') ? '3d/3dmodel.model' : null;
+    if (!raizNome) {
+      // ZIP de STL (sem modelo 3MF dentro): cada STL vira uma parte, com o peso dela
+      const stls = zip.entradas.filter(e => /\.stl$/i.test(e.chave) && !/(^|\/)(__macosx\/|\._)/.test(e.chave));
+      if (!stls.length) return { ok: false, erro: zip.mapa.has('[content_types].xml') ? (M0.semModelo || MSG.estSemMalha) : MSG.estZipSemStl, codigo: '' };
+      const avisosZip = [];
+      if (stls.length > MAX_PARTES_ZIP) avisosZip.push(MSG.estZipLimite(MAX_PARTES_ZIP));
+      const lista = [];
+      const limite = (op.celular ? 128 : 1024) * 1048576;
+      for (const e of stls.slice(0, MAX_PARTES_ZIP)) {
+        if (e.tamOrig > limite) return { ok: false, erro: op.celular ? MSG.estMalhaGrandeCelular : MSG.estStlGrande, codigo: 'malha' };
+        // lida na hora da conta (uma parte por vez na memória)
+        lista.push({ nome: nomeDaParte(e.nome), ler: async () => {
+          const lp = await otmLerParte(zip, e.nome, { limite });
+          if (!lp.ok) throw falha(lp.erro, lp.codigo || '');
+          return lp.bytes;
+        } });
+      }
+      return estimarStls(lista, op, true, avisosZip);
+    }
+    // configurações
+    let config = null, origem = 'arquivo';
+    const prusa = zip.mapa.has('metadata/slic3r_pe.config');
+    if (zip.mapa.has('metadata/project_settings.config')) {
+      const t = await otmLerTexto(zip, 'metadata/project_settings.config');
+      if (!t.ok) return { ok: false, erro: t.erro, codigo: t.codigo || '' };
+      try { const c = JSON.parse(String(t.texto).replace(/^﻿/, '')); if (c && typeof c === 'object' && !Array.isArray(c)) config = c; } catch (e) { config = null; }
+    }
+    if (op.config != null) {
+      let c = op.config;
+      if (typeof c === 'string') { try { c = JSON.parse(c.replace(/^﻿/, '')); } catch (e) { c = null; } }
+      if (!c || typeof c !== 'object' || Array.isArray(c)) return { ok: false, erro: MSG.estConfig, codigo: 'config' };
+      config = c; origem = 'copia';
+      avisos.push(MSG.estCopia);
+    }
+    if (!config) { config = Object.assign({}, PADRAO); avisos.push(prusa ? MSG.estPrusa : MSG.estSemConfig); }
+    else for (const k in PADRAO) if (!(k in config)) config[k] = PADRAO[k];
+    const maq = maquinaDe(config);
+    if (maq.nome && !/^Bambu Lab A1( mini)?$/.test(maq.nome)) avisos.push(MSG.estOutraImpressora(maq.nome));
+    // model_settings: objetos (ajustes, extrusora, partes) e placas
+    let cm = null;
+    if (zip.mapa.has('metadata/model_settings.config')) {
+      const t = await otmLerTexto(zip, 'metadata/model_settings.config');
+      if (t.ok) { const r = otmLerConfigModelo(t.texto); if (r.ok) cm = r; }
+    }
+    const objCfg = new Map();
+    if (cm) for (const o of cm.objetos) objCfg.set(o.id, o);
+    // camada variável e faixas de altura
+    const perfis = new Map(), faixas = new Map();
+    if (zip.mapa.has('metadata/layer_heights_profile.txt')) {
+      const t = await otmLerTexto(zip, 'metadata/layer_heights_profile.txt');
+      if (t.ok) for (const linha of String(t.texto).split(/\r?\n/)) {
+        const m = /^\s*object_id\s*=\s*(\d+)\s*\|(.*)$/.exec(linha);
+        if (!m) continue;
+        const v = m[2].split(';').map(s => parseFloat(s)).filter(x => isFinite(x));
+        if (v.length >= 4) perfis.set(Number(m[1]), v);
+      }
+    }
+    if (zip.mapa.has('metadata/layer_config_ranges.xml')) {
+      const t = await otmLerTexto(zip, 'metadata/layer_config_ranges.xml');
+      if (t.ok) {
+        const reO = /<object\b[^>]*\bid\s*=\s*["'](\d+)["'][^>]*>([\s\S]*?)<\/object>/gi;
+        let m, outros = false;
+        while ((m = reO.exec(t.texto))) {
+          const lista = [];
+          const reR = /<range\b([^>]*)>([\s\S]*?)<\/range>/gi;
+          let r;
+          while ((r = reR.exec(m[2]))) {
+            const mi = /min_z\s*=\s*["']([^"']*)["']/.exec(r[1]), ma = /max_z\s*=\s*["']([^"']*)["']/.exec(r[1]);
+            const lh = /<option\b[^>]*opt_key\s*=\s*["']layer_height["'][^>]*>([^<]*)</.exec(r[2]);
+            if (/<option\b/.test(r[2].replace(/<option\b[^>]*opt_key\s*=\s*["'](layer_height|extruder)["'][^>]*>[^<]*<\/option>/g, ''))) outros = true;
+            if (mi && ma) lista.push({ min: parseFloat(mi[1]), max: parseFloat(ma[1]), h: lh ? parseFloat(lh[1]) : NaN });
+          }
+          if (lista.length) faixas.set(Number(m[1]), lista);
+        }
+        if (outros) avisos.push(MSG.estFaixas);
+      }
+    }
+    progresso(op, 'malha', 0.08);
+    // ---- malha: raiz, depois os arquivos de objetos que as peças usam
+    const conta = { triangulos: 0, limite: op.celular ? 4000000 : 16000000, msg: op.celular ? MSG.estMalhaGrandeCelular : MSG.estMalhaGrande };
+    const limBytes = op.celular ? 128 * 1024 * 1024 : 1024 * 1024 * 1024;
+    const raiz = await lerArquivoModelo(zip, zip.mapa.get(raizNome).nome, () => true, conta, limBytes);
+    if (!raiz.itens.length) return { ok: false, erro: MSG.estSemPecas, codigo: 'semPecas' };
+    const arquivos = new Map([[raiz.chave, raiz]]);
+    // quais (arquivo, objeto) as peças usam
+    const precisa = new Map();
+    const marcar = (arq, id, nivel) => {
+      if (nivel > 16) return;
+      if (arq === raiz.chave) {
+        const o = raiz.objetos.get(id);
+        if (!o) return;
+        if (o.tipo === 'componentes') for (const c of o.comps) marcar(c.arquivo, c.objectid, nivel + 1);
+        return;
+      }
+      if (!precisa.has(arq)) precisa.set(arq, new Set());
+      precisa.get(arq).add(id);
+    };
+    for (const it of raiz.itens) marcar(it.arquivo || raiz.chave, it.objectid, 0);
+    for (const [arq, ids] of precisa) {
+      const e = zip.mapa.get(arq);
+      if (!e) return { ok: false, erro: M0.parteFaltando || MSG.estErro, codigo: '' };
+      const r = await lerArquivoModelo(zip, e.nome, id => ids.has(id), conta, limBytes);
+      arquivos.set(arq, r);
+      // componentes dentro de arquivos de objeto (raro): lê o que faltar no mesmo arquivo
+    }
+    progresso(op, 'malha', 0.35);
+    // ---- peças: partes com transformação, subtipo e extrusora
+    const mesaR = otmMesaDoProjeto(config);
+    const mesa = mesaR && mesaR.ok ? mesaR.mesa : { x0: 0, y0: 0, largura: 256, profundidade: 256, altura: 256 };
+    const nPlacas = Math.max(1, cm ? cm.placas.length : 1);
+    let fora = 0, naoImprime = 0, pintadas = false, modificados = new Set();
+    const pecas = [];
+    const fatorRaiz = raiz.fator || 1;
+    raiz.itens.forEach((it, idx) => {
+      const partes = [];
+      const oc = objCfg.get(it.objectid);
+      const extObj = oc && oc.metadados && parseInt(oc.metadados.extruder, 10) > 0 ? parseInt(oc.metadados.extruder, 10) : 1;
+      const subtipo = new Map(), extParte = new Map();
+      if (oc) for (const p of oc.partes) {
+        subtipo.set(p.id, p.subtipo || 'normal_part');
+        const ep = p.metadados && parseInt(p.metadados.extruder, 10);
+        if (ep > 0) extParte.set(p.id, ep);
+      }
+      const Mitem = fatorRaiz === 1 ? it.T : it.T.map(v => v * fatorRaiz);
+      const juntar = (arq, id, M, nivel, partId) => {
+        if (nivel > 16) return;
+        const A = arquivos.get(arq);
+        if (!A) return;
+        const o = A.objetos.get(id);
+        if (!o) return;
+        if (o.tipo === 'componentes' || (o.comps.length && !o.nt)) {
+          for (const c of o.comps) {
+            const pid = nivel === 0 ? c.objectid : partId;
+            const st = subtipo.get(pid) || 'normal_part';
+            if (st === 'modifier_part' || st === 'support_blocker' || st === 'support_enforcer') { if (st === 'modifier_part') modificados.add(oc ? oc.nome : ''); continue; }
+            juntar(c.arquivo, c.objectid, compor(M, c.T), nivel + 1, pid);
+          }
+          return;
+        }
+        if (!o.nt || !o.vx) return;
+        const st = subtipo.get(partId) || 'normal_part';
+        partes.push({ malha: o, M, neg: st === 'negative_part', extrusora: Math.min(255, extParte.get(partId) || extObj), nome: o.nome });
+        if (o.pint) pintadas = true;
+      };
+      juntar(it.arquivo || raiz.chave, it.objectid, Mitem, 0, it.objectid);
+      if (!partes.length) return;
+      if (!it.printable) { naoImprime++; return; }
+      // caixa para a placa
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const p of partes) {
+        if (p.neg) continue;
+        const A = p.M, vx = p.malha.vx;
+        for (let k = 0; k < p.malha.nv; k++) {
+          const x = vx[3 * k], y = vx[3 * k + 1], z = vx[3 * k + 2];
+          const X = A[0] * x + A[3] * y + A[6] * z + A[9], Y = A[1] * x + A[4] * y + A[7] * z + A[10], Z = A[2] * x + A[5] * y + A[8] * z + A[11];
+          if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; if (Z < z0) z0 = Z; if (Z > z1) z1 = Z;
+        }
+      }
+      if (!(x1 >= x0)) return;
+      const placa = otmPlacaDaCaixa({ min: [x0, y0, z0], max: [x1, y1, z1] }, nPlacas, mesa);
+      if (!(placa >= 1)) { fora++; return; }
+      pecas.push({ indice: idx, objectid: it.objectid, nome: oc ? oc.nome : (raiz.objetos.get(it.objectid) || {}).nome || '', partes, placa, oc, z0, z1 });
+    });
+    if (fora) avisos.push(MSG.estFora(fora));
+    if (naoImprime) avisos.push(MSG.estNaoImprimivel(naoImprime));
+    for (const n of modificados) avisos.push(MSG.estModificador(n));
+    if (pintadas) avisos.push(MSG.estPintura);
+    if (!pecas.length) {
+      const temTri = [...arquivos.values()].some(a => [...a.objetos.values()].some(o => o.nt > 0));
+      return temTri ? { ok: false, erro: MSG.estSemPecas, codigo: 'semPecas' } : { ok: false, erro: MSG.estSemMalha, codigo: 'malha' };
+    }
+    return contar({ op, config, origem, avisos, pecas, cm, perfis, faixas, partes: false });
+  }
+
+  /* Os filamentos da configuração (posição, nome, tipo, cor, densidade, fluxo, vazão, tempo mínimo de camada). */
+  function filamentosDe(config) {
+    const filamentos = [];
+    const nFil = Math.max(1, Array.isArray(config.filament_settings_id) ? config.filament_settings_id.length : (Array.isArray(config.filament_type) ? config.filament_type.length : 1));
+    for (let i = 0; i < nFil; i++) {
+      const d = num(config, 'filament_diameter', 1.75, i, nFil);
+      filamentos.push({
+        posicao: i + 1, nome: cortar(texto(config, 'filament_settings_id', '', i, nFil), 200), tipo: cortar(texto(config, 'filament_type', 'PLA', i, nFil), 40),
+        cor: /^#[0-9a-f]{3,8}$/i.test(texto(config, 'filament_colour', '', i, nFil)) ? texto(config, 'filament_colour', '', i, nFil) : '',
+        densidade: num(config, 'filament_density', 1.24, i, nFil) > 0 ? num(config, 'filament_density', 1.24, i, nFil) : 1.24,
+        area: Math.PI * Math.pow((d > 0 ? d : 1.75) / 2, 2), fluxo: num(config, 'filament_flow_ratio', 1, i, nFil) > 0 ? num(config, 'filament_flow_ratio', 1, i, nFil) : 1,
+        mvs: num(config, 'filament_max_volumetric_speed', 12, i, nFil), tMin: num(config, 'slow_down_layer_time', 4, i, nFil),
+        vMin: num(config, 'slow_down_min_speed', 20, i, nFil), esfriar: !/^\s*(0|false)\s*$/i.test(texto(config, 'slow_down_for_layer_cooling', '1', i, nFil)),
+      });
+    }
+    return { nFil, filamentos };
+  }
+
+  /* A conta, depois de montar as peças (do 3MF ou dos STL): fatias de cada peça, cada placa (camadas juntas, tempo
+     mínimo de camada, viagens, cores, torre, começo e fim), os totais e, num ZIP de STL (ctx.partes), cada parte sozinha. */
+  function contar(ctx) {
+    const { op, config, origem, avisos, pecas, cm, perfis, faixas } = ctx;
+    const { nFil, filamentos } = filamentosDe(config);
+    const maq = maquinaDe(config);
+    const abertas = new Set();
+    // ---- cada peça: geometria, camadas, fatias e contas
+    const porObjeto = /object/i.test(texto(config, 'print_sequence', 'by layer'));
+    if (porObjeto) avisos.push(MSG.estPorObjeto);
+    const placas = new Map();
+    const placaDe = n => { let p = placas.get(n); if (!p) { p = {}; placas.set(n, p); } return p; };
+    const opF = { celular: !!op.celular, gradeGrossa: false };
+    let feitas = 0, temSuporte = false, temArvore = false, volMalhas = 0;
+    for (const pc of pecas) {
+      const cfg = configObjeto(config, pc.oc ? pc.oc.metadados : null);
+      const P = montarPeca(pc.partes);
+      if (P.ruins || arestasSoltas(P) > 0) abertas.add(pc.nome || 'peça');
+      // apoia na mesa (o fatiador põe a peça sobre a mesa; abaixo da mesa corta)
+      const dz = -P.caixa.z0;
+      if (P.caixa.z0 < -0.01) avisos.push(MSG.estAfundada(pc.nome || 'peça'));
+      if (Math.abs(dz) > 1e-9) { for (let k = 2; k < P.V.length; k += 3) P.V[k] += dz; P.caixa.z1 += dz; P.caixa.z0 = 0; }
+      const H = P.caixa.z1;
+      const h = num(cfg, 'layer_height', 0.2) > 0 ? num(cfg, 'layer_height', 0.2) : 0.2;
+      const h0 = num(cfg, 'initial_layer_print_height', h) > 0 ? num(cfg, 'initial_layer_print_height', h) : h;
+      // camada variável: o perfil do objeto (posição do objeto no model_settings, a partir de 1)
+      let perfil = null;
+      if (cm && perfis.size) {
+        const pos = cm.objetos.findIndex(o => o.id === pc.objectid) + 1;
+        const v = perfis.get(pos);
+        if (v && Math.abs(v[1] - h0) < 1e-6) perfil = v.slice(2);
+      }
+      let fx = null;
+      if (cm && faixas.size) {
+        const pos = cm.objetos.findIndex(o => o.id === pc.objectid) + 1;
+        fx = faixas.get(pos) || null;
+      }
+      const camadas = camadasDoObjeto(H, h0, h, perfil, fx);
+      const fat = fatiarPeca(P, camadas, cfg, opF);
+      const par = parametros(cfg, nFil);
+      if (par.suporte) { temSuporte = true; if (par.arvore) temArvore = true; }
+      const extBase = Math.max(1, Math.min(nFil, pc.partes.find(p => !p.neg) ? pc.partes.find(p => !p.neg).extrusora : 1));
+      let pl = placaDe(pc.placa);
+      if (!pl.objetos) {
+        Object.assign(pl, { placa: pc.placa, objetos: [], totais: { volParede: 0, volSol: 0, volPonte: 0, volEsp: 0, volSup: 0, tO: 0, tI: 0, tEsp: 0, tSol: 0,
+          tTopo: 0, tFundo: 0, tPonte: 0, tSup: 0, compO: 0, compI: 0, compEsp: 0, compSol: 0, compSup: 0, ilhas: 0, camadasObj: 0,
+          aTopo: 0, aFundo: 0, aPonte: 0, aSol: 0, aEsp: 0, faixa: 0, interior: 0, area: 0, perim: 0, volume: 0, primeiraArea: 0, primeiroPerim: 0,
+          supColuna: 0, supContato: 0, volAnc: 0, fvs: 0, borda: 0, arvore: 0, criticas: 0 }, cfgs: [] });
+        placas.set(pc.placa, pl);
+      }
+      if (par.suporte && par.arvore) pl.totais.arvore = 1;
+      if (par.suporte && par.criticas) pl.totais.criticas = 1;
+      const med = medirPeca(P);
+      volMalhas += Math.abs(med.volume) || 0;
+      pl.totais.volume += med.volume;
+      const linhas = contarObjeto(fat, cfg, par, extBase, filamentos, pl.totais);
+      if (op.detalhes === 'camadas') pl.depurar = (pl.depurar || []).concat([fat.camadas.map(c => ({ z: c.z, h: c.h, area: c.area, perim: c.perim, ilhas: c.ilhas, furos: c.furos, fvs: c.fvs, fTopoSup: c.fTopoSup, fSol: c.fSol, fFundoSup: c.fFundoSup, fPonteExt: c.fPonteExt, fPonteInt: c.fPonteInt, fEsp: c.fEsp, fFino: c.fFino, nI: c.nInterior, supArea: c.supArea }))]);
+      if (fat.camadas[0]) { pl.totais.primeiraArea += fat.camadas[0].area; pl.totais.primeiroPerim += fat.camadas[0].perim; }
+      pl.objetos.push({ nome: pc.nome, linhas, par, cfg, fat: { px: fat.px, kt: fat.kt, kb: fat.kb, vaso: fat.vaso }, volume: med.volume, area0: fat.camadas[0] ? fat.camadas[0].area : 0, perim0: fat.camadas[0] ? fat.camadas[0].perim : 0, ilhas0: fat.camadas[0] ? fat.camadas[0].ilhas : 0 });
+      pl.cfgs.push(cfg);
+      if (fat.vaso) avisos.push(MSG.estVaso);
+      feitas++;
+      progresso(op, 'fatias', 0.35 + 0.55 * feitas / pecas.length);
+    }
+    // STL e ZIP de STL sem volume (pontos repetidos, malha chata ou minúscula): erro, não "~0 g" com o tempo do começo da impressão
+    if ((origem === 'stl' || origem === 'zip') && !(volMalhas >= 0.1)) return { ok: false, erro: MSG.estStlSemVolume(origem === 'zip'), codigo: 'malha' };
+    for (const n of abertas) avisos.push(MSG.estAberta(n));
+    if (temArvore) avisos.push(MSG.estArvore); else if (temSuporte) avisos.push(MSG.estSuporte);
+    if (opF.gradeGrossa) avisos.push(MSG.estGrade);
+    // ---- cada placa: camadas juntas (por altura), tempo mínimo de camada, viagens, cores, torre, começo e fim
+    const K = OTM_ESTIMAR, km = maq.k;
+    const porPlaca = [];
+    let comCores = false, materialSuporte = false;
+    let gTot = 0, tTot = 0, camTot = 0;
+    // uma placa (ou uma parte sozinha do ZIP de STL): { item, g, t, nCam, cores, matSup }
+    const contarPlaca = pl => {
+      const volExt = new Float64Array(nFil + 1);
+      // camadas da placa
+      let grupos;
+      if (porObjeto) grupos = pl.objetos.map(o => o.linhas.map(l => [l]));
+      else {
+        const todas = [];
+        for (const o of pl.objetos) for (const l of o.linhas) todas.push(l);
+        todas.sort((a, b) => a.z - b.z);
+        const lista = [];
+        for (const l of todas) {
+          const u = lista[lista.length - 1];
+          if (u && Math.abs(u[0].z - l.z) < 0.005) u.push(l); else lista.push([l]);
+        }
+        grupos = [lista];
+      }
+      let tCamadas = 0, nCam = 0, trocas = 0, volTorre = 0, volPurga = 0, tTrocas = 0, ilhasTot = 0, ultimaTroca = -1;
+      const camadasPlaca = [];
+      const usadas = new Set();
+      const flushMat = Array.isArray(config.flush_volumes_matrix) ? config.flush_volumes_matrix.map(Number) : null;
+      const flushMult = num(config, 'flush_multiplier', 1) > 0 ? num(config, 'flush_multiplier', 1) : 1;
+      const torre = ligado(config, 'enable_prime_tower');
+      for (const lista of grupos) {
+        let antes = null;
+        for (const g of lista) {
+          nCam++;
+          let tLento = 0, ilhas = 0, vasoCam = true;
+          const tv = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+          const ex = new Set();
+          for (const l of g) {
+            tLento += l.tLento; ilhas += l.ilhas;
+            if (!l.vaso) vasoCam = false;
+            for (let k = 0; k < 9; k++) tv[k] += l.tv[k];
+            for (const [e, v] of l.porExt) { volExt[Math.min(nFil, Math.max(1, e))] += v; ex.add(Math.min(nFil, Math.max(1, e))); }
+          }
+          ilhasTot += ilhas;
+          for (const e of ex) usadas.add(e);
+          // trocas de cor nesta camada (a ordem do fatiador começa pela última cor da camada de baixo)
+          let tr = Math.max(0, ex.size - 1), purgaCam = 0;
+          if (antes && ex.size && ![...ex].some(e => antes.has(e))) tr++;
+          if (tr > 0) {
+            trocas += tr;
+            ultimaTroca = nCam - 1;
+            // purga: média da matriz entre as cores da camada
+            let soma = 0, q = 0;
+            const lst = [...ex];
+            if (flushMat && flushMat.length >= nFil * nFil) {
+              for (const a of lst) for (const b of lst) if (a !== b) { const v = flushMat[(a - 1) * nFil + (b - 1)]; if (isFinite(v)) { soma += v; q++; } }
+            }
+            const purga = (q ? soma / q : 280) * flushMult;
+            volPurga += purga * tr;
+            purgaCam = purga;
+            for (const e of lst) volExt[e] += purga * tr / lst.length;
+          }
+          if (ex.size) antes = ex;
+          // torre de purga: em toda camada, quando a placa usa mais de uma cor
+          // (somada depois, quando se sabe quantas cores a placa usa)
+          // tempo mínimo de camada (o filamento mais exigente da camada)
+          let tMin = 0, vMin = 20;
+          for (const e of ex) { const f = filamentos[e - 1]; if (f && f.esfriar && f.tMin > tMin) { tMin = f.tMin; vMin = f.vMin > 0 ? f.vMin : 20; } }
+          camadasPlaca.push({ tv, tLento, ilhas, tMin, vMin, tr, purga: purgaCam, vaso: vasoCam });
+        }
+      }
+      const tp = tempoDasCamadas(camadasPlaca, K, km);
+      tCamadas += tp.camadas; tTrocas += tp.trocas;
+      if (torre && usadas.size > 1) {
+        // torre de purga: as camadas até a última troca e a purga de cada troca na torre (calibrado)
+        volTorre = (ultimaTroca + 1) * K.material.torrePorCamada + trocas * K.material.torrePorTroca;
+        const e1 = Math.min(...usadas);
+        volExt[e1] += volTorre;
+      }
+      // começo: purga do G-code inicial (na primeira cor usada)
+      const primeiraCor = usadas.size ? Math.min(...usadas) : 1;
+      volExt[primeiraCor] += km.purgaMm * (filamentos[primeiraCor - 1] ? filamentos[primeiraCor - 1].area : 2.405);
+      // aba (brim) explícita
+      for (const o of pl.objetos) {
+        const tipoBrim = o.par.brim;
+        if (/outer|inner|brim_ears|painted/i.test(tipoBrim) && !/no_brim/i.test(tipoBrim) && o.par.larguraBrim > 0 && o.perim0 > 0) {
+          const L = o.par.larguraBrim, s0 = espacamento(o.par.w0, 0.2);
+          const area = o.perim0 * L + Math.PI * L * L * Math.max(1, o.ilhas0);
+          const vol = area * num(o.cfg, 'initial_layer_print_height', 0.2);
+          volExt[o.linhas[0] ? [...o.linhas[0].extrusoras][0] || 1 : 1] += vol;
+          tCamadas += tempoLinhas(area / s0, o.par.v0, o.par.a0, Math.max(10, o.perim0 / Math.max(1, o.ilhas0)));
+        }
+      }
+      let matSup = false;
+      for (const e of usadas) if (/support|-S$|PVA|BVOH/i.test(filamentos[e - 1] ? filamentos[e - 1].tipo + ' ' + filamentos[e - 1].nome : '') && usadas.size > 1) matSup = true;
+      const tPlaca = km.inicio + tCamadas + tTrocas + (torre && usadas.size > 1 ? (ultimaTroca + 1) * K.tempo.torrePorCamada : 0);
+      const gramas = [];
+      let gPlaca = 0;
+      for (let e = 1; e <= nFil; e++) {
+        if (!(volExt[e] > 0)) continue;
+        const f = filamentos[e - 1];
+        const g = volExt[e] * f.fluxo * f.densidade / 1000 * K.material.global;
+        gramas.push({ posicao: e, nome: f.nome, tipo: f.tipo, cor: f.cor, gramas: Math.round(g * 100) / 100 });
+        gPlaca += g;
+      }
+      const item = { placa: pl.placa, gramas, gramasTotal: Math.round(gPlaca * 100) / 100, tempoSeg: Math.round(tPlaca), camadas: nCam, pecas: pl.objetos.length };
+      if (op.detalhes === 'camadas') item.camadasDepurar = pl.depurar;
+      if (op.detalhes) item.camadasTempo = camadasPlaca.map(c => [c.tv.map(v => Math.round(v * 1000) / 1000), Math.round(c.tLento), c.ilhas, c.tMin, c.vMin, c.tr, Math.round(c.purga), c.vaso ? 1 : 0]);
+      if (op.detalhes) item.detalhes = Object.assign({}, pl.totais, { trocas, volPurga, volTorre, tTrocas, tCamadas, nCam, ilhasTot, inicio: km.inicio, camTorre: torre && usadas.size > 1 ? ultimaTroca + 1 : 0, fluxo: filamentos[primeiraCor - 1] ? filamentos[primeiraCor - 1].fluxo : 1,
+        objetos: pl.objetos.map(o => ({ nome: o.nome, px: o.fat.px, kt: o.fat.kt, kb: o.fat.kb, volume: o.volume, camadas: o.linhas.length })) });
+      return { item, g: gPlaca, t: tPlaca, nCam, cores: usadas.size, matSup };
+    };
+    for (const pl of [...placas.values()].sort((a, b) => a.placa - b.placa)) {
+      const r = contarPlaca(pl);
+      if (r.cores > 1) { avisos.push(MSG.estCores(r.cores)); comCores = true; }
+      if (r.matSup) materialSuporte = true;
+      porPlaca.push(r.item);
+      gTot += r.g; tTot += r.t; camTot += r.nCam;
+    }
+    // ZIP de STL: cada parte sozinha (o peso e o tempo de cada uma, como as "partes" do programa no PC)
+    let partes = null;
+    if (ctx.partes) {
+      partes = [];
+      for (const pl of placas.values()) for (const o of pl.objetos) {
+        const r = contarPlaca({ placa: pl.placa, objetos: [o], totais: pl.totais, depurar: null });
+        partes.push({ nome: o.nome, gramas: r.item.gramas, gramasTotal: r.item.gramasTotal, tempoSeg: r.item.tempoSeg, camadas: r.item.camadas });
+      }
+    }
+    progresso(op, 'pronto', 1);
+    // faixa de erro: a medida na calibração para este tipo de arquivo
+    const F = K.faixa, faixa = { gramasPct: F.gramasPct, tempoPct: F.tempoPct };
+    if (temSuporte) { faixa.gramasPct = Math.max(faixa.gramasPct, F.suporteGramas); faixa.tempoPct = Math.max(faixa.tempoPct, F.suporteTempo); }
+    if (comCores) { faixa.gramasPct = Math.max(faixa.gramasPct, F.coresGramas); faixa.tempoPct = Math.max(faixa.tempoPct, F.coresTempo); }
+    if (materialSuporte) { faixa.gramasPct = Math.max(faixa.gramasPct, F.materialSuporteGramas); avisos.push(MSG.estMaterialSuporte); }
+    if (!maq.k || maq.k === K.maquinas.outra) faixa.tempoPct = Math.max(faixa.tempoPct, F.outraTempo);
+    if (ctx.tempoMin > 0) faixa.tempoPct = Math.max(faixa.tempoPct, ctx.tempoMin);   // STL sem perfil ensinado
+    const unicos = [];
+    for (const a of avisos) if (unicos.indexOf(a) < 0 && unicos.length < 40) unicos.push(cortar(a, 2000));
+    const r = {
+      ok: true, base: 'estimativa', versao: K.versao, origem, impressora: maq.nome,
+      porPlaca, gramasTotal: Math.round(gTot * 100) / 100, tempoSeg: Math.round(tTot), camadas: camTot, faixa,
+      texto: MSG.estTexto(formatarGramas(gTot), formatarTempo(tTot), faixa.gramasPct, faixa.tempoPct),
+      avisos: unicos,
+    };
+    if (partes) r.partes = partes;
+    return r;
+  }
+
+  const API = {
+    OTM_ESTIMAR,
+    otmEstimar: async (bytes, opcoes) => {
+      try { return await estimar(bytes, opcoes); } catch (e) { return erroDe(e); }
+    },
+    otmFormatarEstimativa: (gramas, segundos) => { try { return { gramas: formatarGramas(Number(gramas)), tempo: formatarTempo(Number(segundos)) }; } catch (e) { return { gramas: '', tempo: '' }; } },
+  };
+  if (typeof OTM_MSG === 'object' && OTM_MSG) Object.assign(OTM_MSG, {
+    estFatiado: MSG.estFatiado, estSemPecas: MSG.estSemPecas, estSemMalha: MSG.estSemMalha, estMalhaGrande: MSG.estMalhaGrande,
+    estMalhaGrandeCelular: MSG.estMalhaGrandeCelular, estConfig: MSG.estConfig,
+  });
+  void msg;
+  for (const k of Object.keys(API)) globalThis[k] = API[k];
+})();
+
 /* Nexos — Otimizador de Arquivos: o tratamento das mensagens dentro do Web Worker.
    Não é carregado sozinho: o arquivo que a página usa é motor/otimizador-worker.js, montado por
-   testes/montar-worker.mjs com otm-pacote.js + otm-otimizar.js + este arquivo, colados nessa ordem (o worker não
+   testes/montar-worker.mjs com otm-pacote.js + otm-otimizar.js + otm-estimar.js + este arquivo, colados nessa ordem (o worker não
    carrega outros scripts). Sem rede e sem código dinâmico: o worker só lê o arquivo que recebe e devolve bytes.
    O contrato completo (com exemplos) está em API-PAGINA.md, ao lado da pasta motor.
 
@@ -4891,6 +6812,10 @@
      { tipo: 'ensinar', id, arquivo, nome, opcoes }              perfil de uma máquina (não troca o arquivo atual)
      { tipo: 'lerFatiado', id, arquivo, nome, opcoes: { receita, regras } }   um arquivo fatiado (aba Comparar; não troca o atual)
      { tipo: 'compararDevolvido', id, entregue, devolvido }      a cópia contra o arquivo salvo no Bambu Studio (aba Ajustes)
+     { tipo: 'estimar', id, arquivo, nome, opcoes: { celular, config, regras, ensinados, maquina, filamento, processo } }   peso e
+       tempo estimados sem fatiar (otmEstimar: 3MF, STL ou ZIP de STL; as regras, os ensinados, a máquina, o filamento e o processo
+       só valem para STL e ZIP; não troca o arquivo atual; sem arquivo, estima o arquivo atual). Responde { tipo: 'estimado', id,
+       resultado } e 'fim'
      Qualquer uma aceita tempoLimite (ms, até 2^31 − 1): passou dele, o worker avisa e se fecha. Cancelar = terminate()
      na página.
    Respostas (na ordem): { tipo: 'inicio', id } quando o pedido sai da fila e começa; { tipo: 'progresso', id, etapa,
@@ -4934,6 +6859,20 @@
         if (parado) return;
         if (!r.ok) { falhou(r); return; }
         enviar({ tipo: 'ensinado', id, resultado: r });
+        enviar({ tipo: 'fim', id, ok: true });
+        return;
+      }
+      // a estimativa sem fatiar (botão "Ler peso e tempo" com um projeto): não troca o arquivo atual
+      if (d.tipo === 'estimar') {
+        if (typeof otmEstimar !== 'function') { falhou(null); return; }
+        const op = d.opcoes && typeof d.opcoes === 'object' ? d.opcoes : {};
+        const arq = d.arquivo != null ? d.arquivo : arquivoAtual;
+        if (!arq) { falhou({ erro: OTM_MSG.semArquivo }); return; }
+        const r = await otmEstimar(arq, { nome: d.nome || op.nome || (d.arquivo == null ? nomeAtual : ''), celular: !!op.celular, config: op.config,
+          regras: op.regras, ensinados: op.ensinados, maquina: op.maquina, filamento: op.filamento, processo: op.processo, aoProgresso: progresso });
+        if (parado) return;
+        if (!r.ok) { falhou(r); return; }
+        enviar({ tipo: 'estimado', id, resultado: r });
         enviar({ tipo: 'fim', id, ok: true });
         return;
       }

@@ -292,6 +292,7 @@ function otmTerminou(seq, r) {
   }
   otmRedesenhar();
   if (A.fila && A.fase === 'pronto') otmRefazer();
+  else if (A.fase === 'pronto') otmPesoAtualizar();   // o filamento e o tempo do original e das cópias (estimativa; o exato pelo programa no PC)
 }
 /* Para o que estiver no motor (outro arquivo, Cancelar): a resposta que ainda vier é ignorada. */
 function otmParar() {
@@ -545,7 +546,7 @@ function otmTelaOtimizar() {
       h += `<div class="panel otm-aviso otm-ruim" id="otm-outra"><h2>Impressora fora da lista</h2><p>${esc(otmTexto(a.motivo, 600))}</p></div>`;
     }
     h += otmCartaoHTML(a);
-    if (a.suportada) h += otmPlanoHTML(a) + otmCopiasHTML() + otmGuardarHTML();
+    if (a.suportada) h += otmPlanoHTML(a) + otmPesoHTML() + otmCopiasHTML() + otmGuardarHTML();
   }
   return h;
 }
@@ -782,6 +783,103 @@ function otmMesasHTML(c) {
   return `<div class="otm-mesas" aria-label="Desenho da mesa">${figuras.join('')}${placas.length > 6 ? `<p class="hint">E mais ${nf(placas.length - 6)} placas.</p>` : ''}</div>
     <p class="hint">Visto de cima, como as peças ficam nesta cópia. Faixa amarela: o brim (a folga obrigatória)${sup ? '; faixa azul: a folga do suporte (só aviso)' : ''}.` +
     `${fora ? ' ' + esc(otmPlural(fora, 'peça fora de todas as placas fica', 'peças fora de todas as placas ficam')) + ' fora do desenho (não são impressas).' : ''}</p>`;
+}
+
+/* ---------- Filamento e tempo do original e de cada cópia (js/fatiador-pc.js) ----------
+   Sem fatiar, a estimativa do motor (otmEstimar num worker só dela), com o rótulo e a faixa de cada arquivo; o EXATO vem do programa no PC (o
+   Bambu Studio deste computador, http://127.0.0.1:47821): pelo botão "Calcular no meu PC" ou sozinho quando ele já respondeu neste navegador.
+   O estado fica por arquivo (o File do original e o objeto de cada cópia): cópia refeita = conta nova. Só o quadro #otm-peso é redesenhado. */
+let otmPeso = new WeakMap();      // arquivo -> { estado: 'estimando' | 'pronto' | 'erro', origem: 'estimativa' | 'pc', gramas, horas, faixa, versao, erro, pc, pcErro }
+let otmPesoPC = false;            // fatiando no programa do PC agora (um arquivo por vez; o botão fica parado)
+let otmPesoFila = Promise.resolve();
+/* O original e as cópias que têm arquivo: { k, rot, obj, blob(), nome } */
+function otmPesoAlvos() {
+  const A = otmAtual, r = [], a = A.analise || {};
+  if (A.arquivo) r.push({ k: 'original', rot: 'Original' + (a.maquina ? ' (' + otmRotMaquina(a.maquina, a.cartao && a.cartao.impressora && a.cartao.impressora.modelo) + ')' : ''),
+    obj: A.arquivo, blob: () => A.arquivo, nome: String(A.arquivo.name || 'original.3mf') });
+  for (const m of OTM_MAQUINAS) {
+    const c = A.copias.find(x => x.maquina === m);
+    if (c && c.bytes && c.bytes.length) r.push({ k: m, rot: 'Cópia ' + OTM_MAQ[m].rotulo, obj: c, blob: () => new Blob([c.bytes], { type: 'model/3mf' }), nome: String(c.nome || 'copia-' + m + '.3mf') });
+  }
+  return r;
+}
+const otmPesoVale = t => (t.k === 'original' ? otmAtual.arquivo === t.obj : otmAtual.copias.includes(t.obj));
+function otmPesoRepintar() {
+  const el = document.getElementById('otm-peso');
+  if (el && paginaAtual() === 'otimizador') el.outerHTML = otmPesoHTML() || '<div id="otm-peso" hidden></div>';
+}
+/* As cópias ficaram prontas: estima o que ainda não tem número (um arquivo por vez) e, com o programa no PC já visto ligado, pede o exato. */
+function otmPesoAtualizar() {
+  const A = otmAtual;
+  if (typeof fpcEstimar !== 'function' || A.fase !== 'pronto' || A.trabalhando || A.pendente || A.velhas) return;
+  const novos = otmPesoAlvos().filter(t => !otmPeso.has(t.obj));
+  novos.forEach(t => otmPeso.set(t.obj, { estado: 'estimando' }));
+  if (novos.length) {
+    otmPesoFila = otmPesoFila.then(async () => {
+      for (const t of novos) {
+        const it = otmPeso.get(t.obj);
+        if (!it || !otmPesoVale(t)) { otmPeso.delete(t.obj); continue; }
+        if (it.origem === 'pc') continue;   // o exato já chegou
+        const e = await fpcEstimar(t.blob(), t.nome, {});
+        if (it.origem === 'pc') continue;
+        if (e.ok) Object.assign(it, { estado: 'pronto', origem: 'estimativa', gramas: num(e.gramasTotal), horas: num(e.tempoSeg) / 3600, faixa: e.faixa || {} });
+        else Object.assign(it, { estado: 'erro', erro: otmTexto(e.erro, 300) });
+        otmPesoRepintar();
+      }
+    }).catch(e => console.error(e));
+  }
+  if (typeof fpcLembrado === 'function' && (fpcLembrado() || (fpcVisto && fpcVisto.ligado))) otmPesoNoPC(true);
+}
+/* "Calcular no meu PC" (auto: sozinho, sem aviso quando o programa não responde): o número exato do Bambu Studio deste computador. */
+async function otmPesoNoPC(auto) {
+  if (typeof fpcEstado !== 'function' || otmPesoPC) return;
+  otmPesoPC = true;
+  otmPesoRepintar();
+  try {
+    const est = await fpcEstado(!auto);
+    if (!est.ligado) {
+      if (!auto) toast(est.programa && est.erro ? est.erro : FPC_SEM_RESPOSTA, 'warn');
+      return;
+    }
+    for (const t of otmPesoAlvos()) {
+      const it0 = otmPeso.get(t.obj);
+      if ((it0 && it0.origem === 'pc') || !otmPesoVale(t)) continue;
+      const it = it0 || { estado: 'estimando' };
+      otmPeso.set(t.obj, it);
+      it.pc = true; it.pcErro = '';
+      otmPesoRepintar();
+      const j = await fpcFatiar(t.blob(), t.nome, null);
+      it.pc = false;
+      if (j.ok) Object.assign(it, { estado: 'pronto', origem: 'pc', gramas: num(j.gramasTotal), horas: num(j.tempoSeg) / 3600, versao: otmTexto(j.versaoBambu, 40) });
+      else it.pcErro = otmTexto(j.erro, 300);
+      otmPesoRepintar();
+    }
+  } finally {
+    otmPesoPC = false;
+    otmPesoRepintar();
+  }
+}
+/* O quadro: uma linha por arquivo, com os gramas, o tempo e de onde veio o número (o programa no PC ou a estimativa com a faixa). */
+function otmPesoHTML() {
+  const A = otmAtual, alvos = A.copias.length && typeof fpcEstimar === 'function' ? otmPesoAlvos() : [];
+  if (!alvos.length) return '';
+  const velhas = A.velhas || A.trabalhando || A.pendente;
+  const linhas = alvos.map(t => {
+    const it = otmPeso.get(t.obj) || { estado: velhas ? '' : 'estimando' }, est = it.origem === 'estimativa', til = est ? '~' : '', f = it.faixa || {};
+    const rotulo = it.estado !== 'pronto' ? '' : est ? 'Estimativa sem fatiar (costuma variar até ' + nf(f.gramasPct) + '% no peso e ' + nf(f.tempoPct) + '% no tempo)'
+      : 'Fatiado no seu PC pelo Bambu Studio' + (it.versao ? ' ' + it.versao : '');
+    const sob = [it.pc ? 'Fatiando no seu PC com o Bambu Studio…' : '', rotulo, it.estado === 'erro' ? it.erro : '', it.estado === 'estimando' && !it.pc ? 'Estimando sem fatiar…' : '',
+      it.pcErro ? 'O programa no PC não fatiou este arquivo: ' + it.pcErro : ''].filter(Boolean);
+    const numeros = it.estado === 'pronto' ? `<b class="nowrap">${til}${gramas(it.gramas)} · ${til}${horasFmt(it.horas)}</b>`
+      : it.estado === 'erro' ? '<span class="neg nowrap">sem número</span>' : velhas ? '' : '<span class="spin"></span>';
+    return `<li data-k="${esc(t.k)}" data-origem="${esc(it.origem || '')}"><div style="flex:1;min-width:0"><b>${esc(t.rot)}</b>${sob.map(s => `<div class="muted txt-sm">${esc(s)}</div>`).join('')}</div>${numeros}</li>`;
+  }).join('');
+  const todosPC = alvos.every(t => (otmPeso.get(t.obj) || {}).origem === 'pc');
+  const bt = !todosPC && typeof fpcPodeTerPC === 'function' && fpcPodeTerPC()
+    ? `<button type="button" class="btn ghost sm" id="otm-peso-pc" onclick="otmPesoNoPC(false)"${otmPesoPC || velhas ? ' disabled' : ''}>${otmPesoPC ? 'Calculando no seu PC…' : 'Calcular no meu PC'}</button>` : '';
+  return `<div class="panel otm-peso${velhas ? ' otm-velhas' : ''}" id="otm-peso"><div class="panel-head"><h2>Filamento e tempo <small>o original e cada cópia</small></h2>${bt}</div>
+    <ul class="lista">${linhas}</ul>
+    <p class="hint">${todosPC ? 'Números do Bambu Studio deste computador.' : 'Para o número exato, ligue o programa no PC (o Bambu Studio deste computador fatia; o arquivo não sai dele) ou envie o arquivo fatiado na aba Comparar.'}</p></div>`;
 }
 
 /* ---------- Aba Comparar: dois arquivos fatiados (planoCorrigido passo 4; critica.decididoPorNos 29 a 31) ----------
