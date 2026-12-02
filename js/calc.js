@@ -119,8 +119,9 @@ function novaOrdem(d) {
     id: d.id && ID_OK.test(String(d.id)) ? String(d.id) : uid(),
     produtoId: d.produtoId, qtd: Math.max(1, Math.round(num(d.qtd))), data: d.data || hoje(), prazo: d.prazo || '',
     clienteId: d.clienteId || '', obs: d.obs || '', status: 'fila', criadoEm: agoraISO(),
-    // posição na fila: sempre maior que todas as existentes, para ordens criadas juntas não empatarem
-    ordem: S.ordens.reduce((m, x) => Math.max(m, num(x.ordem) + 1), Date.now()),
+    // posição na fila: sempre maior que todas as existentes, para ordens criadas juntas não empatarem; com a fila pela data de entrega,
+    // a posição do lugar da data dela (ordemNoLugar: sem data, a mesma conta, o fim da fila)
+    ordem: filaPelaEntrega() ? ordemNoLugar(d.prazo) : S.ordens.reduce((m, x) => Math.max(m, num(x.ordem) + 1), Date.now()),
   };
   if (d.orcamentoId) o.orcamentoId = String(d.orcamentoId);
   return put('ordens', o);
@@ -165,6 +166,7 @@ function concluirOrdem(o, direto = false) {
   if (o.status === 'concluido') return;
   const p = byId('produtos', o.produtoId);
   if (o.status !== 'acabamento') {
+    delete o.urgente; delete o.ordemAntes;                            // a impressão terminou: a urgência acaba junto (ver filaPelaEntrega)
     baixarMateriais(o, p);
     o.fimImpressao = hoje(); o.fimImpressaoEm = agoraISO();
     poeMarca(o, 'fimPor', o.fimImpressaoEm);                         // quem concluiu a impressão
@@ -177,8 +179,12 @@ function concluirOrdem(o, direto = false) {
 }
 /* Desfaz o que a ordem fez. status 'fila' ou 'imprimindo': devolve o material, tira as peças do estoque (se já tinham
    entrado) e a ordem volta para a fila ou para a impressão. status 'acabamento': só uma ordem concluída que passou pelo
-   acabamento volta para ele (as peças saem do estoque e o material continua usado). */
-function reabrirOrdem(o, status = 'fila') {
+   acabamento volta para ele (as peças saem do estoque e o material continua usado).
+   urgente: a ordem que já tinha começado volta para a fila pelo caminho de quem trabalha (Falhou com "Voltar para a fila", o "Voltar
+   para a fila", o Reabrir, o resto do "Uma parte"): com a fila pela data de entrega ela volta urgente, para continuar perto da frente,
+   como sempre ficou (a posição dela é a de antes, ou uma logo antes das que não são urgentes, para uma aba ainda na versão 25 mostrar
+   a mesma próxima: ordemNoLugarDela). O Desfazer de uma ação chama sem isto: volta só o que a ação mudou. */
+function reabrirOrdem(o, status = 'fila', urgente = false) {
   const p = byId('produtos', o.produtoId);
   if (status === 'acabamento') {
     if (o.status !== 'concluido') return;
@@ -198,7 +204,10 @@ function reabrirOrdem(o, status = 'fila') {
   o.status = status === 'imprimindo' ? 'imprimindo' : 'fila';
   o.inicio = o.status === 'imprimindo' ? (o.inicio || agoraISO()) : '';
   // voltou para a fila: saiu da impressora (a marca de quem iniciou e a impressora saem junto)
-  if (o.status === 'fila') { delete o.inicioPor; delete o.impressora; }
+  if (o.status === 'fila') {
+    delete o.inicioPor; delete o.impressora;
+    if (urgente && filaPelaEntrega()) { o.urgente = true; o.ordem = ordemNoLugarDela(o); }
+  }
   put('ordens', o);
 }
 /* Edita uma ordem. Se ela já tinha baixado material (concluída ou em acabamento) e o produto ou a quantidade mudaram,
@@ -228,7 +237,8 @@ function excluirOrdem(o) {
   rm('ordens', o.id);
 }
 /* Peças que estragaram no acabamento: o filamento usado continua gasto e entra em Falhas (sem baixar de novo), as horas
-   de máquina continuam no horímetro e a ordem volta para a fila para imprimir de novo. */
+   de máquina continuam no horímetro e a ordem volta para a fila para imprimir de novo (com a fila pela data de entrega, urgente:
+   ela já tinha começado, ver reabrirOrdem). */
 function refazerOrdem(o, motivo) {
   if (o.status !== 'acabamento') return false;
   (o.consumo || []).forEach(x => {
@@ -243,6 +253,7 @@ function refazerOrdem(o, motivo) {
   o.horasPerdidas = num(o.horasPerdidas) + num(o.horasTotal);
   Object.assign(o, { consumo: [], insumosUsados: [], horasTotal: 0, custoUnit: 0, fimImpressao: '', fimImpressaoEm: '', passouAcabamento: false, status: 'fila', inicio: '' });
   delete o.inicioPor; delete o.fimPor; delete o.impressora;
+  if (filaPelaEntrega()) { o.urgente = true; o.ordem = ordemNoLugarDela(o); }
   put('ordens', o);
   return true;
 }
@@ -253,8 +264,9 @@ function refazerOrdem(o, motivo) {
      duas cores (as outras guardam o código da primeira em "evento"), com o código fixo de cada filamento; a contagem de falhas da ordem
      sobe junto com a mudança dela. Sem defeito, nenhuma falha (nada de falha de 0 g).
    - O que falta (as que não saíram boas, com as de defeito, que serão impressas de novo) continua nesta ordem, com o mesmo prazo e
-     cliente: resto 'agora' (continua na impressora: a contagem do tempo recomeça agora), 'fila' (volta para a fila) ou 'nao' (não vai
-     ser feito: a ordem fica só com as boas e é concluída).
+     cliente (e a urgência, se ela tinha): resto 'agora' (continua na impressora: a contagem do tempo recomeça agora), 'fila' (volta para
+     a fila; com a fila pela data de entrega, urgente: ela já tinha começado, ver reabrirOrdem) ou 'nao' (não vai ser feito: a ordem fica
+     só com as boas e é concluída).
    Tudo entra no grupo de gravação aberto (quem chama não abre outro): a mudança desta ordem confere a versão dela, e se o outro aparelho
    a mudou, nada entra. Todas boas: é o Concluir. Devolve { nova (a ordem das boas, ou null), falhas (os códigos) }, ou null quando as
    quantidades não fecham (nada é gravado). */
@@ -281,26 +293,145 @@ function concluirParte(o, d) {
       concluirOrdem(nova);
     }
     o.qtd = q - b;
-    reabrirOrdem(o, 'fila');
+    reabrirOrdem(o, 'fila', d.resto === 'fila');
     if (d.resto === 'agora') iniciarOrdem(o, imp);
   }
   return { nova, falhas };
 }
-/* Troca a posição da ordem na fila (dir: -1 sobe, +1 desce). */
+/* Troca a posição da ordem na fila (dir: -1 sobe, +1 desce). Com a fila pela data de entrega, só com a vizinha da mesma faixa
+   (faixaDaFila: as urgentes, o mesmo dia de entrega ou as duas sem data): com uma de outra faixa a troca não mudaria a fila (a data é que
+   manda) e nada é gravado. Devolve true quando trocou. */
 function moverOrdem(o, dir) {
   const fila = filaProducao().filter(x => x.o.status === 'fila').map(x => x.o);
   const i = fila.findIndex(x => x.id === o.id), j = i + dir;
-  if (i < 0 || j < 0 || j >= fila.length) return;
+  if (podeMover(fila, i, dir) !== 'sim') return false;
   const a = fila[i], b = fila[j], t = num(a.ordem);
   a.ordem = num(b.ordem); b.ordem = t;
-  if (a.ordem === b.ordem) a.ordem += dir;
+  if (a.ordem === b.ordem) {
+    // empate: com a fila pela data, as duas podem ter a mesma posição quebrada (criadas ao mesmo tempo nos dois aparelhos, no mesmo lugar):
+    // a que move vai para o meio entre a vizinha e a seguinte, e troca só com a vizinha (o ±1 de sempre passaria também da seguinte)
+    const c = fila[j + dir], pc = c ? num(c.ordem) : NaN, meio = (a.ordem + pc) / 2;
+    a.ordem = filaPelaEntrega() && c && (dir < 0 ? pc < meio && meio < a.ordem : a.ordem < meio && meio < pc) ? meio : a.ordem + dir;
+  }
   put('ordens', a); put('ordens', b);
+  return true;
+}
+/* A seta de subir (dir -1) ou descer (+1) da ordem i da fila (ordens, na ordem da fila): 'sim' (troca com a vizinha), 'faixa' (a vizinha é de
+   outra faixa da fila pela data de entrega: a troca não muda nada) ou '' (não tem vizinha). Desligada a fila pela data, só 'sim' ou ''. */
+function podeMover(ordens, i, dir) {
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ordens.length) return '';
+  return !filaPelaEntrega() || faixaDaFila(ordens[i]) === faixaDaFila(ordens[j]) ? 'sim' : 'faixa';
 }
 /* 'atrasada' | 'hoje' | 'ok' | '' (sem prazo ou já concluída) */
 function statusPrazo(o) {
   if (!o.prazo || o.status === 'concluido') return '';
   const h = hoje();
   return o.prazo < h ? 'atrasada' : o.prazo === h ? 'hoje' : 'ok';
+}
+/* ---------- A fila pela data de entrega (Configuração: "Fila pela data de entrega", config.filaPelaEntrega) ----------
+   Ligada (o padrão desde a versão 26; vale para os dois aparelhos), a fila segue o dia de entrega (ordens.prazo): primeiro as que imprimem,
+   como sempre; depois as urgentes (ordens.urgente: "Passar na frente", ou a ordem que já tinha começado e voltou para a fila), entre elas pela
+   posição arrumada (a que passou na frente por último fica na frente); depois as com dia de entrega, da entrega mais cedo para a mais tarde
+   (as atrasadas ficam naturalmente na frente) e, no mesmo dia, pela posição arrumada (ordens.ordem) e pela criação; por último as sem data
+   (as de repor o estoque mínimo, as do Repetir, as que já estavam na fila sem prazo), pela posição e pela criação. A urgência vale até a
+   impressão terminar (concluirOrdem). Desligada, a fila de sempre: só a posição arrumada (cmpFilaDeHoje), e nada disto é gravado. Uma aba
+   ainda na versão 25 só olha a posição até recarregar: por isso "Passar na frente" continua mudando a posição e a ordem nova já entra com a
+   posição do lugar da data dela (ordemNoLugar). A previsão continua contando a impressora 24 horas por dia. */
+const filaPelaEntrega = () => !!S.config.filaPelaEntrega;
+/* O dia de entrega que vale para a fila: o prazo quando ele começa por um dia de verdade (AAAA-MM-DD, o mesmo que a tela mostra), senão '' (sem
+   data, como um prazo inválido). */
+function prazoDaFila(o) {
+  const t = String((o && o.prazo) ?? '').slice(0, 10), m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]) ? t : '';
+}
+const urgenteNaFila = o => !!o && o.urgente === true;
+/* A faixa da ordem na fila pela data: as urgentes (entre elas manda a posição), cada dia de entrega ou as sem data. */
+const faixaDaFila = o => (urgenteNaFila(o) ? 'urgente' : prazoDaFila(o) || 'sem data');
+const pesoNaFila = o => (o.status === 'imprimindo' ? 0 : 1);
+const cmpPosicao = (a, b) => num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || ''));
+/* A fila de sempre: as que imprimem, depois a posição arrumada e a criação. */
+const cmpFilaDeHoje = (a, b) => pesoNaFila(a) - pesoNaFila(b) || cmpPosicao(a, b);
+function cmpFilaPelaEntrega(a, b) {
+  const pa = pesoNaFila(a), pb = pesoNaFila(b);
+  if (pa !== pb) return pa - pb;
+  if (pa) {
+    const classe = o => (urgenteNaFila(o) ? 0 : prazoDaFila(o) ? 1 : 2), ka = classe(a), kb = classe(b);
+    if (ka !== kb) return ka - kb;
+    if (ka === 1) { const da = prazoDaFila(a), db = prazoDaFila(b); if (da !== db) return da < db ? -1 : 1; }
+  }
+  return cmpPosicao(a, b);
+}
+/* As ordens que usam a impressora (ativos) na ordem da fila, sem a previsão. */
+const ordensDaFila = ativos => ativos.sort(filaPelaEntrega() ? cmpFilaPelaEntrega : cmpFilaDeHoje);
+/* O fim da fila: uma posição maior que a de todas as ordens (a conta de sempre da ordem nova). */
+const ordemDoFim = () => S.ordens.reduce((m, x) => Math.max(m, num(x.ordem) + 1), Date.now());
+/* A posição (ordens.ordem) de uma ordem que entra na fila sem urgência, com a fila pela data: logo depois das que vêm antes dela (as urgentes,
+   as de entrega mais cedo e as do mesmo dia: entre as do mesmo dia ela fica por último, na ordem em que entraram) e antes das que vêm depois,
+   para uma aba ainda na versão 25 (que só olha a posição) ver quase a mesma fila. Pode ser um número quebrado. Sem data, ou sem nenhuma
+   depois dela: o fim da fila, a conta de sempre. */
+function ordemNoLugar(prazo) {
+  const fim = ordemDoFim;
+  const dia = prazoDaFila({ prazo });
+  if (!dia) return fim();
+  const fila = S.ordens.filter(x => x.status === 'fila').sort(cmpFilaPelaEntrega);
+  let i = 0;
+  while (i < fila.length && (urgenteNaFila(fila[i]) || (!!prazoDaFila(fila[i]) && prazoDaFila(fila[i]) <= dia))) i++;
+  if (i >= fila.length) return fim();
+  const depois = num(fila[i].ordem);
+  if (!i) return depois - 1;
+  const antes = num(fila[i - 1].ordem), meio = (antes + depois) / 2;
+  // a fila de antes não estava na ordem da data (posições fora de ordem, ou sem espaço entre as duas): logo depois da de antes, que é o
+  // que conta na fila pela data (entre as do mesmo dia)
+  return antes < meio && meio < depois ? meio : antes + 1;
+}
+/* Passar na frente: a posição fica menor que a de todas as que usam a impressora (uma aba antiga vê a mesma próxima) e, com a fila pela data
+   de entrega, a ordem fica urgente até a impressão terminar. Com a fila pela data, a posição de antes de passar na frente fica guardada
+   (ordens.ordemAntes, só a da primeira vez enquanto ela é urgente): o Tirar a urgência devolve a ordem ao lugar de antes dela no dia. */
+function passarNaFrente(o) {
+  if (filaPelaEntrega() && o.ordemAntes === undefined) o.ordemAntes = num(o.ordem);
+  o.ordem = Math.min(...S.ordens.filter(ORDEM_ATIVA).map(x => num(x.ordem))) - 1;
+  if (filaPelaEntrega()) o.urgente = true;
+  put('ordens', o);
+}
+/* Tirar a urgência: a marca sai e a ordem fica no lugar da data dela, entre as do mesmo dia pela posição arrumada: a de antes de passar na
+   frente (ordemAntes; a que passou por engano volta para o lugar de antes no dia) ou, sem ela, a que a ordem já tem (a que voltou da impressora
+   continua a primeira do dia, ou das sem data); ordemNoLugarDela acerta o número para a aba antiga ver o mesmo lugar. Com a fila pela data
+   desligada (o ⋯ aberto quando o outro aparelho desligou), só a marca sai: a fila de sempre não muda. Devolve false sem mudar nada quando ela
+   não está na fila ou não é urgente. */
+function tirarUrgencia(o) {
+  if (!o || o.status !== 'fila' || !urgenteNaFila(o)) return false;
+  const antes = o.ordemAntes;
+  delete o.urgente; delete o.ordemAntes;
+  if (filaPelaEntrega()) {
+    if (antes !== undefined && antes !== null && antes !== '' && Number.isFinite(Number(antes))) o.ordem = Number(antes);
+    o.ordem = ordemNoLugarDela(o);
+  }
+  put('ordens', o);
+  return true;
+}
+/* A posição que deixa a ordem o (já com a marca de urgente como vai ficar) no mesmo lugar na fila pela data e faz uma aba ainda na versão 25,
+   que só olha a posição, ver o mesmo lugar: a de agora, quando ela já está depois das que vêm antes dela e antes das que vêm depois; senão um
+   número entre elas (o lugar na fila pela data não muda: as do mesmo dia continuam antes e depois dela). Com as posições da fila fora da ordem
+   da data (uma aba antiga mexeu), só as vizinhas; sem jeito, fica a de agora. Usada no Tirar a urgência e na ordem que volta urgente para a
+   fila (reabrirOrdem, refazerOrdem). */
+function ordemNoLugarDela(o) {
+  const fila = S.ordens.filter(x => x.status === 'fila' && x.id !== o.id).concat([o]).sort(cmpFilaPelaEntrega), i = fila.indexOf(o), p = num(o.ordem);
+  const pos = l => l.map(x => num(x.ordem)), antes = pos(fila.slice(0, i)), depois = pos(fila.slice(i + 1));
+  const entre = (a, b) => { const m = (a + b) / 2; return a < m && m < b ? m : null; };
+  if (!depois.length) return antes.length && p <= Math.max(...antes) ? ordemDoFim() : o.ordem;
+  const ate = Math.min(...depois);
+  if (!antes.length) return p < ate ? o.ordem : ate - 1;
+  const de = Math.max(...antes);
+  if (de < p && p < ate) return o.ordem;
+  const m = entre(de, ate);
+  if (m !== null) return m;
+  const pa = num(fila[i - 1].ordem), pb = num(fila[i + 1].ordem);
+  if (pa < p && p < pb) return o.ordem;
+  const mv = entre(pa, pb);
+  return mv !== null ? mv : o.ordem;
 }
 /* ---------- Mais de uma impressora (Configuração geral: Impressoras 1, 2 ou 3; o padrão é 1) ----------
    Com 1, tudo como sempre foi: a previsão de uma impressora, uma ordem imprimindo por vez e a pergunta "A impressora está ocupada"; a
@@ -315,17 +446,19 @@ function impressorasLivres(exceto = []) {
   return Array.from({ length: numImpressoras() }, (_, i) => i + 1).filter(k => !ocupadas.has(k));
 }
 /* Fila da impressora com previsão. Com uma impressora (o padrão), ela rodando sem parar, uma ordem por vez: primeiro o que está
-   imprimindo, depois a fila na ordem definida. Com mais de uma, cada ordem que imprime ocupa a sua impressora até a hora prevista, e
-   cada ordem da fila, na ordem definida, vai para a impressora que fica livre primeiro (no empate, a de número menor). imp: a impressora
-   (só com mais de uma). */
-function filaProducao() {
-  const ativos = S.ordens.filter(ORDEM_ATIVA);
-  const peso = o => (o.status === 'imprimindo' ? 0 : 1);
-  ativos.sort((a, b) => peso(a) - peso(b) || num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || '')));
-  if (numImpressoras() > 1) return filaVariasImpressoras(ativos);
+   imprimindo, depois a fila na ordem definida (pela data de entrega, ou só pela posição: ordensDaFila). Com mais de uma, cada ordem que
+   imprime ocupa a sua impressora até a hora prevista, e cada ordem da fila, na ordem definida, vai para a impressora que fica livre primeiro
+   (no empate, a de número menor). imp: a impressora (só com mais de uma). */
+function filaProducao() { return previsaoDaFila(ordensDaFila(S.ordens.filter(ORDEM_ATIVA))); }
+/* As horas de impressão de uma ordem na previsão: as do produto vezes a quantidade. */
+const horasNaFila = (o, p) => num(p ? p.horas : 0) * num(o.qtd);
+/* A previsão de uma lista de ordens já na ordem da fila. horasDe(o, p): as horas de cada uma (a ordem nova da janela, que ainda não existe:
+   previsaoOrdemNova). */
+function previsaoDaFila(ativos, horasDe = horasNaFila) {
+  if (numImpressoras() > 1) return filaVariasImpressoras(ativos, horasDe);
   let t = Date.now();
   return ativos.map(o => {
-    const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
+    const p = byId('produtos', o.produtoId), horas = horasDe(o, p);
     let ini = t;
     if (o.status === 'imprimindo' && o.inicio) ini = Math.min(t, Date.parse(o.inicio) || t);
     const fim = Math.max(ini + horas * 36e5, o.status === 'imprimindo' ? Date.now() : ini);
@@ -333,11 +466,11 @@ function filaProducao() {
     return { o, p, horas, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo };
   });
 }
-function filaVariasImpressoras(ativos) {
+function filaVariasImpressoras(ativos, horasDe = horasNaFila) {
   const agora = Date.now(), n = numImpressoras(), livreEm = Array.from({ length: n + 1 }, () => agora);
   const item = (o, p, horas, ini, fim, imp) => ({ o, p, horas, imp, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo });
   return ativos.map(o => {
-    const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
+    const p = byId('produtos', o.produtoId), horas = horasDe(o, p);
     if (o.status === 'imprimindo') {
       const k = impressoraDe(o), ini = o.inicio ? Math.min(agora, Date.parse(o.inicio) || agora) : agora, fim = Math.max(ini + horas * 36e5, agora);
       livreEm[k] = Math.max(livreEm[k], fim);
@@ -351,14 +484,46 @@ function filaVariasImpressoras(ativos) {
   });
 }
 /* Quando uma ordem nova (horas de impressão) ficaria pronta: no fim da fila ou, passando na frente (frente), logo depois do que imprime.
-   Com uma impressora, a conta de sempre (depois de tudo); com mais, na que fica livre primeiro. { ini, fim } em milissegundos. */
-function previsaoOrdemNova(horas, frente) {
-  const fila = filaProducao(), base = frente ? fila.filter(x => x.o.status === 'imprimindo') : fila, agora = Date.now();
-  if (numImpressoras() < 2) { const ini = Math.max(agora, ...base.map(x => +x.fim)); return { ini, fim: ini + horas * 36e5 }; }
-  const livreEm = Array.from({ length: numImpressoras() + 1 }, () => agora);
-  base.forEach(x => { const k = x.imp || impressoraDe(x.o); livreEm[k] = Math.max(livreEm[k], +x.fim); });
-  const ini = Math.min(...livreEm.slice(1));
-  return { ini, fim: ini + horas * 36e5 };
+   Com uma impressora, a conta de sempre (depois de tudo); com mais, na que fica livre primeiro. Com a fila pela data de entrega, no lugar da
+   data dela (prazo: o dia de entrega da janela; ordemNoLugar), com a previsão da fila com ela dentro. { ini, fim } em milissegundos, lugar
+   (1 = a próxima, entre as da fila) e antes (as ordens que ficam na frente dela, com as que imprimem: o material que elas usam primeiro). */
+function previsaoOrdemNova(horas, frente, prazo) {
+  if (!filaPelaEntrega()) {
+    const fila = filaProducao(), base = frente ? fila.filter(x => x.o.status === 'imprimindo') : fila, agora = Date.now();
+    const lugar = frente ? 1 : fila.filter(x => x.o.status === 'fila').length + 1, antes = base.map(x => x.o);
+    if (numImpressoras() < 2) { const ini = Math.max(agora, ...base.map(x => +x.fim)); return { ini, fim: ini + horas * 36e5, lugar, antes }; }
+    const livreEm = Array.from({ length: numImpressoras() + 1 }, () => agora);
+    base.forEach(x => { const k = x.imp || impressoraDe(x.o); livreEm[k] = Math.max(livreEm[k], +x.fim); });
+    const ini = Math.min(...livreEm.slice(1));
+    return { ini, fim: ini + horas * 36e5, lugar, antes };
+  }
+  // pela data: a ordem nova (que ainda não existe) entra na fila no lugar dela; passando na frente, urgente e com a menor posição
+  const ativas = S.ordens.filter(ORDEM_ATIVA), pos = ativas.map(x => num(x.ordem));
+  const nova = { id: '', status: 'fila', prazo: String(prazo || ''), criadoEm: agoraISO(), ...(frente ? { urgente: true } : {}),
+    ordem: frente ? (pos.length ? Math.min(...pos) : Date.now()) - 1 : ordemNoLugar(prazo) };
+  const fila = previsaoDaFila(ordensDaFila([...ativas, nova]), (o, p) => (o === nova ? num(horas) : horasNaFila(o, p)));
+  const i = fila.findIndex(x => x.o === nova), x = fila[i], frenteDela = fila.slice(0, i);
+  return { ini: +x.inicio, fim: +x.fim, lugar: frenteDela.filter(y => y.o.status === 'fila').length + 1, antes: frenteDela.map(y => y.o) };
+}
+/* Quando ficam prontas várias ordens novas de uma vez, na ordem (o Produzir do orçamento: uma por item, todas com o mesmo dia de entrega): elas
+   entram na fila como novaOrdem as poria (com a fila pela data de entrega, no lugar da data, uma depois da outra; sem data, ou com a fila pela
+   data desligada, no fim), com a previsão de sempre (24 horas por dia, com 1, 2 ou 3 impressoras). horas: as horas de cada uma. { fim (a hora
+   em que a última fica pronta), lugar (o da primeira, entre as da fila: 1 = a próxima) } */
+function previsaoOrdensNovas(horas, prazo) {
+  const ativas = S.ordens.filter(ORDEM_ATIVA), criadoEm = agoraISO(), ordem = filaPelaEntrega() ? ordemNoLugar(prazo) : ordemDoFim();
+  // a mesma posição para todas, na ordem dos itens (a ordenação mantém a ordem das iguais): as posições seguidas que novaOrdem daria a elas
+  const novas = (horas || []).map(h => ({ id: '', status: 'fila', prazo: String(prazo || ''), criadoEm, ordem, h: num(h) }));
+  if (!novas.length) return { fim: Date.now(), lugar: 0 };
+  const fila = previsaoDaFila(ordensDaFila([...ativas, ...novas]), (o, p) => (novas.includes(o) ? o.h : horasNaFila(o, p)));
+  const delas = fila.filter(x => novas.includes(x.o)), naFila = fila.filter(x => x.o.status === 'fila');
+  return { fim: Math.max(...delas.map(x => +x.fim)), lugar: naFila.indexOf(delas[0]) + 1 };
+}
+/* O que a ordem nova (produto p, qtd) gastaria no lugar dela na fila: o estoque menos o que as ordens da frente (antes, de previsaoOrdemNova)
+   vão usar (como gastoNaFila na fila inteira). */
+function gastoNoLugar(p, qtd, antes) {
+  const fil = new Map(S.filamentos.map(f => [f.id, num(f.estoqueG)])), ins = new Map(S.insumos.map(i => [i.id, num(i.estoque)]));
+  (antes || []).forEach(o => { const q = byId('produtos', o.produtoId); if (q) gastoNaFila(q, num(o.qtd), fil, ins); });
+  return gastoNaFila(p, qtd, fil, ins);
 }
 /* Com mais de uma impressora: as que ficaram com mais de uma ordem imprimindo (ex.: dois aparelhos iniciaram ao mesmo tempo, cada um na
    primeira livre que via). [{ k, ordens }] */

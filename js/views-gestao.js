@@ -391,6 +391,9 @@ const gesPaineisConfig = [
     // vale para os dois aparelhos (meta/config). Com 1, tudo como sempre foi; com 2 ou 3, até essa quantidade de ordens imprime junto
     { k: 'impressoras', type: 'select', inteiro: true, label: 'Impressoras', options: [['1', '1 (padrão)'], ['2', '2'], ['3', '3']],
       hint: 'Com 2 ou 3, cada ordem imprime numa impressora, até essa quantidade ao mesmo tempo, e a previsão divide a fila entre elas. A manutenção continua somando as horas de todas.' },
+    // também vale para os dois aparelhos: ligada (o padrão), a entrega mais cedo imprime primeiro (filaPelaEntrega, em calc.js); desligada, a fila de sempre
+    { k: 'filaPelaEntrega', type: 'check', full: true, label: 'Fila pela data de entrega',
+      hint: 'A entrega mais cedo imprime primeiro e as ordens sem data ficam no fim. Para furar a fila, use Passar na frente. Desligada, a fila segue só a ordem que vocês arrumam.' },
     { k: 'kwh', type: 'number', label: 'Energia (R$ por kWh)' },
     { k: 'potencia', type: 'number', label: 'Consumo médio da impressora (W)' },
     { k: 'valorImpressora', type: 'number', label: 'Valor da impressora (R$)' },
@@ -655,9 +658,15 @@ function gesSalvarConfig(e) {
   const somaSocios = arred(num(v.socio1Pct) + num(v.socio2Pct), 2);
   if (somaSocios > 100 && !confirmar(`As partes dos sócios somam ${pct(somaSocios)}, mais que 100%. Assim a divisão no Financeiro reparte mais do que o resultado.\n\nSalvar mesmo assim?`)) return;
   // a lista de escolher que é número (Impressoras) guarda número
+  const filaAntes = filaPelaEntrega();
   mexidos.forEach(k => { const f = gesCamposConfig.find(c => c.k === k); S.config[k] = f && f.inteiro ? Math.round(num(tela[k])) : tela[k]; });
   gesRascunho = null;
-  saveMeta('config'); render(); toast('Configuração salva.');
+  saveMeta('config'); render();
+  // a fila pela data ligada de novo: as ordens que tinham passado na frente antes de desligar continuam urgentes (a marca vale até a impressão
+  // terminar, e desligada ela não aparece): o aviso diz quais voltam para a frente, por cima do que foi arrumado com ela desligada
+  const urgentes = !filaAntes && filaPelaEntrega() ? filaProducao().filter(x => x.o.status === 'fila' && urgenteNaFila(x.o)).map(x => opOrdemTxt(x.o)) : [];
+  if (!urgentes.length) return toast('Configuração salva.');
+  toast(`Configuração salva. ${urgentes.length === 1 ? 'Continua urgente, na frente da fila' : 'Continuam urgentes, na frente da fila'}: ${urgentes.slice(0, 3).join(', ')}${urgentes.length > 3 ? ` e mais ${nf(urgentes.length - 3)}` : ''}. Para tirar, use Tirar a urgência.`, 'warn');
 }
 
 /* ---------- Este aparelho: a barra de baixo do celular ----------

@@ -598,6 +598,21 @@ button.op-nome:hover{text-decoration:underline;text-decoration-color:var(--red2)
 .op-ic:disabled{opacity:.28;cursor:default;border-color:transparent;background:none}
 .op-ic.perigo:hover:not(:disabled){color:var(--bad);background:rgba(255,90,103,.12);border-color:var(--bad)}
 tr:hover .op-ic.leve:not(:disabled){border-color:var(--line2);color:var(--text2)} tr:hover .op-ic.perigo:not(:disabled){color:var(--bad)}
+/* fila pela data de entrega: a seta com a vizinha de outra data fica apagada como a sem vizinha, mas responde com a dica (title e aviso) */
+.op-ic.fora,tr:hover .op-ic.leve.fora,.op-ic.fora:hover,.op-ic.fora:focus-visible{opacity:.28;cursor:help;border-color:transparent;background:none;color:var(--muted)}
+.op-urg{margin-top:4px;display:flex;align-items:center;gap:4px}
+.op-tirar-urg{display:inline-grid;place-items:center;width:26px;height:24px;padding:0;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--muted);font-size:14px;line-height:1;cursor:pointer}
+.op-tirar-urg:hover,.op-tirar-urg:focus-visible{color:var(--bad);border-color:var(--bad);background:rgba(255,90,103,.1)}
+@media (max-width:1200px){ .op-tirar-urg{display:none} }
+.op-dica-faixa{display:block;margin-top:8px;font-size:13.5px;color:var(--muted)}
+/* "A fila agora segue a data de entrega": a faixa de uma vez, na Produção e no Painel */
+.op-fila-nova{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;border:1px solid rgba(74,163,255,.42);border-radius:12px;background:rgba(74,163,255,.07);padding:10px 14px;margin-bottom:18px;color:var(--text2);font-size:13.5px;line-height:1.45}
+.op-fila-nova > .ic{color:var(--info);flex:none}
+.op-fila-nova p{margin:0;flex:1 1 280px;min-width:0}
+.op-fila-nova .btn{flex:none}
+/* Produzir o orçamento: as ordens que vão nascer, o "Entregar até" com os atalhos e o lembrete do prazo combinado no orçamento */
+.com-prod-itens{margin:0;padding-left:20px;color:var(--text2);line-height:1.55;overflow-wrap:anywhere}
+.com-prod-lembrete{margin:-4px 0 0}
 .op-mais-linha{display:none}
 .op-so-cel{display:none}
 .op-mostrar{text-align:center;margin-top:14px}
@@ -1191,6 +1206,7 @@ form.cad-n-larga{max-width:1080px}
   .op-producao > .op-agora{order:1} .op-producao > #op-fila{order:2} .op-producao > .op-faixas{order:3;margin-bottom:14px} .op-producao > #op-feitas{order:4}
   .op-producao > .head{flex-wrap:nowrap;align-items:center;margin-bottom:16px} .op-producao > .head p{font-size:12.5px} .op-producao > .head .btn{white-space:nowrap}
   .op-faixa{padding:11px 13px;flex-wrap:wrap} .op-faixa .btn{min-height:46px}
+  .op-fila-nova{padding:11px 13px;margin-bottom:14px} .op-fila-nova .btn{min-height:46px;min-width:96px} .op-fila-nova p{flex-basis:220px}
   .op-faixas.duas{grid-template-columns:minmax(0,1fr);gap:12px}
   .op-sug{flex-wrap:wrap;flex-basis:100%} .op-sug .btn{min-height:46px;flex:1 1 46%;white-space:normal;text-align:left;justify-content:flex-start} .op-sug .btn span{white-space:normal}
   .op-faixa-manut .espaco{flex:1 1 55%}

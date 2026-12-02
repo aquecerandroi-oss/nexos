@@ -99,7 +99,9 @@
   // 12. orçamento
   ok('orçamento: total', totalOrcamento({ itens: [{ qtd: 2, precoUnit: 50 }, { qtd: 1, precoUnit: 30 }], desconto: 10 }).total === 120, 0);
 
-  // 13. fila e previsão
+  // 13. fila e previsão (a fila de sempre, pela posição: desde a versão 26 com a fila pela data de entrega desligada; a fila pela data tem
+  // as verificações dela na seção 40)
+  S.config.filaPelaEntrega = false; saveMeta('config');
   const A = novaOrdem({ produtoId: P.id, qtd: 1 });
   await new Promise(r => setTimeout(r, 5));
   const B = novaOrdem({ produtoId: P.id, qtd: 2, prazo: hoje() });
@@ -112,6 +114,7 @@
   iniciarOrdem(A); fila = filaProducao();
   ok('fila: quem imprime vem primeiro', fila[0].o.id === A.id && perto(h(fila[1]), 6, 0.01), fila.map(x => [x.o.status, h(x)]));
   excluirOrdem(A); excluirOrdem(B);
+  S.config.filaPelaEntrega = true; saveMeta('config');
 
   // 14. relatórios
   const sm = serieMensal(3), ult = sm[sm.length - 1];
@@ -830,6 +833,8 @@
   // "outro PC" grava direto no banco local, como nas seções 31 e 32.
   for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
   localStorage.removeItem(DEMO_KEY); await carregarTudo(); render();
+  // a fila de sempre, pela posição (desde a versão 26 com a fila pela data de entrega desligada; a fila pela data fica na seção 40)
+  S.config.filaPelaEntrega = false; saveMeta('config');
   const perguntas33 = [];
   window.confirm = m => { perguntas33.push(String(m)); return true; };       // OK nas perguntas do navegador desta seção
   const ha = min => new Date(Date.now() - min * 60000).toISOString();
@@ -1155,7 +1160,8 @@
   // (os valores do custo já conferidos: o aviso de conferir, da versão 25, tem a verificação dele na seção 39)
   for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
   localStorage.removeItem(DEMO_KEY); await carregarTudo();
-  Object.assign(S.config, { impostoConfirmado: false, alertaEstoque: 200, custoConferido: true }); saveMeta('config');
+  // (e a fila de sempre, pela posição: a p2-o0, sem data, continua a primeira; desde a versão 26 com a fila pela data de entrega desligada)
+  Object.assign(S.config, { impostoConfirmado: false, alertaEstoque: 200, custoConferido: true, filaPelaEntrega: false }); saveMeta('config');
   put('filamentos', { id: 'p2-f1', nome: 'PLA Pouco', tipo: 'PLA', cor: '#aa0000', precoKg: 100, estoqueG: 150 });
   put('filamentos', { id: 'p2-f2', nome: 'PLA Zero', tipo: 'PLA', cor: '#00aa00', precoKg: 100, estoqueG: 0 });
   put('filamentos', { id: 'p2-f3', nome: 'PLA Muito', tipo: 'PLA', cor: '#0000aa', precoKg: 100, estoqueG: 5000 });
@@ -1220,9 +1226,13 @@
     ok('Painel: Feito, Pagar e Receber abrem as janelas de sempre', j1 === 'Manutenção feita' && j2 === 'Pagar conta' && j3 === 'Receber conta', [j1, j2, j3]);
     perguntas33.length = 0;
     comProduzirOrcamento('p2-orc');
+    // desde a versão 26 a pergunta é uma janela (a do navegador não deixava escolher a data de entrega, "Entregar até"): as ordens do orçamento
+    // à vista, nada criado antes de confirmar; confirmada sem data, como antes
+    const jan33 = ($('#modal.open h3') || {}).textContent || '', lista33 = ($('#modal.open .com-prod-itens') || {}).textContent || '', nada33 = !S.ordens.some(o => o.orcamentoId === 'p2-orc');
+    if ($('#modal.open form')) $('#modal.open form').requestSubmit();
     await pausa(300);
-    ok('Painel: Produzir faz a pergunta de sempre e cria as ordens do orçamento', perguntas33.length === 1 && /^Criar as ordens de produção do orçamento nº 7\?/.test(perguntas33[0]) && S.ordens.filter(o => o.orcamentoId === 'p2-orc').length === 1 &&
-      !opItensAtencao().some(x => x.k === 'orcamento'), perguntas33);
+    ok('Painel: Produzir faz a pergunta de sempre e cria as ordens do orçamento', jan33 === 'Produzir o orçamento nº 7' && /2× Peça A/.test(lista33) && nada33 && !perguntas33.length && S.ordens.filter(o => o.orcamentoId === 'p2-orc').length === 1 &&
+      !opItensAtencao().some(x => x.k === 'orcamento'), { jan33, lista33, nada33, perguntas33 });
     const antes = bancoTexto(), cod = codigoSugestao('p2-a'), q = sugestoesProducao().find(s => s.p.id === 'p2-a').falta;
     opCriarDaSugestao('p2-a', q, cod);
     await pausa(300);
@@ -2228,6 +2238,8 @@
   localStorage.removeItem(DEMO_KEY); chaves35.forEach(k => localStorage.removeItem(k));
   const tela35 = async pg => { ir(pg); render(); await pausa(60); };
   await carregarTudo(); await tela35('painel'); limparAvisos();
+  // a fila de sempre, pela posição (desde a versão 26 com a fila pela data de entrega desligada; a fila pela data fica na seção 40)
+  S.config.filaPelaEntrega = false; saveMeta('config');
   window.confirm = () => true;
   const dom35 = h => { const d = document.createElement('div'); d.innerHTML = h; return d; };
   const txt35 = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
@@ -2762,6 +2774,8 @@
   for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
   localStorage.removeItem(DEMO_KEY);
   await carregarTudo(); await tela35('painel'); limparAvisos();
+  // a fila de sempre, pela posição (desde a versão 26 com a fila pela data de entrega desligada; a fila pela data fica na seção 40)
+  S.config.filaPelaEntrega = false; saveMeta('config');
   window.confirm = () => true;
   let n36 = 1300;
   const doOutro36 = (ops, chega = true) => { outroPC([{ n: ++n36, ops }]); if (chega) ops.forEach(op => chegar35b(op.c, op.i)); };
@@ -3547,6 +3561,9 @@
   for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
   localStorage.removeItem(DEMO_KEY);
   await carregarTudo(); await tela35('painel'); limparAvisos();
+  // a fila de sempre, pela posição (desde a versão 26 com a fila pela data de entrega desligada; a fila pela data fica na seção 40, com as
+  // mesmas 300 filas sorteadas)
+  S.config.filaPelaEntrega = false; saveMeta('config');
   window.confirm = () => true;
   let n37 = 1700;
   const doOutro37 = (ops, chega = true) => { outroPC([{ n: ++n37, ops }]); if (chega) ops.forEach(op => chegar35b(op.c, op.i)); };
@@ -5620,6 +5637,787 @@
   if (direta39) put('canais', direta39);
   await pausa(150); await assenta35();
   window.confirm = confirma39;
+  await carregarTudo();
+
+  // 40. versão 26: a fila da produção segue a data de entrega (Configuração: "Fila pela data de entrega", config.filaPelaEntrega, ligada no
+  // padrão e a mesma para os dois aparelhos). O comparador em todos os casos (as que imprimem, as urgentes, a data, as sem data e as de data
+  // inválida); desligada, a fila exatamente igual à de sempre (uma cópia da filaProducao da versão 25) em 300 filas sorteadas com 1, 2 e 3
+  // impressoras e, ligada, a mesma conta de uma cópia da regra; "Passar na frente" que marca urgente (e os caminhos que passam por ele), com o
+  // Desfazer; o selo; Tirar a urgência; as setas só na mesma faixa; a ordem que já tinha começado e volta para a fila urgente; a posição da
+  // ordem nova no lugar da data (para a aba antiga, que só olha a posição); a previsão e o lugar da Nova ordem com 1, 2 e 3 impressoras; o
+  // Produzir do orçamento com "Entregar até"; o aviso de uma vez. Banco limpo; o aviso guardado neste aparelho volta ao que era no fim.
+  for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
+  const avisoGuardado40 = (() => { try { return localStorage.getItem('nexos-fila-entrega'); } catch (e) { return null; } })();
+  try { localStorage.removeItem('nexos-fila-entrega'); } catch (e) { /* sem armazenamento */ }
+  localStorage.removeItem(DEMO_KEY);
+  await carregarTudo(); await tela35('painel'); fechar35(); limparAvisos();
+  const confirma40 = window.confirm;
+  window.confirm = () => true;
+  const DICA40 = 'A fila segue a data de entrega. Para furar a fila, use Passar na frente.';
+  // a dica da seta de descer (desde as correções da revisão: o que faz a ordem ir para trás) e a da urgente
+  const DESCER40 = 'A fila segue a data de entrega. Para ir para trás, mude a data em Editar a ordem.';
+  const URGENTE40 = 'A fila segue a data de entrega. Para voltar ao lugar da data, use Tirar a urgência.';
+  const fila40 = () => filaProducao().filter(x => x.o.status === 'fila').map(x => x.o.id);
+  const ord40 = (id, produtoId, ordem, extra = {}) => put('ordens', { id, produtoId, qtd: 1, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(300), ordem, ...extra });
+  const dia40 = n => addDias(hoje(), n);
+  const limpar40 = async () => { fechar35(); limparAvisos(); S.ordens.slice().forEach(o => rm('ordens', o.id)); novoGrupo(); await pausa(120); await assenta35(); };
+  const liga40 = async v => { S.config.filaPelaEntrega = v; saveMeta('config'); novoGrupo(); await pausa(80); await assenta35(); };
+  // a fila de sempre (versão 25), pela posição: a próxima que uma aba antiga mostraria
+  const velha40 = () => S.ordens.filter(o => o.status === 'fila').sort((a, b) => num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || ''))).map(o => o.id);
+  // a ordem g-* de sempre: imprimindo a Lua (3 h, há 30 min); na fila Vaso (2 h) com entrega amanhã e daqui a 3 dias, Chaveiro (1 h) sem data e o
+  // Vaso atrasado da cliente
+  const fixa40 = async () => {
+    await limpar40();
+    ord40('g-imp', 'v26-c', 1, { status: 'imprimindo', inicio: ha(30) });
+    ord40('g-d1', 'v26-a', 10, { prazo: dia40(1) }); ord40('g-d2', 'v26-a', 11, { prazo: dia40(3) });
+    ord40('g-s1', 'v26-b', 12); ord40('g-s2', 'v26-b', 13); ord40('g-atr', 'v26-a', 14, { prazo: dia40(-1), clienteId: 'v26-cli' });
+    await pausa(150); await assenta35();
+  };
+  put('filamentos', { id: 'v26-f', nome: 'PLA 26', tipo: 'PLA', cor: '#cc2222', precoKg: 100, estoqueG: 20000 });
+  put('filamentos', { id: 'v26-pouco', nome: 'PLA Pouco 26', tipo: 'PLA', cor: '#22aa22', precoKg: 100, estoqueG: 100 });
+  const prod40 = (id, nome, horas, fil = 'v26-f', g = 10, extra = {}) => put('produtos', { id, nome, materiais: [{ filamentoId: fil, pesoG: g }], insumos: [], horas, estoque: 0, estoqueMinimo: 0, maoObra: [], precos: { direta: 30 }, ...extra });
+  prod40('v26-a', 'Vaso 26', 2); prod40('v26-b', 'Chaveiro 26', 1); prod40('v26-c', 'Lua 26', 3); prod40('v26-m', 'Bola 26', 1, 'v26-pouco', 60); prod40('v26-m2', 'Estrela 26', 1, 'v26-pouco', 30);
+  prod40('v26-k', 'Noel 26', 1, 'v26-f', 10, { acabamento: true, etapasAcabamento: 'pintar' });
+  put('clientes', { id: 'v26-cli', nome: 'Elis 26', telefone: '', email: '', cidade: '', obs: '' });
+  await pausa(200); await assenta35();
+
+  await tenta(['Fila pela data: a Configuração tem a caixa "Fila pela data de entrega" (no painel Energia e impressora), que começa ligada (CONFIG_PADRAO) e vale para os dois aparelhos (meta/config); o salvar grava só ela'], async () => {
+    await tela35('config');
+    const cx = $('#main form [name="filaPelaEntrega"]'), painel = cx && cx.closest('.panel'), cfg0 = { ...(noBanco('meta', 'config') || {}) };
+    const comeca = CONFIG_PADRAO.filaPelaEntrega === true && S.config.filaPelaEntrega === true && !!cx && cx.checked && !!painel && /Energia e impressora/.test(txt35($('h2', painel)));
+    cx.checked = false; cx.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#main form').requestSubmit(); await pausa(150); await assenta35();
+    const cfg1 = { ...(noBanco('meta', 'config') || {}) }, mudou = Object.keys({ ...cfg0, ...cfg1 }).filter(k => JSON.stringify(cfg0[k]) !== JSON.stringify(cfg1[k]));
+    const desligou = cfg1.filaPelaEntrega === false && S.config.filaPelaEntrega === false && mudou.join() === 'filaPelaEntrega';
+    await tela35('config');
+    const cx2 = $('#main form [name="filaPelaEntrega"]'), desmarcada = !!cx2 && !cx2.checked;
+    cx2.checked = true; cx2.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#main form').requestSubmit(); await pausa(150); await assenta35();
+    ok('Fila pela data: a Configuração tem a caixa "Fila pela data de entrega" (no painel Energia e impressora), que começa ligada (CONFIG_PADRAO) e vale para os dois aparelhos (meta/config); o salvar grava só ela',
+      comeca && desligou && desmarcada && (noBanco('meta', 'config') || {}).filaPelaEntrega === true && S.config.filaPelaEntrega === true, { comeca, desligou, mudou, desmarcada, cfg1 });
+    await tela35('painel');
+  });
+
+  await tenta(['Fila pela data: o comparador em todos os casos: as que imprimem primeiro (pela posição), depois as urgentes (a que passou na frente por último na frente), depois pela data de entrega (as atrasadas na frente; no mesmo dia, pela posição e pela criação) e por último as sem data ou com data inválida (pela posição e pela criação)'], async () => {
+    const ords0 = S.ordens, cfg0 = S.config.filaPelaEntrega, T = Date.now(), ia = s => new Date(T - s * 1000).toISOString();
+    const o = (id, status, ordem, extra = {}) => ({ id, produtoId: 'v26-a', qtd: 1, status, ordem, criadoEm: ia(100), prazo: '', ...extra });
+    let r = '';
+    try {
+      S.config.filaPelaEntrega = true;
+      S.ordens = [o('s1', 'fila', 7, { criadoEm: ia(10) }), o('d3', 'fila', 90, { prazo: hoje(), criadoEm: ia(5) }), o('x2', 'fila', 8, { prazo: '2026-02-30' }),
+        o('i1', 'imprimindo', 50, { inicio: ia(60) }), o('u1', 'fila', 5, { urgente: true, prazo: dia40(9) }), o('d4', 'fila', 1, { prazo: dia40(5) }),
+        o('fim', 'concluido', 0, { prazo: dia40(-9) }), o('d1', 'fila', 100, { prazo: dia40(-1) }), o('x1', 'fila', 2, { prazo: 'amanhã' }),
+        o('u2', 'fila', 3, { urgente: true }), o('s2', 'fila', 7, { criadoEm: ia(20) }), o('d2', 'fila', 90, { prazo: hoje(), criadoEm: ia(50) }),
+        o('i2', 'imprimindo', 10, { inicio: ia(30), urgente: true }), o('ac', 'acabamento', 0, { urgente: true }), o('uf', 'fila', 4, { urgente: 'sim' })];
+      r = filaProducao().map(x => x.o.id).join(' ');
+    } finally { S.ordens = ords0; S.config.filaPelaEntrega = cfg0; }
+    ok('Fila pela data: o comparador em todos os casos: as que imprimem primeiro (pela posição), depois as urgentes (a que passou na frente por último na frente), depois pela data de entrega (as atrasadas na frente; no mesmo dia, pela posição e pela criação) e por último as sem data ou com data inválida (pela posição e pela criação)',
+      r === 'i2 i1 u2 u1 d1 d2 d3 d4 x1 uf s2 s1 x2', r);
+  });
+
+  await tenta(['Fila pela data: desligada, a fila e a previsão são exatamente as de sempre (uma cópia da filaProducao da versão 25) em 300 filas sorteadas, com 1, 2 e 3 impressoras, urgentes, datas válidas e inválidas e posições quebradas; ligada, a mesma conta de uma cópia da regra pela data'], async () => {
+    // a previsão da versão 25 (uma impressora, ou mais de uma), copiada como era, para uma lista já ordenada
+    const prever25 = ativos => {
+      if (numImpressoras() > 1) {
+        const agora = Date.now(), n = numImpressoras(), livreEm = Array.from({ length: n + 1 }, () => agora);
+        const item = (o, p, horas, ini, fim, imp) => ({ o, p, horas, imp, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo });
+        return ativos.map(o => {
+          const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
+          if (o.status === 'imprimindo') {
+            const k = impressoraDe(o), ini = o.inicio ? Math.min(agora, Date.parse(o.inicio) || agora) : agora, fim = Math.max(ini + horas * 36e5, agora);
+            livreEm[k] = Math.max(livreEm[k], fim);
+            return item(o, p, horas, ini, fim, k);
+          }
+          let k = 1;
+          for (let i = 2; i <= n; i++) if (livreEm[i] < livreEm[k]) k = i;
+          const ini = livreEm[k], fim = ini + horas * 36e5;
+          livreEm[k] = fim;
+          return item(o, p, horas, ini, fim, k);
+        });
+      }
+      let t = Date.now();
+      return ativos.map(o => {
+        const p = byId('produtos', o.produtoId), horas = num(p ? p.horas : 0) * num(o.qtd);
+        let ini = t;
+        if (o.status === 'imprimindo' && o.inicio) ini = Math.min(t, Date.parse(o.inicio) || t);
+        const fim = Math.max(ini + horas * 36e5, o.status === 'imprimindo' ? Date.now() : ini);
+        t = Math.max(t, fim);
+        return { o, p, horas, inicio: new Date(ini), fim: new Date(fim), prazo: statusPrazo(o), estouraPrazo: !!o.prazo && dataLocal(new Date(fim)) > o.prazo };
+      });
+    };
+    const peso = o => (o.status === 'imprimindo' ? 0 : 1);
+    const filaV25 = () => prever25(S.ordens.filter(ORDEM_ATIVA).sort((a, b) => peso(a) - peso(b) || num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || ''))));
+    // a regra pela data, escrita de outro jeito: uma chave por ordem
+    const diaRef = p => { const t = String(p ?? '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return ''; const d = new Date(t + 'T12:00:00'); return !isNaN(d) && dataLocal(d) === t ? t : ''; };
+    const chave = o => { const imp = o.status === 'imprimindo', urg = !imp && o.urgente === true, dia = imp || urg ? '' : diaRef(o.prazo); return [imp ? 0 : 1, imp ? 0 : urg ? 0 : dia ? 1 : 2, dia]; };
+    const cmpRef = (a, b) => { const x = chave(a), y = chave(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return num(a.ordem) - num(b.ordem) || String(a.criadoEm || '').localeCompare(String(b.criadoEm || '')); };
+    const filaRef = () => prever25(S.ordens.filter(ORDEM_ATIVA).sort(cmpRef));
+    const sig = l => JSON.stringify(l.map(x => [x.o.id, +x.inicio, +x.fim, x.prazo, x.estouraPrazo, x.imp || 0]));
+    const ords0 = S.ordens, prods0 = S.produtos, agora0 = Date.now, imp0 = S.config.impressoras, cfg0 = S.config.filaPelaEntrega, T = Date.now(), difsOff = [], difsOn = [];
+    let mudou = 0;
+    try {
+      Date.now = () => T;
+      for (let k = 0; k < 300; k++) {
+        S.config.impressoras = 1 + (k % 3);
+        S.produtos = Array.from({ length: 4 }, (_, i) => ({ id: 'rp' + i, nome: 'P' + i, horas: [0, 0.5, 2, 7.3][(k + i) % 4] * (1 + (k % 3)) }));
+        S.ordens = Array.from({ length: 1 + k % 11 }, (_, i) => {
+          const imp = i < k % 3;
+          return { id: 'ro' + i, produtoId: 'rp' + ((k * 7 + i) % 5), qtd: 1 + (k + i) % 6, status: imp ? 'imprimindo' : i % 7 === 6 ? 'concluido' : 'fila',
+            ordem: (k * 13 + i * 31) % 50 + (i % 4 === 3 ? 0.5 : 0), criadoEm: new Date(T - ((k + i * 3) % 7) * 1000).toISOString(),
+            inicio: imp ? new Date(T - ((k + i) % 11) * 36e5 + (i === 2 ? 3600e3 : 0)).toISOString() : '',
+            prazo: ['', dia40((k + i) % 5 - 1), 'amanhã', dia40((k * i) % 3), '2026-02-30'][(k + i) % 5],
+            ...((k + i) % 5 === 2 || (k * i) % 7 === 3 ? { urgente: true } : {}), ...(k % 4 === 0 && imp ? { impressora: 1 + i % 3 } : {}) };
+        });
+        S.config.filaPelaEntrega = false;
+        const a = sig(filaV25()), b = sig(filaProducao());
+        if (a !== b) difsOff.push({ k, a, b });
+        S.config.filaPelaEntrega = true;
+        const c = sig(filaRef()), d = sig(filaProducao());
+        if (c !== d) difsOn.push({ k, c, d });
+        if (a !== d) mudou++;
+      }
+    } finally { Date.now = agora0; S.ordens = ords0; S.produtos = prods0; S.config.impressoras = imp0; S.config.filaPelaEntrega = cfg0; }
+    ok('Fila pela data: desligada, a fila e a previsão são exatamente as de sempre (uma cópia da filaProducao da versão 25) em 300 filas sorteadas, com 1, 2 e 3 impressoras, urgentes, datas válidas e inválidas e posições quebradas; ligada, a mesma conta de uma cópia da regra pela data',
+      !difsOff.length && !difsOn.length && mudou > 50, { difsOff: difsOff.slice(0, 2), difsOn: difsOn.slice(0, 2), mudou });
+  });
+
+  await tenta(['Fila pela data: na tela e na conta, a atrasada primeiro, depois pela data de entrega e as sem data no fim; a Próxima é a atrasada',
+    'Urgente: "Passar na frente" marca a ordem como urgente e ainda muda a posição como antes (uma aba antiga, que só olha a posição, mostra a mesma próxima): ela passa até da atrasada, e o aviso diz que ela fica urgente',
+    'Urgente: o Desfazer do "Passar na frente" volta a posição e a urgência (o banco fica igual ao de antes)'], async () => {
+    await fixa40(); await tela35('producao');
+    const f0 = fila40().join(), linhas = $$('#op-fila tbody tr').map(tr => tr.dataset.ordem).join(), prox = txt35($('#op-prox .op-nome'));
+    ok('Fila pela data: na tela e na conta, a atrasada primeiro, depois pela data de entrega e as sem data no fim; a Próxima é a atrasada',
+      f0 === 'g-atr,g-d1,g-d2,g-s1,g-s2' && linhas === f0 && prox === '1× Vaso 26' && /Elis 26/.test(txt35($('#op-prox'))), { f0, linhas, prox });
+    const antes = bancoTexto();
+    limparAvisos(); opFrente('g-s2'); await pausa(150); await assenta35();
+    const o = noBanco('ordens', 'g-s2') || {}, av = avisos32().find(t => /^Urgente:/.test(t)) || '';
+    // (o aviso curto desde as correções da revisão: "Urgente: ... É a próxima.", 2 linhas no celular de 360 px)
+    ok('Urgente: "Passar na frente" marca a ordem como urgente e ainda muda a posição como antes (uma aba antiga, que só olha a posição, mostra a mesma próxima): ela passa até da atrasada, e o aviso diz que ela fica urgente',
+      o.urgente === true && o.ordem === 0 && fila40()[0] === 'g-s2' && velha40()[0] === 'g-s2' && /^Urgente: 1× Chaveiro 26\. É a próxima\./.test(av), { o, f: fila40(), velha: velha40(), av });
+    desfazer33(); await pausa(200); await assenta35();
+    ok('Urgente: o Desfazer do "Passar na frente" volta a posição e a urgência (o banco fica igual ao de antes)', o.urgente === true && bancoTexto() === antes && fila40().join() === f0 && !('urgente' in (noBanco('ordens', 'g-s2') || {})), { urgenteAntes: o.urgente, f: fila40() });
+  });
+
+  await tenta(['Urgente: os caminhos que passam pelo "Passar na frente" também marcam urgente: Trocar e Escolher outra (Qual vem agora?), o "Na frente" do Painel e a caixa "Passar na frente da fila" da Nova ordem'], async () => {
+    await fixa40(); await tela35('producao'); limparAvisos();
+    opEscolherOutra();
+    const tinha = !!$('#modal .op-esc[data-id="g-s1"]') && /^A escolhida passa para a frente da fila e fica urgente\.$/.test(txt35($('#modal .pergunta-txt')));
+    opEscolher('g-s1'); await pausa(150); await assenta35();
+    const escolhida = (noBanco('ordens', 'g-s1') || {}).urgente === true && fila40()[0] === 'g-s1';
+    await tela35('painel'); limparAvisos();
+    const li = $$('#op-atencao li').find(x => /1× Vaso 26/.test(x.textContent) && /atrasada/.test(x.textContent)), bt = li && $$('button', li).find(b => b.textContent.trim() === 'Na frente');
+    if (bt) bt.click();
+    await pausa(150); await assenta35();
+    const painel = !!bt && (noBanco('ordens', 'g-atr') || {}).urgente === true && fila40()[0] === 'g-atr';
+    limparAvisos();
+    opNovaOrdem('v26-b', '', 3);
+    const fr = campoDoForm($('#modal form'), 'frente');
+    fr.checked = true; fr.dispatchEvent(new Event('input', { bubbles: true }));
+    await enviar37();
+    const nova = S.ordens.find(o => o.produtoId === 'v26-b' && num(o.qtd) === 3 && o.status === 'fila');
+    const caixa = !!nova && nova.urgente === true && (noBanco('ordens', nova.id) || {}).urgente === true && fila40()[0] === nova.id;
+    ok('Urgente: os caminhos que passam pelo "Passar na frente" também marcam urgente: Trocar e Escolher outra (Qual vem agora?), o "Na frente" do Painel e a caixa "Passar na frente da fila" da Nova ordem',
+      tinha && escolhida && painel && caixa, { tinha, escolhida, painel, bt: !!bt, caixa, f: fila40() });
+  });
+
+  await tenta(['Urgente: o selo "Urgente" na linha da fila (a mesma linha vira o cartão do celular), com o × que tira a urgência no computador largo, na Próxima e no cartão da impressora livre; a que não é urgente fica sem selo; desligada a fila pela data, nenhum selo'], async () => {
+    await fixa40(); opFrente('g-s2'); await pausa(150); await assenta35(); limparAvisos();
+    await tela35('producao');
+    const sl = id => txt35($(`#op-fila tr[data-ordem="${id}"] .op-urg .selo`));
+    // no computador largo, o × ao lado do selo tira a urgência (no ⋯ da linha: "Tirar a urgência")
+    const x = $('#op-fila tr[data-ordem="g-s2"] .op-urg .op-tirar-urg');
+    const prox = txt35($('#op-prox .op-top')), r = { s2: sl('g-s2'), s1: sl('g-s1'), prox, x: !!x && x.getAttribute('onclick') === 'opTirarUrgencia(this.dataset.id)' && x.title === 'Tirar a urgência' };
+    concluirOrdem(byId('ordens', 'g-imp')); novoGrupo(); await pausa(150); await assenta35(); await tela35('producao');
+    r.livre = txt35($('#op-imp .op-top'));
+    await liga40(false); await tela35('producao');
+    r.desligada = $$('#main .selo').filter(s => s.textContent === 'Urgente').length;
+    await liga40(true);
+    ok('Urgente: o selo "Urgente" na linha da fila (a mesma linha vira o cartão do celular), com o × que tira a urgência no computador largo, na Próxima e no cartão da impressora livre; a que não é urgente fica sem selo; desligada a fila pela data, nenhum selo',
+      r.s2 === 'Urgente' && r.x && r.s1 === '' && /Urgente/.test(r.prox) && /Impressora livre.*Urgente/.test(r.livre) && r.desligada === 0, r);
+  });
+
+  await tenta(['Urgente: a marca continua enquanto a ordem imprime e sai quando a impressão termina (Concluir); o Desfazer do Concluir devolve a ordem imprimindo e urgente'], async () => {
+    await fixa40(); opFrente('g-d2'); await pausa(150); await assenta35();
+    concluirOrdem(byId('ordens', 'g-imp')); novoGrupo(); await pausa(150); await assenta35();
+    iniciarOrdem(byId('ordens', 'g-d2')); novoGrupo(); await pausa(150); await assenta35();
+    const imp = { ...(noBanco('ordens', 'g-d2') || {}) };
+    limparAvisos(); opConcluir('g-d2', true); await pausa(150); await assenta35();
+    const fim = { ...(noBanco('ordens', 'g-d2') || {}) };
+    desfazer33(); await pausa(200); await assenta35();
+    const volta = noBanco('ordens', 'g-d2') || {};
+    ok('Urgente: a marca continua enquanto a ordem imprime e sai quando a impressão termina (Concluir); o Desfazer do Concluir devolve a ordem imprimindo e urgente',
+      imp.status === 'imprimindo' && imp.urgente === true && fim.status === 'concluido' && !('urgente' in fim) && volta.status === 'imprimindo' && volta.urgente === true,
+      { imp: [imp.status, imp.urgente], fim: [fim.status, fim.urgente], volta: [volta.status, volta.urgente] });
+  });
+
+  await tenta(['Tirar a urgência: só no ⋯ da ordem urgente que está na fila (e só com a fila pela data); ela volta para o lugar da data dela (a posição entre as vizinhas, para a aba antiga) e o aviso diz o lugar',
+    'Tirar a urgência: o Desfazer volta a urgência e a posição (o banco fica igual ao de antes)'], async () => {
+    await fixa40(); opFrente('g-d2'); await pausa(150); await assenta35(); limparAvisos();
+    opMais('g-d2', 'linha'); const p1 = pergunta33() || { botoes: [] }; fechar35();
+    opMais('g-d1', 'linha'); const p2 = pergunta33() || { botoes: [] }; fechar35();
+    opMais('g-d2', 'fila'); const p4 = pergunta33() || { botoes: [] }; fechar35();
+    await liga40(false); opMais('g-d2', 'linha'); const p3 = pergunta33() || { botoes: [] }; fechar35(); await liga40(true);
+    const antes = bancoTexto();
+    opMais('g-d2', 'linha'); resposta33('Tirar a urgência'); await pausa(150); await assenta35();
+    const o = noBanco('ordens', 'g-d2') || {}, f = fila40().join(), av = avisos32().find(t => /^Sem urgência/.test(t)) || '';
+    // (o aviso curto desde as correções da revisão: "Sem urgência: ..., em 3º lugar.")
+    ok('Tirar a urgência: só no ⋯ da ordem urgente que está na fila (e só com a fila pela data); ela volta para o lugar da data dela (a posição entre as vizinhas, para a aba antiga) e o aviso diz o lugar',
+      p1.botoes.includes('Tirar a urgência') && p4.botoes.includes('Tirar a urgência') && !p2.botoes.includes('Tirar a urgência') && !p3.botoes.includes('Tirar a urgência') && !('urgente' in o) &&
+      f === 'g-atr,g-d1,g-d2,g-s1,g-s2' && o.ordem === 11 && /^Sem urgência: 1× Vaso 26, em 3º lugar\./.test(av), { p1: p1.botoes, p2: p2.botoes, p3: p3.botoes, p4: p4.botoes, o, f, av });
+    desfazer33(); await pausa(200); await assenta35();
+    ok('Tirar a urgência: o Desfazer volta a urgência e a posição (o banco fica igual ao de antes)', bancoTexto() === antes && fila40()[0] === 'g-d2', fila40());
+  });
+
+  await tenta(['Setas: só trocam ordens da mesma faixa (o mesmo dia de entrega, as urgentes entre elas, as sem data entre elas); com a vizinha de outra data nada é gravado',
+    'Setas: na linha, a seta com a vizinha de outra data fica apagada e explica (no texto ao parar o mouse e no aviso ao tocar), sem mudar nada; a seta com a vizinha do mesmo dia troca; no ⋯, só as que trocam, com a dica; desligada a fila pela data, as setas de sempre'], async () => {
+    await fixa40(); ord40('g-d1b', 'v26-b', 20, { prazo: dia40(1) }); await pausa(120); await assenta35();
+    const f0 = fila40().join();
+    const m1 = moverOrdem(byId('ordens', 'g-d1b'), -1); novoGrupo(); await pausa(120); await assenta35();
+    const f1 = fila40().join(), b1 = bancoTexto(), s1 = seqGrupo;
+    const m2 = moverOrdem(byId('ordens', 'g-d2'), -1); await pausa(120); await assenta35();
+    const nada = bancoTexto() === b1 && seqGrupo === s1 && fila40().join() === f1;
+    const m3 = moverOrdem(byId('ordens', 'g-s2'), -1); novoGrupo(); await pausa(120); await assenta35();
+    const f3 = fila40().join();
+    opFrente('g-s1'); await pausa(120); await assenta35(); opFrente('g-d2'); await pausa(120); await assenta35(); limparAvisos();
+    const m4 = moverOrdem(byId('ordens', 'g-s1'), -1); novoGrupo(); await pausa(120); await assenta35();
+    const f4 = fila40().join();
+    ok('Setas: só trocam ordens da mesma faixa (o mesmo dia de entrega, as urgentes entre elas, as sem data entre elas); com a vizinha de outra data nada é gravado',
+      f0 === 'g-atr,g-d1,g-d1b,g-d2,g-s1,g-s2' && m1 === true && f1 === 'g-atr,g-d1b,g-d1,g-d2,g-s1,g-s2' && m2 === false && nada && m3 === true && f3 === 'g-atr,g-d1b,g-d1,g-d2,g-s2,g-s1' &&
+      m4 === true && f4.startsWith('g-s1,g-d2,'), { f0, m1, f1, m2, nada, m3, f3, m4, f4 });
+    // na tela
+    await fixa40(); ord40('g-d1b', 'v26-b', 20, { prazo: dia40(1) }); await pausa(120); await assenta35();
+    await tela35('producao'); limparAvisos();
+    const seta = (id, dir) => $(`#op-fila tr[data-ordem="${id}"] button[data-mover="${dir}"]`);
+    // a dica da seta apagada: a de subir manda passar na frente, a de descer diz como ir para trás (desde as correções da revisão)
+    const est = b => (!b ? 'sem' : b.disabled ? 'off' : b.classList.contains('fora') && b.getAttribute('aria-disabled') === 'true' && b.title === (b.dataset.mover === '-1' ? DICA40 : DESCER40) ? 'dica' : b.classList.contains('fora') ? 'fora?' : 'troca');
+    const r = { atr: [est(seta('g-atr', -1)), est(seta('g-atr', 1))], d1: [est(seta('g-d1', -1)), est(seta('g-d1', 1))], d1b: [est(seta('g-d1b', -1)), est(seta('g-d1b', 1))], s2: [est(seta('g-s2', -1)), est(seta('g-s2', 1))] };
+    const b0 = bancoTexto();
+    seta('g-d2', -1).click(); await pausa(150); await assenta35();
+    r.dicaAoTocar = avisos32().some(t => t.startsWith(DICA40)) && bancoTexto() === b0 && fila40().join() === 'g-atr,g-d1,g-d1b,g-d2,g-s1,g-s2';
+    limparAvisos();
+    seta('g-d1b', -1).click(); await pausa(150); await assenta35();
+    r.troca = fila40().join() === 'g-atr,g-d1b,g-d1,g-d2,g-s1,g-s2';
+    opMais('g-d2', 'linha'); const p1 = pergunta33() || { botoes: [], texto: '' }; fechar35();
+    opMais('g-d1', 'linha'); const p2 = pergunta33() || { botoes: [], texto: '' }; fechar35();
+    // (a g-d1, depois da troca, só tem a seta de descer apagada: a dica dela é a de ir para trás)
+    r.mais = { d2: p1.botoes.filter(b => /posição/.test(b)), d2dica: p1.texto.includes(DICA40), d1: p2.botoes.filter(b => /posição/.test(b)), d1dica: p2.texto.includes(DESCER40) };
+    await liga40(false); await tela35('producao');
+    r.desligada = [est(seta('g-d2', -1)), est(seta('g-d2', 1)), $$('#main .op-ic.fora').length];
+    opMais('g-d2', 'linha'); const p3 = pergunta33() || { botoes: [], texto: '' }; fechar35();
+    r.desligadaMais = p3.botoes.filter(b => /posição|frente/.test(b)).join('|') + (p3.texto.includes(DICA40) ? ' (dica)' : '');
+    await liga40(true);
+    ok('Setas: na linha, a seta com a vizinha de outra data fica apagada e explica (no texto ao parar o mouse e no aviso ao tocar), sem mudar nada; a seta com a vizinha do mesmo dia troca; no ⋯, só as que trocam, com a dica; desligada a fila pela data, as setas de sempre',
+      r.atr.join() === 'off,dica' && r.d1.join() === 'dica,troca' && r.d1b.join() === 'troca,dica' && r.s2.join() === 'troca,off' && r.dicaAoTocar && r.troca &&
+      !r.mais.d2.length && r.mais.d2dica && r.mais.d1.join() === 'Subir uma posição' && r.mais.d1dica && r.desligada.join() === 'troca,troca,0' && r.desligadaMais === 'Passar na frente|Subir uma posição|Descer uma posição', r);
+  });
+
+  await tenta(['Volta urgente: com a fila pela data, a ordem que já tinha começado e volta para a fila fica urgente (continua perto da frente, como sempre ficou): Falhou com "Voltar para a fila" e o "Voltar para a fila" da que imprime, e o Desfazer deles tira a urgência que puseram'], async () => {
+    const r = {};
+    await fixa40(); await tela35('producao'); limparAvisos();
+    opFalhou('g-imp'); chip33('Entupimento'); opSaidaFalha('fila'); await pausa(200); await assenta35();
+    r.falhou = [(noBanco('ordens', 'g-imp') || {}).status, (noBanco('ordens', 'g-imp') || {}).urgente, fila40()[0]].join();
+    desfazer33(); await pausa(250); await assenta35();
+    r.falhouDesfeito = [(noBanco('ordens', 'g-imp') || {}).status, 'urgente' in (noBanco('ordens', 'g-imp') || {})].join();
+    await fixa40(); limparAvisos();
+    opVoltarFila('g-imp'); await pausa(200); await assenta35();
+    r.voltar = [(noBanco('ordens', 'g-imp') || {}).status, (noBanco('ordens', 'g-imp') || {}).urgente, fila40()[0]].join();
+    desfazer33(); await pausa(250); await assenta35();
+    r.voltarDesfeito = [(noBanco('ordens', 'g-imp') || {}).status, 'urgente' in (noBanco('ordens', 'g-imp') || {})].join();
+    ok('Volta urgente: com a fila pela data, a ordem que já tinha começado e volta para a fila fica urgente (continua perto da frente, como sempre ficou): Falhou com "Voltar para a fila" e o "Voltar para a fila" da que imprime, e o Desfazer deles tira a urgência que puseram',
+      r.falhou === 'fila,true,g-imp' && r.falhouDesfeito === 'imprimindo,false' && r.voltar === 'fila,true,g-imp' && r.voltarDesfeito === 'imprimindo,false', r);
+  });
+
+  await tenta(['Volta urgente: também o "Voltar para a fila" e o "Peças estragaram" da que está em acabamento, o resto do "Uma parte" que volta para a fila e o Reabrir para a fila; o Falhou "Imprimir de novo agora" não põe urgência, o Uma parte que continua imprimindo leva a marca que a ordem tinha e, com a fila pela data desligada, nada fica urgente'], async () => {
+    const r = {}, st = id => { const o = noBanco('ordens', id) || {}; return [o.status, o.urgente === true].join(); };
+    const impressa = (id, produtoId, status, extra = {}) => ord40(id, produtoId, 30, { status, inicio: ha(200), fimImpressao: hoje(), fimImpressaoEm: ha(60), passouAcabamento: status !== 'concluido' || !!extra.passou,
+      consumo: [{ filamentoId: 'v26-f', g: 10 }], insumosUsados: [], horasTotal: 1, custoUnit: 1, ...(status === 'concluido' ? { fim: hoje(), fimEm: ha(50) } : {}), ...extra });
+    await limpar40();
+    impressa('v-ac1', 'v26-k', 'acabamento'); impressa('v-ac2', 'v26-k', 'acabamento'); impressa('v-feita', 'v26-a', 'concluido', { passouAcabamento: false });
+    ord40('v-p1', 'v26-a', 31, { qtd: 4, status: 'imprimindo', inicio: ha(30) }); ord40('v-s', 'v26-b', 40); ord40('v-d', 'v26-b', 41, { prazo: dia40(1) });
+    await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opVoltarFila('v-ac1'); await pausa(150); await assenta35(); r.acabVoltar = st('v-ac1');
+    opRefazer('v-ac2'); await pausa(150); await assenta35(); r.estragaram = st('v-ac2');
+    opReabrir('v-feita'); resposta33('Voltar para a fila'); await pausa(150); await assenta35(); r.reabrir = st('v-feita');
+    opUmaParte('v-p1'); campo37('boas', 1); opParteResto($$('#op-parte-resto .op-chip').find(b => b.dataset.v === 'fila')); await enviar37();
+    r.parteFila = st('v-p1') + ',' + (noBanco('ordens', 'v-p1') || {}).qtd;
+    // a que continua imprimindo: urgente continua urgente; sem marca continua sem
+    ord40('v-p2', 'v26-a', 32, { qtd: 4, status: 'imprimindo', inicio: ha(20), urgente: true }); ord40('v-p3', 'v26-a', 33, { qtd: 4, status: 'imprimindo', inicio: ha(20) });
+    await pausa(150); await assenta35(); limparAvisos();
+    opUmaParte('v-p2'); campo37('boas', 1); await enviar37(); r.parteContinuaUrgente = st('v-p2');
+    opUmaParte('v-p3'); campo37('boas', 1); await enviar37(); r.parteContinua = st('v-p3');
+    // Falhou "Imprimir de novo agora": continua imprimindo, sem urgência
+    ord40('v-p4', 'v26-a', 34, { status: 'imprimindo', inicio: ha(20) }); await pausa(120); await assenta35(); limparAvisos();
+    opFalhou('v-p4'); chip33('Descolou da mesa'); $('#modal form').requestSubmit(); await pausa(200); await assenta35(); r.denovo = st('v-p4');
+    // desligada: o "Voltar para a fila" não põe urgência
+    await liga40(false);
+    ord40('v-p5', 'v26-a', 35, { status: 'imprimindo', inicio: ha(20) }); await pausa(120); await assenta35(); limparAvisos();
+    opVoltarFila('v-p5'); await pausa(150); await assenta35(); r.desligada = st('v-p5');
+    await liga40(true);
+    ok('Volta urgente: também o "Voltar para a fila" e o "Peças estragaram" da que está em acabamento, o resto do "Uma parte" que volta para a fila e o Reabrir para a fila; o Falhou "Imprimir de novo agora" não põe urgência, o Uma parte que continua imprimindo leva a marca que a ordem tinha e, com a fila pela data desligada, nada fica urgente',
+      r.acabVoltar === 'fila,true' && r.estragaram === 'fila,true' && r.reabrir === 'fila,true' && r.parteFila === 'fila,true,3' && r.parteContinuaUrgente === 'imprimindo,true' &&
+      r.parteContinua === 'imprimindo,false' && r.denovo === 'imprimindo,false' && r.desligada === 'fila,false', r);
+  });
+
+  await tenta(['Ordem nova: com a fila pela data, entra com a posição no lugar da data dela (entre as vizinhas, número quebrado se precisar): a do mesmo dia depois das que já estavam, a de entrega mais cedo de todas na frente e a sem data no fim; a aba antiga, que só olha a posição, vê a mesma fila',
+    'Ordem nova: quando a fila de antes não está na ordem da data, a nova ainda fica no lugar certo pela data; desligada a fila pela data, ela entra no fim, como antes'], async () => {
+    await limpar40();
+    ord40('n-atr', 'v26-a', 10, { prazo: dia40(-1) }); ord40('n-d1', 'v26-a', 20, { prazo: dia40(1) }); ord40('n-d3', 'v26-a', 30, { prazo: dia40(3) }); ord40('n-s1', 'v26-b', 40); ord40('n-s2', 'v26-b', 50);
+    await pausa(120); await assenta35();
+    const a = novaOrdem({ produtoId: 'v26-b', qtd: 1, prazo: dia40(2) }); novoGrupo();
+    const b = novaOrdem({ produtoId: 'v26-b', qtd: 2, prazo: dia40(1) }); novoGrupo();
+    const c = novaOrdem({ produtoId: 'v26-b', qtd: 3 }); novoGrupo();
+    const d = novaOrdem({ produtoId: 'v26-b', qtd: 4, prazo: dia40(-5) }); novoGrupo();
+    await pausa(150); await assenta35();
+    const pos = id => (noBanco('ordens', id) || {}).ordem, f = fila40().join(), esperado = [d.id, 'n-atr', 'n-d1', b.id, a.id, 'n-d3', 'n-s1', 'n-s2', c.id].join();
+    ok('Ordem nova: com a fila pela data, entra com a posição no lugar da data dela (entre as vizinhas, número quebrado se precisar): a do mesmo dia depois das que já estavam, a de entrega mais cedo de todas na frente e a sem data no fim; a aba antiga, que só olha a posição, vê a mesma fila',
+      f === esperado && velha40().join() === esperado && pos(a.id) === 25 && pos(b.id) === 22.5 && pos(d.id) === 9 && pos(c.id) > 1e12, { f, esperado, velha: velha40(), pos: [pos(a.id), pos(b.id), pos(c.id), pos(d.id)] });
+    await limpar40();
+    ord40('m-d1', 'v26-a', 50, { prazo: dia40(1) }); ord40('m-d3', 'v26-a', 10, { prazo: dia40(3) }); ord40('m-s', 'v26-b', 30);
+    await pausa(120); await assenta35();
+    const e = novaOrdem({ produtoId: 'v26-b', qtd: 1, prazo: dia40(2) }); novoGrupo();
+    const g = novaOrdem({ produtoId: 'v26-b', qtd: 2, prazo: dia40(1) }); novoGrupo();
+    await pausa(120); await assenta35();
+    const fm = fila40().join();
+    await liga40(false);
+    const h = novaOrdem({ produtoId: 'v26-b', qtd: 3, prazo: dia40(-3) }); novoGrupo(); await pausa(120); await assenta35();
+    const fd = fila40(), ph = pos(h.id);
+    await liga40(true);
+    ok('Ordem nova: quando a fila de antes não está na ordem da data, a nova ainda fica no lugar certo pela data; desligada a fila pela data, ela entra no fim, como antes',
+      fm === ['m-d1', g.id, e.id, 'm-d3', 'm-s'].join() && pos(e.id) === 51 && pos(g.id) === 50.5 && fd[fd.length - 1] === h.id && ph > 1e12 && fila40()[0] === h.id, { fm, pos: [pos(e.id), pos(g.id), ph], fd });
+  });
+
+  await tenta(['Previsão: com 1, 2 e 3 impressoras, "Fica pronta" e o lugar na fila de uma ordem nova (previsaoOrdemNova) são os da fila com ela criada no lugar da data, contando as impressoras 24 horas por dia; passando na frente, a 1ª'], async () => {
+    const r = {};
+    for (const n of [1, 2, 3]) {
+      await limpar40(); S.config.impressoras = n; saveMeta('config'); novoGrupo();
+      ord40('p-imp', 'v26-c', 1, { status: 'imprimindo', inicio: ha(30) });
+      ord40('p-atr', 'v26-a', 10, { prazo: dia40(-1) }); ord40('p-d1', 'v26-a', 11, { prazo: dia40(1) }); ord40('p-d4', 'v26-c', 12, { prazo: dia40(4) }); ord40('p-s', 'v26-a', 13);
+      await pausa(150); await assenta35();
+      const T = Date.now(), prev = previsaoOrdemNova(2, false, dia40(2)), frente = previsaoOrdemNova(2, true, '');
+      const o = novaOrdem({ produtoId: 'v26-a', qtd: 1, prazo: dia40(2) }); novoGrupo(); await pausa(120); await assenta35();
+      const fila = filaProducao(), i = fila.filter(x => x.o.status === 'fila').findIndex(x => x.o.id === o.id), x = fila.find(y => y.o.id === o.id);
+      r[n] = { lugar: prev.lugar, naFila: i + 1, dif: Math.round(Math.abs(prev.fim - +x.fim) / 1000), horas: Math.round((prev.fim - T) / 36e5 * 100) / 100, frente: frente.lugar, antes: prev.antes.map(y => y.id).join() };
+    }
+    S.config.impressoras = 1; saveMeta('config'); novoGrupo(); await pausa(100); await assenta35();
+    // à mão: a Lua (3 h) termina em 2,5 h; com 1 impressora a nova (2 h) vem depois da atrasada e da de amanhã: 2,5 + 2 + 2 + 2 = 8,5 h; com 2,
+    // a 2ª pega a atrasada e a de amanhã (0 a 4 h) e a nova vai para a 1ª, livre em 2,5 h: 4,5 h; com 3, a 2ª e a 3ª pegam as duas e a nova
+    // vai para a 2ª (livre em 2 h, empate com a 3ª: a de número menor): 4 h
+    ok('Previsão: com 1, 2 e 3 impressoras, "Fica pronta" e o lugar na fila de uma ordem nova (previsaoOrdemNova) são os da fila com ela criada no lugar da data, contando as impressoras 24 horas por dia; passando na frente, a 1ª',
+      [1, 2, 3].every(n => r[n].lugar === 3 && r[n].naFila === 3 && r[n].dif < 5 && r[n].frente === 1 && r[n].antes === 'p-imp,p-atr,p-d1') && Math.abs(r[1].horas - 8.5) < 0.02 && Math.abs(r[2].horas - 4.5) < 0.02 && Math.abs(r[3].horas - 4) < 0.02, r);
+  });
+
+  await tenta(['Nova ordem: a janela mostra o lugar pela data ("2ª (pela entrega)"), "Fica pronta" nesse lugar e o material só das ordens da frente ("as da frente usam"); o aviso depois de salvar diz o lugar de verdade; desligada a fila pela data, a conta de sempre (no fim, contando a fila inteira)'], async () => {
+    await limpar40();
+    ord40('q-d1', 'v26-m', 10, { prazo: dia40(1) }); ord40('q-s1', 'v26-m', 11); ord40('q-s2', 'v26-m', 12);
+    await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    const abre = () => { opNovaOrdem('v26-m2'); campo37('prazo', dia40(2)); return txt35($('#preview')); };
+    const prev = abre(), p = previsaoOrdemNova(1, false, dia40(2));
+    await enviar37();
+    const av = avisos32().find(t => /^Ordem criada/.test(t)) || '', nova = S.ordens.find(o => o.produtoId === 'v26-m2');
+    const lugar = nova ? fila40().indexOf(nova.id) + 1 : 0;
+    if (nova) { rm('ordens', nova.id); novoGrupo(); await pausa(120); await assenta35(); }
+    await liga40(false); limparAvisos();
+    const prevD = abre(); fechar35();
+    await liga40(true);
+    ok('Nova ordem: a janela mostra o lugar pela data ("2ª (pela entrega)"), "Fica pronta" nesse lugar e o material só das ordens da frente ("as da frente usam"); o aviso depois de salvar diz o lugar de verdade; desligada a fila pela data, a conta de sempre (no fim, contando a fila inteira)',
+      prev.includes('Lugar na fila2ª (pela entrega)') && (prev.includes('Fica pronta' + opQuandoHora(p.fim)) || prev.includes('Fica pronta' + opQuandoHora(p.fim - 60000))) && /PLA Pouco 26\s*30 g.*as da frente usam 60 g/.test(prev) && !/falta/.test(prev) && lugar === 2 &&
+      /^Ordem criada pela data: 2º lugar na fila\./.test(av) && prevD.includes('Lugar na fila4ª') && /a fila usa 180 g/.test(prevD) && /falta 30 g/.test(prevD), { prev, av, lugar, prevD });
+  });
+
+  await tenta(['Produzir: a janela pergunta "Entregar até" (Hoje, +3 dias, +7 dias e Sem data, como a Nova ordem), mostra o prazo combinado no orçamento só como lembrete (nenhuma data tirada do texto) e grava o dia escolhido no prazo de cada ordem, com o código fixo de sempre; nada é criado antes de confirmar',
+    'Produzir: a prévia e o aviso dizem onde as ordens entram na fila (pela data de entrega, no lugar da data; sem data, no fim)'], async () => {
+    await limpar40();
+    ord40('o-atr', 'v26-a', 10, { prazo: dia40(-1) }); ord40('o-d5', 'v26-a', 11, { prazo: dia40(5) }); ord40('o-s', 'v26-a', 12);
+    const orc = (id, numero, itens) => put('orcamentos', { id, numero, data: hoje(), validade: dia40(7), clienteId: 'v26-cli', clienteNome: '', prazo: '5 dias úteis após a aprovação', pagamento: 'Pix', status: 'aprovado',
+      desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false, itens });
+    orc('v26-orc', 26, [{ produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 2, precoUnit: 30 }, { produtoId: '', descricao: 'Modelagem', qtd: 1, precoUnit: 50 }, { produtoId: 'v26-b', descricao: 'Chaveiro 26', qtd: 5, precoUnit: 10 }]);
+    orc('v26-orc2', 27, [{ produtoId: 'v26-c', descricao: 'Lua 26', qtd: 1, precoUnit: 90 }]);
+    await pausa(150); await assenta35(); await tela35('orcamentos'); limparAvisos();
+    comProduzirOrcamento('v26-orc');
+    const f = $('#modal.open form'), titulo = txt35($('#modal.open h3')), lista = txt35($('.com-prod-itens', f)), lembrete = txt35($('.com-prod-lembrete', f));
+    const chips = $$('#com-prod-prazos .op-chip', f).map(b => b.textContent), c0 = campoDoForm(f, 'prazo'), prazo0 = c0.value, tipo = c0.type, salvar = txt35($('button[type=submit]', f));
+    $$('#com-prod-prazos .op-chip', f).find(b => b.dataset.dias === '3').click();
+    const prazo3 = campoDoForm(f, 'prazo').value, aceso = !!$('#com-prod-prazos .op-chip.on[data-dias="3"]', f), prev3 = txt35($('#preview', f)), nada = !S.ordens.some(o => o.orcamentoId === 'v26-orc');
+    f.requestSubmit(); await pausa(150); await assenta35();
+    const o0 = noBanco('ordens', 'orc-v26-orc-0') || {}, o1 = noBanco('ordens', 'orc-v26-orc-1') || {}, feito = noBanco('orcamentos', 'v26-orc') || {}, av = avisos32().find(t => /ordens criadas/.test(t)) || '';
+    ok('Produzir: a janela pergunta "Entregar até" (Hoje, +3 dias, +7 dias e Sem data, como a Nova ordem), mostra o prazo combinado no orçamento só como lembrete (nenhuma data tirada do texto) e grava o dia escolhido no prazo de cada ordem, com o código fixo de sempre; nada é criado antes de confirmar',
+      titulo === 'Produzir o orçamento nº 26' && /2× Vaso 26/.test(lista) && /5× Chaveiro 26/.test(lista) && !/Modelagem/.test(lista) && /5 dias úteis após a aprovação/.test(lembrete) && chips.join('|') === 'Hoje|+3 dias|+7 dias|Sem data' &&
+      tipo === 'date' && prazo0 === '' && salvar === 'Criar 2 ordens' && prazo3 === dia40(3) && aceso && nada && o0.prazo === dia40(3) && o1.prazo === dia40(3) && o0.produtoId === 'v26-a' && o1.produtoId === 'v26-b' &&
+      o0.orcamentoId === 'v26-orc' && o0.obs === 'Orçamento nº 26' && feito.ordensGeradas === true, { titulo, lista, lembrete, chips, prazo0, tipo, salvar, prazo3, aceso, nada, o0, o1, feito: feito.ordensGeradas });
+    const f1 = fila40().join();
+    limparAvisos();
+    comProduzirOrcamento('v26-orc2');
+    const g = $('#modal.open form');
+    $$('#com-prod-prazos .op-chip', g).find(b => b.dataset.dias === '-1').click();
+    const prevSem = txt35($('#preview', g)), semAceso = !!$('#com-prod-prazos .op-chip.on[data-dias="-1"]', g);
+    g.requestSubmit(); await pausa(150); await assenta35();
+    const o2 = noBanco('ordens', 'orc-v26-orc2-0') || {}, av2 = avisos32().find(t => /ordem criada/.test(t)) || '';
+    ok('Produzir: a prévia e o aviso dizem onde as ordens entram na fila (pela data de entrega, no lugar da data; sem data, no fim)',
+      /Pela data de entrega, elas entram a partir do 2º lugar na fila\./.test(prev3) && f1 === 'o-atr,orc-v26-orc-0,orc-v26-orc-1,o-d5,o-s' && /^2 ordens criadas: entraram em 2º e 3º lugar na fila\./.test(av) &&
+      semAceso && /Sem data, ela entra no fim da fila\./.test(prevSem) && o2.prazo === '' && fila40().pop() === 'orc-v26-orc2-0' && /^1 ordem criada: entrou no fim da fila\./.test(av2), { prev3, f1, av, prevSem, semAceso, o2: o2.prazo, av2 });
+  });
+
+  await tenta(['Produzir: com o orçamento produzido no outro aparelho enquanto a janela estava aberta (este ainda sem saber, ou já sabendo), nada entra em dobro: o código fixo e a marca do orçamento seguram, e o aviso explica'], async () => {
+    await limpar40();
+    const orc = (id, numero) => put('orcamentos', { id, numero, data: hoje(), validade: dia40(7), clienteId: '', clienteNome: 'Mateus', prazo: '', pagamento: '', status: 'aprovado', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false,
+      itens: [{ produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 3, precoUnit: 30 }] });
+    orc('v26-orc3', 28); orc('v26-orc4', 29);
+    await pausa(150); await assenta35(); limparAvisos();
+    let n40 = 2600;
+    const doOutro = id => { const l = DBDemo._ler().linhas['orcamentos/' + id]; outroPC([{ n: ++n40, ops: [{ c: 'ordens', i: 'orc-' + id + '-0', t: 'novo', d: { produtoId: 'v26-a', qtd: 3, status: 'fila', data: hoje(), prazo: dia40(4), clienteId: '', obs: 'Orçamento', criadoEm: agoraISO(), ordem: 1, orcamentoId: id } },
+      { c: 'orcamentos', i: id, t: 'mudar', se: l.v, p: [{ s: { ordensGeradas: true } }] }] }]); };
+    // 1: este aparelho ainda não sabe (a gravação daqui volta recusada)
+    comProduzirOrcamento('v26-orc3');
+    $$('#com-prod-prazos .op-chip').find(b => b.dataset.dias === '0').click();
+    doOutro('v26-orc3');
+    $('#modal.open form').requestSubmit(); await pausa(500); await assenta35(); await pausa(300);
+    const n3 = linhas32(d => d.orcamentoId === 'v26-orc3').length, prazo3 = (noBanco('ordens', 'orc-v26-orc3-0') || {}).prazo, av3 = avisos32().filter(t => /Outro aparelho|já/.test(t));
+    // 2: já chegou (a janela confere ao salvar)
+    limparAvisos();
+    comProduzirOrcamento('v26-orc4');
+    doOutro('v26-orc4'); chegar35b('ordens', 'orc-v26-orc4-0'); chegar35b('orcamentos', 'v26-orc4');
+    $('#modal.open form').requestSubmit(); await pausa(300); await assenta35();
+    // (desde as correções da revisão o aviso diz a data de entrega que ficou valendo, a do outro aparelho)
+    const n4 = linhas32(d => d.orcamentoId === 'v26-orc4').length, av4 = avisos32().find(t => /já foram criadas em outro aparelho, com entrega .*\. Nada foi criado em dobro/.test(t)) || '';
+    ok('Produzir: com o orçamento produzido no outro aparelho enquanto a janela estava aberta (este ainda sem saber, ou já sabendo), nada entra em dobro: o código fixo e a marca do orçamento seguram, e o aviso explica',
+      n3 === 1 && prazo3 === dia40(4) && av3.length >= 1 && n4 === 1 && !!av4 && !$('#modal.open'), { n3, prazo3, av3, n4, av4 });
+  });
+
+  // (desde as correções da revisão a faixa aparece desde o primeiro uso, e não só quando a fila pela data deixa a fila diferente da posição: a própria
+  // versão 26 grava a ordem nova no lugar da data, e com isso a faixa quase nunca aparecia, nem com os dados de verdade)
+  await tenta(['Aviso de uma vez: no primeiro uso com a fila pela data, a faixa curta aparece na Produção e no Painel, com "Entendi"; depois de "Entendi" ela não volta (fica guardado neste aparelho)',
+    'Aviso de uma vez: aparece desde o primeiro uso (com a fila vazia, só com ordens sem data ou com as posições já na ordem das datas), e não com a fila pela data desligada'], async () => {
+    await limpar40();
+    opFilaAvisoVisto = false;
+    try { localStorage.removeItem('nexos-fila-entrega'); } catch (e) { /* sem armazenamento */ }
+    await tela35('producao'); const vazia = !!$('#op-fila-nova');
+    ord40('b-s', 'v26-a', 10); ord40('b-s2', 'v26-a', 11); await pausa(120); await assenta35();
+    await tela35('producao'); const semData = !!$('#op-fila-nova');
+    ord40('b-d0', 'v26-a', 5, { prazo: dia40(1) }); await pausa(120); await assenta35();
+    await tela35('producao'); const emOrdem = !!$('#op-fila-nova');
+    await liga40(false); ord40('b-d', 'v26-a', 12, { prazo: dia40(1) }); await pausa(120); await assenta35();
+    await tela35('producao'); const desligada = !$('#op-fila-nova');
+    await liga40(true); await tela35('producao');
+    const prod = txt35($('#op-fila-nova')), antesDoBloco = !!$('#op-fila-nova') && !!$('#op-agora') && !!($('#op-fila-nova').compareDocumentPosition($('#op-agora')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    await tela35('painel'); const painel = !!$('#main #op-fila-nova');
+    const bt = $$('#op-fila-nova button').find(b => b.textContent.trim() === 'Entendi');
+    if (bt) bt.click();
+    await pausa(150);
+    let guardado = null; try { guardado = localStorage.getItem('nexos-fila-entrega'); } catch (e) { /* sem armazenamento */ }
+    const sumiu = !$('#op-fila-nova');
+    await tela35('producao'); const naoVolta = !$('#op-fila-nova');
+    ok('Aviso de uma vez: no primeiro uso com a fila pela data, a faixa curta aparece na Produção e no Painel, com "Entendi"; depois de "Entendi" ela não volta (fica guardado neste aparelho)',
+      /^A fila agora segue a data de entrega: a entrega mais cedo imprime primeiro e as ordens sem data ficam no fim\. Para furar a fila, use Passar na frente\. Dá para desligar em Configuração\.\s*Entendi$/.test(prod) &&
+      antesDoBloco && painel && !!bt && guardado === '1' && sumiu && naoVolta, { prod, antesDoBloco, painel, bt: !!bt, guardado, sumiu, naoVolta });
+    // (com os mesmos dados, ligada de novo, ela aparece: prod)
+    ok('Aviso de uma vez: aparece desde o primeiro uso (com a fila vazia, só com ordens sem data ou com as posições já na ordem das datas), e não com a fila pela data desligada', vazia && semData && emOrdem && desligada && !!prod,
+      { vazia, semData, emOrdem, desligada, apareceLigada: !!prod });
+  });
+
+  // 40b. versão 26, correções da revisão (cada verificação falha com o código de antes delas): o Produzir cria só o que a janela mostra e diz a
+  // data que valeu quando o outro aparelho produziu antes, e a prévia dele diz quando as ordens ficam prontas; Tirar a urgência com a fila pela
+  // data desligada só tira a marca e, ligada, deixa a ordem no lugar do dia dela pela posição que ela já tinha; a ordem que volta urgente fica na
+  // frente das que não são urgentes também para a aba antiga; as setas com posições iguais trocam só com a vizinha; a primeira da fila pode ficar
+  // urgente; a dica de cada seta serve para ela e não empilha; os avisos dizem a urgência; ligar de novo a fila pela data avisa as urgentes; e a
+  // faixa de uma vez não depende das ordens (o "Entendi" espera 1 s como os outros botões). O "outro aparelho" grava direto no banco local.
+  let n40b = 2700;
+  const doOutro40b = (ops, chega = true) => { outroPC([{ n: ++n40b, ops }]); if (chega) ops.forEach(op => chegar35b(op.c, op.i)); };
+  const orc40b = (id, numero, itens) => put('orcamentos', { id, numero, data: hoje(), validade: dia40(7), clienteId: '', clienteNome: 'Mateus', prazo: '', pagamento: '', status: 'aprovado',
+    desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false, itens });
+  const impressa40b = (id, produtoId, status, extra = {}) => ord40(id, produtoId, 30, { status, inicio: ha(200), fimImpressao: hoje(), fimImpressaoEm: ha(60), passouAcabamento: status !== 'concluido' || !!extra.passou,
+    consumo: [{ filamentoId: 'v26-f', g: 10 }], insumosUsados: [], horasTotal: 1, custoUnit: 1, ...(status === 'concluido' ? { fim: hoje(), fimEm: ha(50) } : {}), ...extra });
+
+  await tenta(['Produzir (correção): só cria o que a janela mostra: com os itens mudados no outro aparelho com ela aberta (a mudança já chegou), nada entra e o aviso explica; com a situação mudada para Recusado, também',
+    'Produzir (correção): a prévia conta as ordens que a janela mostra, mesmo depois de o outro aparelho mudar o orçamento com ela aberta'], async () => {
+    await limpar40();
+    orc40b('b-orc1', 2641, [{ produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 5, precoUnit: 30 }, { produtoId: 'v26-b', descricao: 'Chaveiro 26', qtd: 10, precoUnit: 10 }]);
+    orc40b('b-orc2', 2642, [{ produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 2, precoUnit: 30 }]);
+    await pausa(150); await assenta35(); limparAvisos();
+    comProduzirOrcamento('b-orc1');
+    const lista = txt35($('#modal.open .com-prod-itens')), salvar = txt35($('#modal.open button[type=submit]'));
+    let l = DBDemo._ler().linhas['orcamentos/b-orc1'];
+    doOutro40b([{ c: 'orcamentos', i: 'b-orc1', t: 'mudar', se: l.v, p: [{ s: { itens: [{ produtoId: 'v26-c', descricao: 'Lua 26', qtd: 2, precoUnit: 90 }] } }] }]);
+    await pausa(100);
+    campo37('prazo', dia40(3));
+    const prev = txt35($('#modal.open #preview')), aindaMostra = txt35($('#modal.open .com-prod-itens'));
+    $('#modal.open form').requestSubmit(); await pausa(250); await assenta35();
+    const n1 = linhas32(d => d.orcamentoId === 'b-orc1').length, g1 = (noBanco('orcamentos', 'b-orc1') || {}).ordensGeradas === true, av1 = avisos32().find(t => /orçamento nº 2641/.test(t)) || '', fechou1 = !$('#modal.open');
+    limparAvisos();
+    comProduzirOrcamento('b-orc2');
+    l = DBDemo._ler().linhas['orcamentos/b-orc2'];
+    doOutro40b([{ c: 'orcamentos', i: 'b-orc2', t: 'mudar', se: l.v, p: [{ s: { status: 'recusado' } }] }]);
+    await pausa(100);
+    $('#modal.open form').requestSubmit(); await pausa(250); await assenta35();
+    const n2 = linhas32(d => d.orcamentoId === 'b-orc2').length, g2 = (noBanco('orcamentos', 'b-orc2') || {}).ordensGeradas === true, av2 = avisos32().find(t => /orçamento nº 2642/.test(t)) || '';
+    ok('Produzir (correção): só cria o que a janela mostra: com os itens mudados no outro aparelho com ela aberta (a mudança já chegou), nada entra e o aviso explica; com a situação mudada para Recusado, também',
+      /5× Vaso 26/.test(lista) && /10× Chaveiro 26/.test(lista) && salvar === 'Criar 2 ordens' && aindaMostra === lista && n1 === 0 && !g1 && fechou1 &&
+      /^Outro aparelho mudou os itens do orçamento nº 2641 com a janela aberta\. Nada foi criado: confira e produza de novo\./.test(av1) &&
+      n2 === 0 && !g2 && /^Outro aparelho mudou a situação do orçamento nº 2642 para Recusado com a janela aberta\. Nada foi criado\./.test(av2), { lista, salvar, aindaMostra, n1, g1, fechou1, av1, n2, g2, av2 });
+    ok('Produzir (correção): a prévia conta as ordens que a janela mostra, mesmo depois de o outro aparelho mudar o orçamento com ela aberta', /Ficam prontas/.test(prev) && /elas entram/.test(prev), prev);
+  });
+
+  await tenta(['Produzir (correção): quando o outro aparelho já produziu o orçamento com outra data de entrega, o aviso diz a data das ordens que ficaram (já chegadas na tela, ou recusadas pelo banco na hora de gravar) e nada entra em dobro; com a mesma data, o aviso de sempre'], async () => {
+    await limpar40();
+    ['b-orc3', 'b-orc4', 'b-orc5'].forEach((id, k) => orc40b(id, 2643 + k, [{ produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 3, precoUnit: 30 }]));
+    await pausa(150); await assenta35(); limparAvisos();
+    const produziu = (id, prazo, chega) => {
+      const l = DBDemo._ler().linhas['orcamentos/' + id];
+      doOutro40b([{ c: 'ordens', i: 'orc-' + id + '-0', t: 'novo', d: { produtoId: 'v26-a', qtd: 3, status: 'fila', data: hoje(), prazo, clienteId: '', obs: 'Orçamento', criadoEm: agoraISO(), ordem: 1, orcamentoId: id } },
+        { c: 'orcamentos', i: id, t: 'mudar', se: l.v, p: [{ s: { ordensGeradas: true } }] }], chega);
+    };
+    const chip = n => $$('#com-prod-prazos .op-chip').find(b => b.dataset.dias === String(n)).click();
+    // 1: o banco recusa (este aparelho ainda não sabia): o outro escolheu +7 dias, este escolhe Hoje
+    comProduzirOrcamento('b-orc3'); chip(0); produziu('b-orc3', dia40(7), false);
+    $('#modal.open form').requestSubmit(); await pausa(500); await assenta35(); await pausa(300);
+    const av1 = avisos32().filter(t => /orçamento|ordem de produção/.test(t)), n1 = linhas32(d => d.orcamentoId === 'b-orc3').length;
+    // 2: já chegou (a janela confere ao salvar): o outro deixou sem data, este escolhe +3 dias
+    limparAvisos();
+    comProduzirOrcamento('b-orc4'); chip(3); produziu('b-orc4', '', true);
+    $('#modal.open form').requestSubmit(); await pausa(300); await assenta35();
+    const av2 = avisos32().filter(t => /orçamento/.test(t)), n2 = linhas32(d => d.orcamentoId === 'b-orc4').length;
+    // 3: a mesma data nos dois
+    limparAvisos();
+    comProduzirOrcamento('b-orc5'); chip(7); produziu('b-orc5', dia40(7), true);
+    $('#modal.open form').requestSubmit(); await pausa(300); await assenta35();
+    const av3 = avisos32().filter(t => /orçamento/.test(t));
+    const sete = 'em ' + dataCurta(dia40(7)), fim = ' Nada foi criado em dobro: para mudar, edite as ordens na Produção.';
+    ok('Produzir (correção): quando o outro aparelho já produziu o orçamento com outra data de entrega, o aviso diz a data das ordens que ficaram (já chegadas na tela, ou recusadas pelo banco na hora de gravar) e nada entra em dobro; com a mesma data, o aviso de sempre',
+      av1.length === 1 && av1[0].startsWith(`As ordens deste orçamento já foram criadas em outro aparelho, com entrega ${sete}.${fim}`) && n1 === 1 &&
+      av2.length === 1 && av2[0].startsWith(`As ordens deste orçamento já foram criadas em outro aparelho, sem data de entrega.${fim}`) && n2 === 1 &&
+      av3.length === 1 && av3[0].startsWith('As ordens deste orçamento já foram criadas em outro aparelho. Nada foi criado em dobro.'), { av1, n1, av2, n2, av3, sete });
+  });
+
+  await tenta(['Produzir (correção): a prévia diz quando as ordens ficam prontas pela fila (a mesma conta da Nova ordem, 24 horas por dia) e marca "passa do prazo" quando o dia escolhido não dá tempo ou já passou; com tempo, sem a marca'], async () => {
+    await limpar40();
+    ord40('u-imp', 'v26-c', 1, { status: 'imprimindo', inicio: ha(30) }); ord40('u-d1', 'v26-a', 10, { prazo: dia40(1) });
+    orc40b('b-orc6', 2646, [{ produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 30, precoUnit: 30 }]);
+    orc40b('b-orc7', 2647, [{ produtoId: 'v26-b', descricao: 'Chaveiro 26', qtd: 1, precoUnit: 10 }, { produtoId: 'v26-a', descricao: 'Vaso 26', qtd: 1, precoUnit: 30 }]);
+    await pausa(150); await assenta35(); limparAvisos();
+    comProduzirOrcamento('b-orc6');
+    campo37('prazo', dia40(1)); const nao = txt35($('#modal.open #preview'));
+    campo37('prazo', dia40(-30)); const passada = txt35($('#modal.open #preview'));
+    campo37('prazo', dia40(30)); const folga = txt35($('#modal.open #preview'));
+    $('#modal.open form').requestSubmit(); await pausa(250); await assenta35();
+    const x = filaProducao().find(y => y.o.id === 'orc-b-orc6-0'), pronta = x ? [opQuandoHora(+x.fim), opQuandoHora(+x.fim - 60000)] : ['?'];
+    comProduzirOrcamento('b-orc7'); campo37('prazo', dia40(3)); const duas = txt35($('#modal.open #preview')); fechar35();
+    ok('Produzir (correção): a prévia diz quando as ordens ficam prontas pela fila (a mesma conta da Nova ordem, 24 horas por dia) e marca "passa do prazo" quando o dia escolhido não dá tempo ou já passou; com tempo, sem a marca',
+      /Fica pronta.*· passa do prazo/.test(nao) && /Fica pronta.*· passa do prazo/.test(passada) && !/passa do prazo/.test(folga) && pronta.some(t => folga.includes('Fica pronta' + t)) && /Ficam prontas/.test(duas),
+      { nao, passada, folga, pronta, duas });
+  });
+
+  await tenta(['Tirar a urgência (correção): com a fila pela data desligada (o ⋯ aberto quando ela foi desligada), só a marca sai: a posição e a fila de sempre não mudam'], async () => {
+    await fixa40(); opFrente('g-s2'); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opMais('g-s2', 'linha');
+    await liga40(false);
+    const antes = (noBanco('ordens', 'g-s2') || {}).ordem, f0 = fila40().join();
+    resposta33('Tirar a urgência'); await pausa(150); await assenta35();
+    const o = noBanco('ordens', 'g-s2') || {}, f1 = fila40().join();
+    await liga40(true);
+    ok('Tirar a urgência (correção): com a fila pela data desligada (o ⋯ aberto quando ela foi desligada), só a marca sai: a posição e a fila de sempre não mudam',
+      !('urgente' in o) && o.ordem === antes && f1 === f0 && f0.startsWith('g-s2,'), { antes, o: [o.ordem, o.urgente], f0, f1 });
+  });
+
+  await tenta(['Tirar a urgência (correção): a ordem que voltou da impressora continua a primeira do dia dela (e a das sem data, a primeira das sem data): a posição arrumada fica e a aba antiga vê o mesmo lugar; a de entrega mais cedo que entrou enquanto ela era urgente continua na frente dela'], async () => {
+    await limpar40();
+    ord40('r-imp', 'v26-a', 100, { status: 'imprimindo', inicio: ha(30), prazo: dia40(2) });
+    ord40('r-a', 'v26-b', 101, { prazo: dia40(2) }); ord40('r-b', 'v26-b', 102, { prazo: dia40(2) }); ord40('r-c', 'v26-b', 103, { prazo: dia40(5) });
+    await pausa(150); await assenta35(); limparAvisos();
+    opVoltarFila('r-imp'); await pausa(150); await assenta35();
+    const voltou = fila40().join();
+    opTirarUrgencia('r-imp'); await pausa(150); await assenta35();
+    const dia = fila40().join(), pos = (noBanco('ordens', 'r-imp') || {}).ordem, velha = velha40().join(), av = avisos32().find(t => /^Sem urgência/.test(t)) || '';
+    await limpar40();
+    ord40('s-imp', 'v26-a', 100, { status: 'imprimindo', inicio: ha(30) }); ord40('s-2', 'v26-b', 101); ord40('s-3', 'v26-b', 102); ord40('s-4', 'v26-b', 103);
+    await pausa(150); await assenta35();
+    opVoltarFila('s-imp'); await pausa(150); await assenta35(); opTirarUrgencia('s-imp'); await pausa(150); await assenta35();
+    const semData = fila40().join();
+    await limpar40();
+    ord40('t-imp', 'v26-a', 100, { status: 'imprimindo', inicio: ha(30), prazo: dia40(2) }); ord40('t-a', 'v26-b', 101, { prazo: dia40(2) });
+    await pausa(150); await assenta35();
+    opVoltarFila('t-imp'); await pausa(150); await assenta35();
+    const n = novaOrdem({ produtoId: 'v26-b', qtd: 1, prazo: dia40(1) }); novoGrupo(); await pausa(150); await assenta35();
+    opTirarUrgencia('t-imp'); await pausa(150); await assenta35();
+    const cedo = fila40().join(), cedoVelha = velha40().join();
+    ok('Tirar a urgência (correção): a ordem que voltou da impressora continua a primeira do dia dela (e a das sem data, a primeira das sem data): a posição arrumada fica e a aba antiga vê o mesmo lugar; a de entrega mais cedo que entrou enquanto ela era urgente continua na frente dela',
+      voltou === 'r-imp,r-a,r-b,r-c' && dia === 'r-imp,r-a,r-b,r-c' && pos === 100 && velha === dia && /^Sem urgência: 1× Vaso 26, é a próxima\./.test(av) && semData === 's-imp,s-2,s-3,s-4' &&
+      cedo === [n.id, 't-imp', 't-a'].join() && cedoVelha === cedo, { voltou, dia, pos, velha, av, semData, cedo, cedoVelha });
+  });
+
+  await tenta(['Tirar a urgência (correção): a que passou na frente (por engano) volta para o lugar de antes dela no dia (e entre as sem data), mesmo com outra do mesmo dia criada enquanto ela era urgente; a aba antiga vê o mesmo, e o Desfazer devolve a urgência e a posição guardada'], async () => {
+    await limpar40();
+    ord40('c-a', 'v26-a', 10, { prazo: dia40(2) }); ord40('c-b', 'v26-a', 11, { prazo: dia40(2) }); ord40('c-c', 'v26-a', 12, { prazo: dia40(2) });
+    ord40('c-s1', 'v26-b', 13); ord40('c-s2', 'v26-b', 14);
+    await pausa(150); await assenta35(); limparAvisos();
+    opFrente('c-b'); await pausa(150); await assenta35();
+    const n = novaOrdem({ produtoId: 'v26-b', qtd: 2, prazo: dia40(2) }); novoGrupo(); await pausa(150); await assenta35();
+    const antes = bancoTexto();
+    opTirarUrgencia('c-b'); await pausa(150); await assenta35();
+    const dia = fila40().join(), velha = velha40().join(), guardada = 'ordemAntes' in (noBanco('ordens', 'c-b') || {});
+    desfazer33(); await pausa(200); await assenta35();
+    const desfeito = bancoTexto() === antes && fila40()[0] === 'c-b';
+    opTirarUrgencia('c-b'); await pausa(150); await assenta35();
+    opFrente('c-s1'); await pausa(150); await assenta35(); opTirarUrgencia('c-s1'); await pausa(150); await assenta35();
+    const sem = fila40().join(), esperado = ['c-a', 'c-b', 'c-c', n.id, 'c-s1', 'c-s2'].join();
+    ok('Tirar a urgência (correção): a que passou na frente (por engano) volta para o lugar de antes dela no dia (e entre as sem data), mesmo com outra do mesmo dia criada enquanto ela era urgente; a aba antiga vê o mesmo, e o Desfazer devolve a urgência e a posição guardada',
+      dia === esperado && velha === dia && !guardada && desfeito && sem === esperado, { dia, velha, esperado, guardada, desfeito, sem });
+  });
+
+  await tenta(['Volta urgente (correção): a ordem que volta para a fila fica na frente das que não são urgentes também pela posição (a de entrega mais cedo criada enquanto ela imprimia ficou com uma posição menor): a aba antiga mostra a mesma próxima, e o Desfazer devolve tudo'], async () => {
+    await limpar40();
+    ord40('v3-imp', 'v26-a', 100, { status: 'imprimindo', inicio: ha(30), prazo: dia40(2) });
+    ord40('v3-o2', 'v26-b', 100.5, { prazo: dia40(3) }); ord40('v3-o3', 'v26-b', 101, { prazo: dia40(4) });
+    await pausa(150); await assenta35(); limparAvisos();
+    const n = novaOrdem({ produtoId: 'v26-b', qtd: 5, prazo: dia40(1) }); novoGrupo(); await pausa(150); await assenta35();
+    const posN = (noBanco('ordens', n.id) || {}).ordem, antes = bancoTexto();
+    opVoltarFila('v3-imp'); await pausa(150); await assenta35();
+    const f = fila40(), v = velha40(), o = { ...(noBanco('ordens', 'v3-imp') || {}) };
+    desfazer33(); await pausa(250); await assenta35();
+    const desfeito = bancoTexto() === antes;
+    ok('Volta urgente (correção): a ordem que volta para a fila fica na frente das que não são urgentes também pela posição (a de entrega mais cedo criada enquanto ela imprimia ficou com uma posição menor): a aba antiga mostra a mesma próxima, e o Desfazer devolve tudo',
+      posN === 99.5 && f[0] === 'v3-imp' && v[0] === 'v3-imp' && o.urgente === true && o.ordem < posN && desfeito, { posN, f, v, o: [o.ordem, o.urgente], desfeito });
+  });
+
+  await tenta(['Setas (correção): duas ordens do mesmo dia com a mesma posição quebrada (criadas ao mesmo tempo nos dois aparelhos): Subir troca só com a vizinha, e a aba antiga vê o mesmo'], async () => {
+    await limpar40();
+    ord40('e-a', 'v26-a', 100, { prazo: dia40(2) }); ord40('e-n1', 'v26-b', 100.5, { prazo: dia40(2), criadoEm: ha(200) }); ord40('e-n2', 'v26-b', 100.5, { prazo: dia40(2), criadoEm: ha(100) });
+    ord40('e-b', 'v26-a', 101, { prazo: dia40(3) });
+    await pausa(150); await assenta35();
+    const f0 = fila40().join(), m = moverOrdem(byId('ordens', 'e-n2'), -1); novoGrupo(); await pausa(150); await assenta35();
+    const f1 = fila40().join(), v1 = velha40().join();
+    ok('Setas (correção): duas ordens do mesmo dia com a mesma posição quebrada (criadas ao mesmo tempo nos dois aparelhos): Subir troca só com a vizinha, e a aba antiga vê o mesmo',
+      f0 === 'e-a,e-n1,e-n2,e-b' && m === true && f1 === 'e-a,e-n2,e-n1,e-b' && v1 === f1, { f0, m, f1, v1 });
+  });
+
+  await tenta(['Passar na frente (correção): com a fila pela data, a primeira da fila que não é urgente também pode ficar urgente (o ícone da linha, o ⋯ e a escolha dela no "Qual vem agora?"): ela segura a vez e uma ordem nova de entrega mais cedo não passa dela; a que já é urgente e é a primeira, e a primeira com a fila desligada, como antes'], async () => {
+    await limpar40();
+    ord40('f-1', 'v26-a', 10, { prazo: dia40(2) }); ord40('f-2', 'v26-a', 11, { prazo: dia40(4) });
+    await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    const ic = $('#op-fila tr[data-ordem="f-1"] button[aria-label="Passar na frente"]'), icAtivo = !!ic && !ic.disabled;
+    opMais('f-1', 'linha'); const p = pergunta33() || { botoes: [] }; fechar35();
+    opEscolherOutra(); opEscolher('f-1'); await pausa(150); await assenta35();
+    const o = noBanco('ordens', 'f-1') || {}, av = avisos32().find(t => /^Urgente/.test(t)) || '';
+    const n = novaOrdem({ produtoId: 'v26-b', qtd: 1, prazo: dia40(1) }); novoGrupo(); await pausa(150); await assenta35();
+    const f = fila40().join();
+    await tela35('producao');
+    const ic2 = $('#op-fila tr[data-ordem="f-1"] button[aria-label="Passar na frente"]'), ic2Off = !!ic2 && ic2.disabled;
+    opMais('f-1', 'linha'); const p2 = pergunta33() || { botoes: [] }; fechar35();
+    await liga40(false); await tela35('producao');
+    const ic3 = $(`#op-fila tr[data-ordem="${fila40()[0]}"] button[aria-label="Passar na frente"]`), ic3Off = !!ic3 && ic3.disabled;
+    await liga40(true);
+    ok('Passar na frente (correção): com a fila pela data, a primeira da fila que não é urgente também pode ficar urgente (o ícone da linha, o ⋯ e a escolha dela no "Qual vem agora?"): ela segura a vez e uma ordem nova de entrega mais cedo não passa dela; a que já é urgente e é a primeira, e a primeira com a fila desligada, como antes',
+      icAtivo && p.botoes.includes('Passar na frente') && o.urgente === true && /^Urgente: 1× Vaso 26\. Continua a próxima\./.test(av) && f === ['f-1', n.id, 'f-2'].join() && ic2Off &&
+      !p2.botoes.includes('Passar na frente') && p2.botoes.includes('Tirar a urgência') && ic3Off, { icAtivo, p: p.botoes, o: o.urgente, av, f, ic2Off, p2: p2.botoes, ic3Off });
+  });
+
+  await tenta(['Setas (correção): a dica da seta apagada serve para ela: a de subir manda passar na frente; a de descer manda mudar a data (Editar a ordem) e, na urgente, tirar a urgência; no ⋯, a dica de cada seta que não troca, com "Passar na frente" na lista quando a dica fala dele'], async () => {
+    await fixa40(); opFrente('g-s2'); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    const t = (id, dir) => ($(`#op-fila tr[data-ordem="${id}"] button[data-mover="${dir}"]`) || {}).title || '';
+    const r = { urgDescer: t('g-s2', 1), atrSubir: t('g-atr', -1), atrDescer: t('g-atr', 1) };
+    opMais('g-s2', 'linha'); const pu = pergunta33() || { botoes: [], texto: '' }; fechar35();
+    opMais('g-atr', 'linha'); const pa = pergunta33() || { botoes: [], texto: '' }; fechar35();
+    $('#op-fila tr[data-ordem="g-s2"] button[data-mover="1"]').click(); await pausa(80);
+    r.toque = avisos32().includes(URGENTE40);
+    opTirarUrgencia('g-s2'); await pausa(150); await assenta35(); limparAvisos();
+    opMais('g-atr', 'linha'); const p1 = pergunta33() || { botoes: [], texto: '' }; fechar35();
+    ok('Setas (correção): a dica da seta apagada serve para ela: a de subir manda passar na frente; a de descer manda mudar a data (Editar a ordem) e, na urgente, tirar a urgência; no ⋯, a dica de cada seta que não troca, com "Passar na frente" na lista quando a dica fala dele',
+      r.urgDescer === URGENTE40 && r.atrSubir === DICA40 && r.atrDescer === DESCER40 && r.toque && pu.texto.includes(URGENTE40) && !pu.texto.includes('Para furar a fila') && pu.botoes.includes('Tirar a urgência') &&
+      pa.texto.includes(DICA40) && pa.texto.includes('Para ir para trás, mude a data em Editar a ordem.') && pa.botoes.includes('Passar na frente') && pa.botoes.includes('Editar a ordem') &&
+      p1.botoes.includes('Passar na frente') && p1.texto.includes(DESCER40) && !p1.texto.includes('Para furar a fila'), { r, pu, pa, p1 });
+  });
+
+  await tenta(['Setas (correção): tocar de novo na seta apagada renova o mesmo aviso, sem empilhar outro igual'], async () => {
+    await fixa40(); await tela35('producao'); limparAvisos();
+    for (let k = 0; k < 4; k++) { const b = $('#op-fila tr[data-ordem="g-d2"] button[data-mover="-1"]'); if (b) b.click(); await pausa(60); }
+    const iguais = avisos32().filter(x => x === DICA40).length;
+    ok('Setas (correção): tocar de novo na seta apagada renova o mesmo aviso, sem empilhar outro igual', iguais === 1, { iguais, avisos: avisos32() });
+  });
+
+  await tenta(['Volta urgente (correção): o aviso diz que a ordem voltou urgente (Voltar para a fila da que imprime e da que está em acabamento, Peças estragaram, Reabrir, Falhou com "Voltar para a fila", o resto do "Uma parte" e a Nova ordem com "Passar na frente da fila"); desligada a fila pela data, o aviso de sempre'], async () => {
+    const r = {}, av = re => avisos32().find(x => re.test(x)) || '';
+    await limpar40();
+    impressa40b('w-ac1', 'v26-k', 'acabamento'); impressa40b('w-ac2', 'v26-k', 'acabamento'); impressa40b('w-feita', 'v26-a', 'concluido', { passouAcabamento: false });
+    ord40('w-p1', 'v26-a', 31, { status: 'imprimindo', inicio: ha(30) }); ord40('w-s', 'v26-b', 40);
+    await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opVoltarFila('w-p1'); await pausa(150); await assenta35(); r.voltar = av(/^A ordem voltou/); limparAvisos();
+    opVoltarFila('w-ac1'); await pausa(150); await assenta35(); r.acab = av(/^A ordem voltou/); limparAvisos();
+    opRefazer('w-ac2'); await pausa(150); await assenta35(); r.estragaram = av(/^Registrado/); limparAvisos();
+    opReabrir('w-feita'); resposta33('Voltar para a fila'); await pausa(150); await assenta35(); r.reabrir = av(/^Ordem reaberta/); limparAvisos();
+    ord40('w-p2', 'v26-a', 32, { status: 'imprimindo', inicio: ha(20) }); await pausa(120); await assenta35(); limparAvisos();
+    opFalhou('w-p2'); chip33('Entupimento'); opSaidaFalha('fila'); await pausa(200); await assenta35(); r.falhou = av(/^Falha registrada/); limparAvisos();
+    ord40('w-p3', 'v26-a', 33, { qtd: 4, status: 'imprimindo', inicio: ha(20) }); await pausa(120); await assenta35(); limparAvisos();
+    opUmaParte('w-p3'); campo37('boas', 1); opParteResto($$('#op-parte-resto .op-chip').find(b => b.dataset.v === 'fila')); await enviar37(); r.parte = av(/no estoque/); limparAvisos();
+    opNovaOrdem('v26-b', '', 7); const fr = campoDoForm($('#modal form'), 'frente'); fr.checked = true; fr.dispatchEvent(new Event('input', { bubbles: true })); await enviar37();
+    r.nova = av(/^Ordem criada/); limparAvisos();
+    await liga40(false);
+    ord40('w-p4', 'v26-a', 34, { status: 'imprimindo', inicio: ha(20) }); await pausa(120); await assenta35(); limparAvisos();
+    opVoltarFila('w-p4'); await pausa(150); await assenta35(); r.desligada = av(/^A ordem voltou/);
+    await liga40(true);
+    ok('Volta urgente (correção): o aviso diz que a ordem voltou urgente (Voltar para a fila da que imprime e da que está em acabamento, Peças estragaram, Reabrir, Falhou com "Voltar para a fila", o resto do "Uma parte" e a Nova ordem com "Passar na frente da fila"); desligada a fila pela data, o aviso de sempre',
+      r.voltar.startsWith('A ordem voltou urgente para a fila.') && r.acab.startsWith('A ordem voltou urgente para a fila e o material voltou para o estoque.') &&
+      /^Registrado: .* foram para Falhas e a ordem voltou urgente para a fila\./.test(r.estragaram) && r.reabrir.startsWith('Ordem reaberta. Ela voltou urgente para a fila.') &&
+      /A ordem voltou urgente para a fila\./.test(r.falhou) && /Faltam 3, na fila \(urgente\)\./.test(r.parte) && r.nova.startsWith('Ordem criada na frente, urgente: é a próxima.') &&
+      r.desligada.startsWith('A ordem voltou para a fila.') && !r.desligada.includes('urgente'), r);
+  });
+
+  await tenta(['Configuração (correção): ligar de novo a fila pela data avisa quais ordens continuam urgentes (a marca de antes de desligar volta a valer); sem urgente, o aviso de sempre'], async () => {
+    await fixa40(); opFrente('g-d2'); await pausa(150); await assenta35();
+    const salvar = async v => {
+      await tela35('config'); limparAvisos();
+      const cx = $('#main form [name="filaPelaEntrega"]'); cx.checked = v; cx.dispatchEvent(new Event('input', { bubbles: true }));
+      cx.closest('form').requestSubmit(); await pausa(150); await assenta35();
+      return avisos32().find(x => /^Configuração salva/.test(x)) || '';
+    };
+    const desl = await salvar(false), lig = await salvar(true);
+    opTirarUrgencia('g-d2'); await pausa(150); await assenta35();
+    await salvar(false); const lig2 = await salvar(true);
+    await tela35('painel');
+    ok('Configuração (correção): ligar de novo a fila pela data avisa quais ordens continuam urgentes (a marca de antes de desligar volta a valer); sem urgente, o aviso de sempre',
+      desl === 'Configuração salva.' && lig.startsWith('Configuração salva. Continua urgente, na frente da fila: 1× Vaso 26. Para tirar, use Tirar a urgência.') && lig2 === 'Configuração salva.', { desl, lig, lig2 });
+  });
+
+  await tenta(['Aviso de uma vez (correção): a faixa não entra nem sai no meio do trabalho por causa de uma ordem mudada no outro aparelho, e o "Entendi" que aparece por causa do outro aparelho (ele ligou de novo a fila pela data) espera 1 s, como os outros botões'], async () => {
+    await limpar40();
+    opFilaAvisoVisto = false;
+    try { localStorage.removeItem('nexos-fila-entrega'); } catch (e) { /* sem armazenamento */ }
+    ord40('h-1', 'v26-a', 10, { prazo: dia40(1) }); ord40('h-2', 'v26-a', 11, { prazo: dia40(2) });
+    await pausa(150); await assenta35(); await tela35('producao');
+    const antes = !!$('#op-fila-nova');
+    await pausa(1000);
+    let l = DBDemo._ler().linhas['ordens/h-2'];
+    doOutro40b([{ c: 'ordens', i: 'h-2', t: 'mudar', se: l.v, p: [{ s: { prazo: dia40(-1) } }] }]); await pausa(250);
+    const durante = !!$('#op-fila-nova') && fila40()[0] === 'h-2';
+    l = DBDemo._ler().linhas['ordens/h-2'];
+    doOutro40b([{ c: 'ordens', i: 'h-2', t: 'mudar', se: l.v, p: [{ s: { prazo: dia40(2) } }] }]); await pausa(250);
+    const depois = !!$('#op-fila-nova');
+    doOutro40b([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { filaPelaEntrega: false } }] }]); await pausa(250);
+    const sumiu = !$('#op-fila-nova');
+    await pausa(1100);
+    doOutro40b([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { filaPelaEntrega: true } }] }]); await pausa(200);
+    const bt = $$('#op-fila-nova button').find(b => b.textContent.trim() === 'Entendi'), espera = !!bt && bt.classList.contains('op-acao') && bt.classList.contains('op-espera');
+    await liga40(true);
+    ok('Aviso de uma vez (correção): a faixa não entra nem sai no meio do trabalho por causa de uma ordem mudada no outro aparelho, e o "Entendi" que aparece por causa do outro aparelho (ele ligou de novo a fila pela data) espera 1 s, como os outros botões',
+      antes && durante && depois && sumiu && espera, { antes, durante, depois, sumiu, bt: !!bt, espera, cls: bt && bt.className });
+  });
+
+  await tenta(['Setas (correção): a seta que muda de papel (a apagada com a dica vira a que troca) porque o outro aparelho mudou uma data espera 1 s, como os outros botões que mudaram'], async () => {
+    await limpar40();
+    ord40('k-1', 'v26-a', 10, { prazo: dia40(1) }); ord40('k-2', 'v26-a', 11, { prazo: dia40(2) });
+    await pausa(150); await assenta35(); await tela35('producao');
+    const b0 = $('#op-fila tr[data-ordem="k-1"] button[data-mover="1"]'), apagada = !!b0 && b0.classList.contains('fora');
+    await pausa(1000);
+    const l = DBDemo._ler().linhas['ordens/k-2'];
+    doOutro40b([{ c: 'ordens', i: 'k-2', t: 'mudar', se: l.v, p: [{ s: { prazo: dia40(1) } }] }]); await pausa(200);
+    const b1 = $('#op-fila tr[data-ordem="k-1"] button[data-mover="1"]'), troca = !!b1 && !b1.classList.contains('fora'), espera = !!b1 && b1.classList.contains('op-espera');
+    ok('Setas (correção): a seta que muda de papel (a apagada com a dica vira a que troca) porque o outro aparelho mudou uma data espera 1 s, como os outros botões que mudaram', apagada && troca && espera, { apagada, troca, espera });
+  });
+
+  fechar35(); limparAvisos();
+  await limpar40();
+  S.config.impressoras = 1; S.config.filaPelaEntrega = true; saveMeta('config'); novoGrupo();
+  await pausa(150); await assenta35();
+  try { if (avisoGuardado40 === null) localStorage.removeItem('nexos-fila-entrega'); else localStorage.setItem('nexos-fila-entrega', avisoGuardado40); } catch (e) { /* sem armazenamento */ }
+  try { opFilaAvisoVisto = false; } catch (e) { /* código de antes da versão 26 */ }
+  window.confirm = confirma40;
   await carregarTudo();
 
   // 29. persistência

@@ -86,6 +86,7 @@ const CONFIG_PADRAO = {
   custosFixos: 0, horasMes: 200, alertaEstoque: 200, horimetroInicial: 0, metaFat: 0, metaLucro: 0,
   socio1Nome: 'Sócio 1', socio1Pct: 50, socio2Nome: 'Sócio 2', socio2Pct: 50, impressoras: 1,
   custoConferido: false,      // "Conferi os valores do custo" (Configuração): até marcar, o sistema lembra de conferir (CAMPOS_CUSTO, em calc.js)
+  filaPelaEntrega: true,      // "Fila pela data de entrega" (Configuração): a entrega mais cedo imprime primeiro (filaPelaEntrega, em calc.js)
 };
 const PERFIL_PADRAO = { empresa: 'Nexos', responsavel: '', cnpj: '', email: '', telefone: '', cidade: '', logo: '' };
 const CANAIS_PADRAO = [
@@ -1123,7 +1124,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 25;
+const VERSAO = 26;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;

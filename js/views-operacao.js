@@ -81,7 +81,8 @@ function opCriarDaSugestao(id, qtd, cod) {
   const criar = (idNovo, quantas) => {
     const marca = marcaDesfazer(), n = novaOrdem({ id: idNovo, produtoId: id, qtd: quantas });
     opRender();
-    avisoDesfazer('Ordem criada: ' + opOrdemTxt(n) + '. Ela entrou no fim da fila.', marca, () => {
+    // com a fila pela data de entrega, o lugar de verdade (a ordem da sugestão não tem data: fica entre as sem data, no fim)
+    avisoDesfazer('Ordem criada: ' + opOrdemTxt(n) + '. Ela entrou ' + (filaPelaEntrega() ? opLugarTxt(n.id) || 'no fim da fila' : 'no fim da fila') + '.', marca, () => {
       const a = byId('ordens', n.id);
       if (!a || a.status !== 'fila') return opJaMudou();
       excluirOrdem(a);
@@ -145,6 +146,26 @@ function opFios(r) {
 }
 const opSubOrdem = o => { const c = byId('clientes', o.clienteId); return [c ? esc(c.nome) : '', esc(o.obs)].filter(Boolean).join(' · '); };
 const opSeloPrazo = x => (x.prazo === 'atrasada' ? selo('Atrasada', 'bad') : x.prazo === 'hoje' ? selo('Vence hoje', 'warn') : x.estouraPrazo ? selo('Passa do prazo', 'warn') : '');
+/* A fila pela data de entrega (filaPelaEntrega, em calc.js): a ordem urgente ("Passar na frente", ou a que já tinha começado e voltou para a
+   fila) leva o selo "Urgente" na linha da fila, no cartão do celular e na Próxima. Desligada a fila pela data, nada (a fila de sempre). */
+const opSeloUrgente = o => (filaPelaEntrega() && urgenteNaFila(o) ? selo('Urgente', 'bad') : '');
+/* A dica da seta que não troca (a vizinha é de outra data): a de subir manda passar na frente (só a que não é urgente tem a seta de subir apagada:
+   a urgente tem em cima outra urgente, ou nenhuma); a de descer diz o que faz a ordem ir para trás: mudar a data, ou, na urgente, tirar a urgência. */
+const OP_DICA_FAIXA = 'A fila segue a data de entrega. Para furar a fila, use Passar na frente.';
+const OP_DICA_DESCER = 'A fila segue a data de entrega. Para ir para trás, mude a data em Editar a ordem.';
+const OP_DICA_URGENTE = 'A fila segue a data de entrega. Para voltar ao lugar da data, use Tirar a urgência.';
+const opDicaFaixa = (o, dir) => (dir < 0 ? OP_DICA_FAIXA : urgenteNaFila(o) ? OP_DICA_URGENTE : OP_DICA_DESCER);
+/* O lugar da ordem na fila, em palavras: "no fim da fila" (a última, também quando é a única), "na frente da fila" ou "em 3º lugar na fila"
+   ('' fora da fila). */
+function opLugarTxt(id) {
+  const naFila = filaProducao().filter(x => x.o.status === 'fila'), i = naFila.findIndex(x => x.o.id === id);
+  return i < 0 ? '' : i === naFila.length - 1 ? 'no fim da fila' : !i ? 'na frente da fila' : `em ${i + 1}º lugar na fila`;
+}
+/* O mesmo, curto, para o aviso de 2 linhas: "no fim da fila", "é a próxima", "em 3º lugar" ou "na fila". */
+function opLugarCurto(id) {
+  const naFila = filaProducao().filter(x => x.o.status === 'fila'), i = naFila.findIndex(x => x.o.id === id);
+  return i < 0 ? 'na fila' : i === naFila.length - 1 ? 'no fim da fila' : !i ? 'é a próxima' : `em ${i + 1}º lugar`;
+}
 const opLinhaSub = (sub, x) => (sub || x.o.prazo ? `<div class="op-sub op-linha-sub"><span>${[sub, x.o.prazo ? 'prazo ' + esc(opDia(x.o.prazo)) : ''].filter(Boolean).join(' · ')}</span>${x.o.prazo ? opSeloPrazo(x) : ''}</div>` : '');
 const opSeloFalhou = o => { const n = falhasDaOrdem(o); return n > 0 ? selo('Falhou ' + (n === 1 ? '1 vez' : nf(n) + ' vezes'), 'warn') : ''; };
 const opDestino = (p, q) => (!p ? 'o produto foi excluído' : p.acabamento ? (num(q) === 1 ? 'vai para o acabamento' : 'vão para o acabamento')
@@ -202,7 +223,7 @@ function opCardLivre(prox, mat, k) {
   const o = prox.o, falta = faltaParaIniciar(o);
   const ultima = S.ordens.filter(x => !k || impressoraDe(x) === k).map(x => x.fimImpressaoEm || '').sort().pop(), parada = ultima && Date.now() - Date.parse(ultima) < 7 * 864e5 ? opHa(ultima) : '';
   const iniciar = k ? `data-imp="${k}" onclick="opIniciar(this.dataset.id, 0, this.dataset.imp)"` : 'onclick="opIniciar(this.dataset.id)"';
-  return `<article class="op-card foco" id="${opIdImp(k)}"><div class="op-top"><span class="op-rot">${rot}</span>${opSeloFalhou(o)}${opBtnMais('fila', o.id)}</div>
+  return `<article class="op-card foco" id="${opIdImp(k)}"><div class="op-top"><span class="op-rot">${rot}</span>${opSeloUrgente(o)}${opSeloFalhou(o)}${opBtnMais('fila', o.id)}</div>
     <div class="op-peca">${opFotoViva(prox.p, 0)}<div class="op-peca-t">${opNomeOrdem(o)}${opLinhaSub(opSubOrdem(o), prox)}
       <div class="op-tempo"><b>${parada === 'agora' ? 'livre agora' : parada ? 'parada ' + parada : 'pronta para iniciar'}</b> <span>${prox.p ? horasFmt(prox.horas) : ''}</span></div>${medidor(0)}${opFios(mat.por.get(o.id))}</div></div>
     <div class="op-acoes"><button type="button" class="btn op-btn op-acao" data-id="${esc(o.id)}" ${iniciar}>Iniciar<small>termina ${opQuandoHora(Date.now() + prox.horas * 36e5)}${falta.length ? ' · falta filamento' : ''}</small></button>
@@ -219,7 +240,7 @@ function opCardProxima(x, resto, mat, livre, total, rotulo) {
   // Trocar: outra ordem da fila passa para a frente (Qual vem agora?), sem procurar na fila nem subir de uma em uma. Ele abre a
   // escolha com a fila de agora, então não precisa esperar 1 s quando o outro aparelho muda a fila
   const trocar = resto.length || livre ? '<button type="button" class="btn ghost sm" onclick="opEscolherOutra()">Trocar</button>' : '';
-  return `<article class="op-card${livre ? '' : ' ocupada'}" id="op-prox"><div class="op-top"><span class="op-rot">${rot}</span>${o.prazo ? opSeloPrazo(x) : ''}${trocar}</div>
+  return `<article class="op-card${livre ? '' : ' ocupada'}" id="op-prox"><div class="op-top"><span class="op-rot">${rot}</span>${opSeloUrgente(o)}${o.prazo ? opSeloPrazo(x) : ''}${trocar}</div>
     <div class="op-quem">${opFoto(x.p)}<div>${opNomeOrdem(o)}<div class="op-sub">${[x.p ? horasFmt(x.horas) : '', o.prazo ? 'prazo ' + esc(opDia(o.prazo)) : 'termina ' + opQuandoCurto(x.fim)].filter(Boolean).join(' · ')}</div>${sub ? `<div class="op-sub op-uma">${sub}</div>` : ''}</div></div>
     ${opFios(mat.por.get(o.id))}${falhasDaOrdem(o) ? `<div class="op-marcas">${opSeloFalhou(o)}</div>` : ''}${depois}
     <div class="op-acoes fim"><div class="op-sec">${opBtnAcao('Iniciar', 'opIniciar', o.id)}${opTemModelo(x.p) ? `<button type="button" class="btn ghost" data-id="${esc(x.p.id)}" title="${esc('Baixar ' + (x.p.arquivo.nome || 'o modelo'))}" onclick="opModelo(this.dataset.id)">${opSvg('modelo')}Modelo</button>` : ''}</div>${resto.length ? `<span class="op-ver-cel">${ver}</span>` : ''}</div></article>`;
@@ -307,20 +328,34 @@ function opMais(id, tipo) {
   if (!o) return render();
   const p = byId('produtos', o.produtoId), modelo = opTemModelo(p) ? [{ rotulo: 'Baixar o modelo 3D', fn: () => opModelo(p.id) }] : [];
   const editar = { rotulo: 'Editar a ordem', fn: () => opEditarOrdem(id) }, excluir = { rotulo: 'Excluir a ordem', cls: 'danger', fn: () => opExcluirOrdem(id) };
-  let itens;
+  // com a fila pela data de entrega: a ordem urgente que está na fila ganha "Tirar a urgência" (volta para o lugar da data dela), e a que não é
+  // urgente pode passar na frente mesmo sendo a primeira (fica urgente: segura a vez, e uma ordem nova de entrega mais cedo não passa dela)
+  const naData = filaPelaEntrega() && o.status === 'fila', tirar = naData && urgenteNaFila(o) ? [{ rotulo: 'Tirar a urgência', fn: () => opTirarUrgencia(id) }] : [];
+  const frente = { rotulo: 'Passar na frente', fn: () => opFrente(id) };
+  let itens, texto = 'O que fazer com esta ordem?';
   if (tipo === 'acab') itens = [{ rotulo: 'Peças estragaram: imprimir de novo', fn: () => opRefazer(id) }, { rotulo: 'Voltar para a fila (marquei por engano)', fn: () => opVoltarFila(id) }, editar, excluir];
   else if (tipo === 'linha') {
     const naFila = filaProducao().filter(x => x.o.status === 'fila'), i = naFila.findIndex(x => x.o.id === id);
-    itens = [...(i > 0 ? [{ rotulo: 'Passar na frente', fn: () => opFrente(id) }, { rotulo: 'Subir uma posição', fn: () => opMover(id, -1) }] : []),
-      ...(i >= 0 && i < naFila.length - 1 ? [{ rotulo: 'Descer uma posição', fn: () => opMover(id, 1) }] : []), editar, ...modelo, excluir];
+    if (!filaPelaEntrega()) {
+      itens = [...(i > 0 ? [frente, { rotulo: 'Subir uma posição', fn: () => opMover(id, -1) }] : []),
+        ...(i >= 0 && i < naFila.length - 1 ? [{ rotulo: 'Descer uma posição', fn: () => opMover(id, 1) }] : []), editar, ...modelo, excluir];
+    } else {
+      // pela data: subir e descer só com a vizinha da mesma faixa (a mesma data, as urgentes, as sem data); quando a seta não serve por
+      // causa da data, a pergunta diz o que fazer (passar na frente, mudar a data ou tirar a urgência)
+      const ords = naFila.map(x => x.o), cima = podeMover(ords, i, -1), baixo = podeMover(ords, i, 1);
+      itens = [...(i > 0 || (i === 0 && !urgenteNaFila(o)) ? [frente] : []), ...(cima === 'sim' ? [{ rotulo: 'Subir uma posição', fn: () => opMover(id, -1) }] : []),
+        ...(baixo === 'sim' ? [{ rotulo: 'Descer uma posição', fn: () => opMover(id, 1) }] : []), ...tirar, editar, ...modelo, excluir];
+      const dica = [cima === 'faixa' ? opDicaFaixa(o, -1) : '', baixo === 'faixa' ? opDicaFaixa(o, 1) : ''].filter(Boolean).join(' ').replace(/(\.) A fila segue a data de entrega\./, '$1');
+      if (dica) texto += ` <span class="op-dica-faixa">${esc(dica)}</span>`;
+    }
   } else if (tipo === 'feita') itens = [{ rotulo: o.passouAcabamento ? 'Reabrir (volta para o acabamento)' : 'Reabrir (volta a imprimir ou para a fila)', fn: () => opReabrir(id) }, editar, excluir];
-  else if (tipo === 'fila') itens = [editar, ...modelo, excluir];
+  else if (tipo === 'fila') itens = [...(naData && !urgenteNaFila(o) ? [frente] : []), ...tirar, editar, ...modelo, excluir];
   else {
     // com mais de uma impressora, a que imprime pode passar para uma impressora livre
     const passar = numImpressoras() > 1 && o.status === 'imprimindo' ? impressorasLivres([o.id]).filter(k => k !== impressoraDe(o)).map(k => ({ rotulo: `Passar para a impressora ${k}`, fn: () => opPassarImpressora(id, k) })) : [];
     itens = [editar, ...modelo, ...passar, { rotulo: 'Voltar para a fila', fn: () => opVoltarFila(id) }, excluir];
   }
-  perguntar(opOrdemTxt(o), 'O que fazer com esta ordem?', [...itens, { rotulo: 'Fechar' }]);
+  perguntar(opOrdemTxt(o), texto, [...itens, { rotulo: 'Fechar' }]);
 }
 function opModelo(id) {
   const p = byId('produtos', id);
@@ -334,9 +369,9 @@ function opEscolherOutra() {
   const fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila'), imp = fila.find(x => x.o.status === 'imprimindo');
   if (naFila.length < 2) return toast('Não há outra ordem na fila.');
   const cores = x => (x && x.p ? (x.p.materiais || []).map(k => k.filamentoId).sort().join() : ''), atual = cores(imp);
-  abrirModal(`<p class="pergunta-txt" style="margin-bottom:12px">A escolhida passa para a frente da fila.</p><div class="op-escolhas">${naFila.map((x, i) => `<button type="button" class="op-esc" data-id="${esc(x.o.id)}" data-i="${i}" onclick="opEscolher(this.dataset.id)">${opFoto(x.p, 'pq')}
+  abrirModal(`<p class="pergunta-txt" style="margin-bottom:12px">${filaPelaEntrega() ? 'A escolhida passa para a frente da fila e fica urgente.' : 'A escolhida passa para a frente da fila.'}</p><div class="op-escolhas">${naFila.map((x, i) => `<button type="button" class="op-esc" data-id="${esc(x.o.id)}" data-i="${i}" onclick="opEscolher(this.dataset.id)">${opFoto(x.p, 'pq')}
     <span class="op-esc-t"><b>${nf(x.o.qtd)}× ${opProduto(x.o.produtoId)}</b><span class="op-sub">${[x.p ? horasFmt(x.horas) : '', x.o.prazo ? 'prazo ' + esc(opDia(x.o.prazo)) : ''].filter(Boolean).join(' · ')}</span>${opFios({ fils: gastoSeIniciar(x.o).fils, ins: [] })}</span>
-    <span class="op-esc-selos">${i === 0 ? selo('É a próxima', 'info') : ''}${x.prazo === 'atrasada' ? selo('Atrasada', 'bad') : x.prazo === 'hoje' ? selo('Vence hoje', 'warn') : ''}${atual && cores(x) === atual ? selo('Mesma cor da atual', 'ok') : ''}</span></button>`).join('')}</div>`, { title: 'Qual vem agora?' });
+    <span class="op-esc-selos">${i === 0 ? selo('É a próxima', 'info') : ''}${opSeloUrgente(x.o)}${x.prazo === 'atrasada' ? selo('Atrasada', 'bad') : x.prazo === 'hoje' ? selo('Vence hoje', 'warn') : ''}${atual && cores(x) === atual ? selo('Mesma cor da atual', 'ok') : ''}</span></button>`).join('')}</div>`, { title: 'Qual vem agora?' });
 }
 /* A escolhida saiu da fila com a janela aberta (o outro aparelho iniciou ou excluiu a ordem): avisa que a fila não mudou, em vez de
    fechar a janela calado (a pessoa acharia que escolheu a próxima). */
@@ -512,7 +547,7 @@ VIEWS.painel = function () {
   return `<div class="head op-head"><div><h1>Painel</h1><p class="op-data">${esc(dia)}</p><p class="op-mes-txt">${esc(maiuscula(nomeMesLongo(mes).split(' ')[0]))}: <b class="num">${brl(rv.bruto)}</b> · lucro ${lucro}</p></div>${nums}<div class="head-acoes">${saltos}</div></div>` +
     (!S.filamentos.length && !S.produtos.length ? opPainelPassos() : '') +
     `<div class="op-atalhos" role="group" aria-label="Atalhos">${opAtalhos.map(([k, t, ic, fn]) => `<button type="button" class="op-atalho" data-atalho="${k}" onclick="${fn}">${icone(ic)}<span>${t}</span></button>`).join('')}</div>` +
-    opBloco('painel') +
+    opFaixaFilaNova() + opBloco('painel') +
     // O que comprar na coluna larga, à esquerda (no celular, logo depois do bloco); Precisa de atenção e Contas na outra, nesta ordem
     `<div class="op-blocos"><div class="op-col">${cadListaComprar('painel')}</div><div class="op-col">${opBlocoLista('op-atencao', 'Precisa de atenção', atencao, 'atencao', 'Tudo em dia.')}${opBlocoLista('op-contas', 'Contas', contas, 'contas', 'Nada para pagar nos próximos 7 dias.',
       aPagar.length ? `<span class="txt-sm muted">até hoje: <b class="num">${brl(soma(aPagar, 'valor'))}</b></span>` : '<a class="link txt-sm" href="#contas">Ver todas</a>')}</div></div>
@@ -535,23 +570,33 @@ let opFeitasTodas = false, opSugTodas = false;              // "Mostrar mais" da
 /* Botão só de ícone na linha: o rótulo aparece ao parar o mouse em cima e é o que o leitor de tela lê. extra: atributos (disabled). */
 const opBtnIc = (ic, rotulo, fn, id, cls = '', extra = '') =>
   `<button type="button" class="op-ic leve op-acao ${cls}" data-id="${esc(id)}" title="${esc(rotulo)}" aria-label="${esc(rotulo)}" ${extra} onclick="${fn}(this.dataset.id)">${opSvg(ic)}</button>`;
-/* Subir e descer na fila (o foco volta para a mesma seta depois: opMover procura data-mover). */
+/* Subir e descer na fila (o foco volta para a mesma seta depois: opMover procura data-mover). pode: true, false (sem vizinha: apagada) ou
+   'faixa' (fila pela data de entrega, a vizinha é de outra data: apagada, com a dica no texto que aparece ao parar o mouse e no aviso que o
+   toque mostra, em opMover; sem botão morto). */
 const opSeta = (o, dir, pode) => {
-  const txt = (dir < 0 ? 'Subir' : 'Descer') + ' na fila';
+  const txt = (dir < 0 ? 'Subir' : 'Descer') + ' na fila', dica = opDicaFaixa(o, dir);
+  // (o 'faixa' a mais no onclick só muda a chave do botão: a seta que troca de papel, apagada ou que troca, porque o outro aparelho mudou uma
+  // data, espera 1 s como os outros botões que mudaram; opMover não usa o terceiro valor)
+  if (pode === 'faixa') return `<button type="button" class="op-ic leve op-acao fora" data-id="${esc(o.id)}" data-mover="${dir}" onclick="opMover(this.dataset.id, ${dir}, 'faixa')" title="${esc(dica)}" aria-label="${txt}: ${esc(dica)}" aria-disabled="true">${opSvg(dir < 0 ? 'subir' : 'descer')}</button>`;
   return `<button type="button" class="op-ic leve op-acao" data-id="${esc(o.id)}" data-mover="${dir}" onclick="opMover(this.dataset.id, ${dir})" title="${txt}" aria-label="${txt}"${pode ? '' : ' disabled'}>${opSvg(dir < 0 ? 'subir' : 'descer')}</button>`;
 };
 /* Uma ordem da fila (a que imprime fica no bloco, acima). destaque: Iniciar em vermelho na primeira da fila com a impressora
    livre. r: o que ela gasta de cada filamento, já descontando o que as ordens da frente (e a que imprime) vão usar
-   (materialDaFila): um visto, ou "falta 15 g". */
+   (materialDaFila): um visto, ou "falta 15 g". Com a fila pela data de entrega, o selo "Urgente" e as setas só na mesma faixa (podeMover). */
 function opLinhaFila(x, naFila, destaque, r) {
   const o = x.o, sub = opSubOrdem(o), i = naFila.indexOf(x);
   /* a ordem já tem falha registrada (aqui ou no outro aparelho): quem vai registrar outra vê antes */
   const seloFalhou = opSeloFalhou(o), falhou = seloFalhou ? `<div>${seloFalhou}</div>` : '';
-  const icones = `<span class="op-ics">${opBtnIc('frente', 'Passar na frente', 'opFrente', o.id, '', i > 0 ? '' : 'disabled')}${opSeta(o, -1, i > 0)}${opSeta(o, 1, i >= 0 && i < naFila.length - 1)}` +
+  // a urgente: o selo e, no computador largo (onde o ⋯ da linha não aparece), o × que tira a urgência (no ⋯: "Tirar a urgência")
+  const urgente = opSeloUrgente(o), seloUrgente = urgente ? `<div class="op-urg">${urgente}<button type="button" class="op-tirar-urg op-acao" data-id="${esc(o.id)}" title="Tirar a urgência" aria-label="Tirar a urgência" onclick="opTirarUrgencia(this.dataset.id)">×</button></div>` : '';
+  const seta = dir => { if (!filaPelaEntrega()) return dir < 0 ? i > 0 : i >= 0 && i < naFila.length - 1; const p = podeMover(naFila.map(y => y.o), i, dir); return p === 'sim' || (p === 'faixa' ? 'faixa' : false); };
+  // Passar na frente: com a fila pela data, também a primeira que não é urgente (fica urgente e segura a vez)
+  const frente = i > 0 || (i === 0 && filaPelaEntrega() && !urgenteNaFila(o));
+  const icones = `<span class="op-ics">${opBtnIc('frente', 'Passar na frente', 'opFrente', o.id, '', frente ? '' : 'disabled')}${opSeta(o, -1, seta(-1))}${opSeta(o, 1, seta(1))}` +
     `${opBtnIc('editar', 'Editar a ordem', 'opEditarOrdem', o.id)}${opBtnIc('excluir', 'Excluir a ordem', 'opExcluirOrdem', o.id, 'perigo')}</span>`;
   return `<tr data-ordem="${esc(o.id)}"${i === 0 ? ' class="op-prim"' : ''}>
     <td class="op-pos">${i + 1}</td>
-    <td class="op-c-nome"><b class="op-nl"><span class="op-so-cel">${nf(o.qtd)}× </span>${opProduto(o.produtoId)}</b>${sub ? `<small>${sub}</small>` : ''}<small class="op-so-cel op-fim-cel">${x.p ? horasFmt(x.horas) + ' · ' : ''}termina ${opQuandoHora(x.fim)}</small>${falhou}</td>
+    <td class="op-c-nome"><b class="op-nl"><span class="op-so-cel">${nf(o.qtd)}× </span>${opProduto(o.produtoId)}</b>${sub ? `<small>${sub}</small>` : ''}<small class="op-so-cel op-fim-cel">${x.p ? horasFmt(x.horas) + ' · ' : ''}termina ${opQuandoHora(x.fim)}</small>${seloUrgente}${falhou}</td>
     <td class="right num op-c-qtd">${nf(o.qtd)}</td>
     <td class="right num op-c-tempo">${x.p ? horasFmt(x.horas) : '—'}</td>
     <td class="op-mat">${opFios(r) || '<span class="muted">—</span>'}</td>
@@ -612,6 +657,40 @@ function opFaixaSugestoes(sug) {
   return `<div class="op-faixa" id="op-sug"><span class="op-rot" title="Produtos abaixo do estoque mínimo: um clique cria a ordem">Produzir</span><div class="op-sug">${l.map(bt).join('')}${sug.length > l.length
     ? `<button type="button" class="btn ghost op-sug-mais" onclick="opSugTodas = true; opRenderDaqui()">mais ${nf(sug.length - l.length)}</button>` : ''}</div></div>`;
 }
+/* A fila agora segue a data de entrega: uma faixa curta, UMA vez por aparelho, na Produção e no Painel, desde o primeiro uso depois de atualizar
+   (com a fila pela data ligada: filaPelaEntrega, em calc.js) até a pessoa apertar "Entendi", que guarda neste aparelho (localStorage
+   'nexos-fila-entrega'; sem armazenamento a faixa aparece de novo na próxima vez que o sistema abrir). Ela não depende das ordens: não entra nem
+   sai no meio do trabalho por causa do que chega do outro aparelho (só quando ele liga ou desliga a fila pela data, e então o "Entendi" que nasce
+   embaixo do mouse espera 1 s, como os outros botões: op-acao). O link leva até a caixa da Configuração. Com a fila pela data desligada, nada. */
+const OP_FILA_AVISO = 'nexos-fila-entrega';
+let opFilaAvisoVisto = false;
+function opFilaAvisoJaVisto() {
+  if (opFilaAvisoVisto) return true;
+  try { return localStorage.getItem(OP_FILA_AVISO) === '1'; } catch (e) { return false; }
+}
+function opFaixaFilaNova() {
+  if (!filaPelaEntrega() || opFilaAvisoJaVisto()) return '';
+  return `<div class="op-fila-nova" id="op-fila-nova" role="note">${icone('producao')}<p>A fila agora segue a data de entrega: a entrega mais cedo imprime primeiro e as ordens sem data ficam no fim. Para furar a fila, use Passar na frente. Dá para desligar em <a href="#config" onclick="opIrParaCaixaFila(event)">Configuração</a>.</p><button type="button" class="btn ghost sm op-acao" onclick="opFilaEntendi()">Entendi</button></div>`;
+}
+/* O link "Configuração" da faixa: abre a Configuração já na caixa "Fila pela data de entrega" (no painel Energia e impressora), com o cursor nela
+   (sem isto a tela abria no alto, e a caixa ficava 3 telas abaixo no celular). */
+function opIrParaCaixaFila(e) {
+  if (e) e.preventDefault();
+  const rolar = () => {
+    const c = $('#main [name="filaPelaEntrega"]');
+    if (!c) return;
+    (c.closest('label') || c).scrollIntoView({ block: 'center' });
+    try { c.focus({ preventScroll: true }); } catch (x) { /* sem foco: segue */ }
+  };
+  if (paginaAtual() === 'config') return rolar();
+  addEventListener('hashchange', () => setTimeout(rolar, 0), { once: true });     // depois do desenho da tela (que volta ao alto)
+  location.hash = 'config';
+}
+function opFilaEntendi() {
+  opFilaAvisoVisto = true;
+  try { localStorage.setItem(OP_FILA_AVISO, '1'); } catch (e) { /* sem armazenamento: aparece de novo na próxima vez */ }
+  opRenderDaqui();
+}
 /* Produção: o bloco (o que imprime, a próxima e o acabamento, com os botões), as faixas, a fila com o filamento de cada ordem e as
    concluídas. No celular: o bloco, a fila, as faixas e as concluídas, nesta ordem (styles.css). */
 VIEWS.producao = function () {
@@ -620,9 +699,10 @@ VIEWS.producao = function () {
   const resumo = naFila.length ? `${opPl(naFila.length, 'ordem', 'ordens')} · a fila toda termina ${dataHora(Math.max(...fila.map(x => x.fim)))}` : '';
   const proxima = naFila.length && naFila.length === fila.length ? naFila[0] : null;   // nada imprimindo: a primeira da fila é a próxima
   const manut = opFaixaManut(), produzir = opFaixaSugestoes(sug);
-  const nImp = numImpressoras();
-  return '<div class="op-producao">' + head('Produção', nImp > 1 ? `A previsão considera as ${nImp} impressoras rodando sem parar, cada uma com uma ordem por vez.` : 'A previsão considera a impressora rodando sem parar, uma ordem por vez.', opBtnNovaOrdem) +
-    opBloco('producao') +
+  const nImp = numImpressoras(), previsao = nImp > 1 ? `A previsão considera as ${nImp} impressoras rodando sem parar, cada uma com uma ordem por vez.` : 'A previsão considera a impressora rodando sem parar, uma ordem por vez.';
+  // com a fila pela data de entrega, o alto diz como a fila anda
+  return '<div class="op-producao">' + head('Produção', filaPelaEntrega() ? 'A fila segue a data de entrega. ' + previsao : previsao, opBtnNovaOrdem) +
+    opFaixaFilaNova() + opBloco('producao') +
     (manut || produzir ? `<div class="op-faixas${manut && produzir ? ' duas' : ''}">${manut}${produzir}</div>` : '') +
     `<div class="panel" id="op-fila"><h2>Fila da impressora${resumo ? ` <small>${resumo}</small>` : ''}</h2>${naFila.length
       ? tabela(['', { t: 'Produto', nome: 1 }, { t: 'Qtd', r: 1 }, { t: 'Tempo', r: 1 }, 'Filamento', 'Termina', 'Prazo', ''], naFila.map(x => opLinhaFila(x, naFila, x === proxima, mat.por.get(x.o.id))).join(''))
@@ -817,21 +897,47 @@ function opExplicarConcluirEIniciar(recusas, naTela, x) {
   toast(msg, 'warn', { rotulo: 'Desfazer', grupos: [x.gA], fn: () => opDesfazerOrdem(x.id, x.antesA, x.depoisA, z => reabrirOrdem(z, 'imprimindo'), 'Desfeito: a ordem voltou a imprimir, com a mesma hora de início.') });
   return true;
 }
-/* Passar na frente: só a posição desta ordem muda (fica menor que a de todas as que usam a impressora). Desfazer devolve o lugar. */
+/* Passar na frente: a posição desta ordem fica menor que a de todas as que usam a impressora e, com a fila pela data de entrega, ela fica
+   urgente até a impressão terminar (passarNaFrente, em calc.js). Os caminhos que passam por aqui também: Trocar na Próxima, Escolher outra e o
+   "Na frente" do Painel. Desfazer devolve o lugar e a urgência de antes. */
 function opFrente(id) {
   const o = byId('ordens', id), fila = filaProducao().filter(x => x.o.status === 'fila');
-  if (!o || o.status !== 'fila' || !fila.length || fila[0].o.id === id) return render();
-  const antes = o.ordem, marca = marcaDesfazer();
-  o.ordem = Math.min(...S.ordens.filter(ORDEM_ATIVA).map(x => num(x.ordem))) - 1;
-  put('ordens', o);
+  // a primeira da fila: com a fila pela data, se ainda não é urgente, fica urgente (segura a vez: uma ordem nova de entrega mais cedo não passa dela)
+  const primeira = !!fila.length && fila[0].o.id === id, segura = primeira && filaPelaEntrega() && !!o && !urgenteNaFila(o);
+  if (!o || o.status !== 'fila' || !fila.length || (primeira && !segura)) return render();
+  const antes = o.ordem, urgAntes = o.urgente, ordAntes = o.ordemAntes, marca = marcaDesfazer();
+  passarNaFrente(o);
   opRender();
-  avisoDesfazer('Passou para a frente: ' + opOrdemTxt(o) + '. É a próxima.', marca, () => {
+  // o aviso curto (2 linhas no celular de 360 px, como os de sempre)
+  avisoDesfazer(!filaPelaEntrega() ? 'Passou para a frente: ' + opOrdemTxt(o) + '. É a próxima.' : `Urgente: ${opOrdemTxt(o)}. ${segura ? 'Continua a próxima.' : 'É a próxima.'}`, marca, () => {
     const a = byId('ordens', id);
     if (!a || a.status !== 'fila') return opJaMudou();
     a.ordem = antes;
+    if (urgAntes === undefined) delete a.urgente; else a.urgente = urgAntes;
+    if (ordAntes === undefined) delete a.ordemAntes; else a.ordemAntes = ordAntes;      // (a posição de antes da urgência, se já tinha)
     put('ordens', a);
     opRender();
     toast('Desfeito: a ordem voltou para o lugar de antes.');
+  });
+}
+/* Tirar a urgência (no ⋯ da ordem urgente, com a fila pela data de entrega): ela volta para o lugar da data dela, com Desfazer. Com a fila pela
+   data desligada no outro aparelho com o ⋯ aberto, só a marca sai (tirarUrgencia, em calc.js). */
+function opTirarUrgencia(id) {
+  const o = byId('ordens', id);
+  if (!o || o.status !== 'fila' || !urgenteNaFila(o)) return render();
+  const antes = o.ordem, ordAntes = o.ordemAntes, marca = marcaDesfazer();
+  tirarUrgencia(o);
+  opRender();
+  // o aviso curto (2 linhas no celular de 360 px)
+  avisoDesfazer(`Sem urgência: ${opOrdemTxt(o)}, ${opLugarCurto(id)}.`, marca, () => {
+    const a = byId('ordens', id);
+    if (!a || a.status !== 'fila' || urgenteNaFila(a)) return opJaMudou();
+    a.ordem = antes;
+    if (ordAntes !== undefined) a.ordemAntes = ordAntes;                               // (e a posição de antes de passar na frente)
+    a.urgente = true;
+    put('ordens', a);
+    opRender();
+    toast('Desfeito: a ordem voltou a ser urgente.');
   });
 }
 /* Acabamento terminado: as peças entram no estoque de prontas (o material já tinha saído no fim da impressão). */
@@ -854,7 +960,8 @@ function opRefazer(id) {
   if (!confirmar(`As peças de ${opOrdemTxt(o)} estragaram no acabamento?\n\nO filamento usado (${gramas(g)}) continua gasto e entra em Falhas; as horas de impressão continuam no horímetro. A embalagem e os outros insumos voltam para o estoque.\n\nA ordem volta para a fila para imprimir de novo.`)) return;
   refazerOrdem(o);
   opRender();
-  toast(`Registrado: ${gramas(g)} de filamento foram para Falhas e a ordem voltou para a fila.`);
+  // com a fila pela data de entrega ela volta urgente (refazerOrdem): o aviso diz (o selo "Urgente" aparece na fila)
+  toast(urgenteNaFila(o) ? `Registrado: ${gramas(g)} foram para Falhas e a ordem voltou urgente para a fila.` : `Registrado: ${gramas(g)} de filamento foram para Falhas e a ordem voltou para a fila.`);
 }
 /* Falhou em 3 toques (ordem imprimindo, de produto com filamento): o motivo em 8 botões, as gramas já calculadas pelo tempo
    impresso (à vista e dá para trocar: a estimativa pelo tempo pode não bater com a balança) e a saída no próprio botão:
@@ -920,13 +1027,15 @@ function opFalhou(id, avulsaTambem) {
       // outro aparelho mexeu na ordem antes, só ela não vale); depois as falhas e a baixa do filamento, numa gravação sem a
       // ordem, que entram de qualquer jeito (o filamento se perdeu). Continua imprimindo: a contagem sozinha (putContagem).
       const muda = saida !== 'continua';
-      // imprimir de novo: na mesma impressora (com mais de uma)
-      if (muda) { const imp = at.impressora; reabrirOrdem(at, 'fila'); if (saida === 'denovo') iniciarOrdem(at, imp); at.falhas = n0 + 1; put('ordens', at); novoGrupo(); }
+      // imprimir de novo: na mesma impressora (com mais de uma). Voltar para a fila: com a fila pela data de entrega, urgente (já tinha começado)
+      if (muda) { const imp = at.impressora; reabrirOrdem(at, 'fila', saida === 'fila'); if (saida === 'denovo') iniciarOrdem(at, imp); at.falhas = n0 + 1; put('ordens', at); novoGrupo(); }
       const dados = { data: el.namedItem('data').value || hoje(), produtoId: p.id, motivo, obs: el.namedItem('obs').value.trim(), ordemId: id, contada: muda };
       const ids = [];
       ls.forEach((m, i) => ids.push(registrarFalha({ ...dados, id: codigos[i], filamentoId: m.id, gramas: m.g, evento: ids[0] || '' }).id));
       const depois = copia(byId('ordens', id) || at), feito = `Falha registrada (${gramas(soma(ls, 'g'))}, ${motivo}).`;
-      avisoDesfazer(`${feito} ${saida === 'denovo' ? 'A impressão recomeçou agora.' : saida === 'fila' ? 'A ordem voltou para a fila.' : 'A ordem continua imprimindo.'}`,
+      // voltar para a fila: com a fila pela data de entrega ela volta urgente, e o aviso diz
+      const volta = urgenteNaFila(depois) ? 'A ordem voltou urgente para a fila.' : 'A ordem voltou para a fila.';
+      avisoDesfazer(`${feito} ${saida === 'denovo' ? 'A impressão recomeçou agora.' : saida === 'fila' ? volta : 'A ordem continua imprimindo.'}`,
         marca, () => opDesfazerFalha(id, ids, antes, depois));
       // a ordem tinha mudado no outro aparelho e este ainda não sabia: a falha entrou e só a saída da ordem não valeu. O aviso conta
       // isso (sem mandar repetir) e a falha que entrou continua com Desfazer
@@ -974,7 +1083,9 @@ function opDesfazerFalha(id, ids, antes, depois) {
   ids.forEach(n => { const z = byId('falhas', n); if (z) excluirFalha(z); });
   novoGrupo();
   b.status = antes.status; b.inicio = antes.inicio;
-  ['falhas', 'inicioPor', 'impressora'].forEach(k => { if (k in antes) b[k] = copia(antes[k]); else delete b[k]; });   // e a marca de quem iniciou
+  // e a marca de quem iniciou (e a urgência, que o "Voltar para a fila" põe com a fila pela data de entrega)
+  // (e a posição, que a volta urgente pode ter acertado para a aba antiga: ordemNoLugarDela)
+  ['falhas', 'inicioPor', 'impressora', 'urgente', 'ordem'].forEach(k => { if (k in antes) b[k] = copia(antes[k]); else delete b[k]; });
   put('ordens', b);
   opRender();
   toast('Desfeito: a falha saiu e a ordem voltou como estava.');
@@ -1070,11 +1181,12 @@ function opUmaParte(id) {
       if (!res) { toast('Confira as quantidades: nada foi gravado.', 'bad'); return false; }
       const depois = copia(byId('ordens', id) || at), falta = q - b;
       opRender();
-      // o aviso curto (2 linhas no celular de 360 px, como os de sempre: no alto, ele não tampa o botão de baixo dele)
-      const ond = p.acabamento ? 'no acabamento' : 'no estoque';
+      // o aviso curto (2 linhas no celular de 360 px, como os de sempre: no alto, ele não tampa o botão de baixo dele); o resto que volta para a
+      // fila fica urgente com a fila pela data de entrega, e o aviso diz
+      const ond = p.acabamento ? 'no acabamento' : 'no estoque', naFila = urgenteNaFila(depois) ? 'na fila (urgente)' : 'na fila';
       const msg = b === q ? (p.acabamento ? `Impressão terminada: ${nf(b)} ${ond}.` : `Ordem concluída: ${nf(b)} ${ond}.`)
         : [[b ? `${nf(b)} ${ond}` : '', r ? `${nf(r)} ${mats.length ? 'em Falhas' : 'com defeito'}` : ''].filter(Boolean).join(', '),
-          resto === 'nao' ? (falta - r > 0 ? opPl(falta - r, 'não vai ser feita', 'não vão ser feitas') : '') : `${falta === 1 ? 'falta 1' : 'faltam ' + nf(falta)}, ${resto === 'agora' ? 'imprimindo' : 'na fila'}`]
+          resto === 'nao' ? (falta - r > 0 ? opPl(falta - r, 'não vai ser feita', 'não vão ser feitas') : '') : `${falta === 1 ? 'falta 1' : 'faltam ' + nf(falta)}, ${resto === 'agora' ? 'imprimindo' : naFila}`]
           .filter(Boolean).map(maiuscula).join('. ') + '.';
       avisoDesfazer(msg, marca, () => opDesfazerParte(id, res, antes, depois));
       // uma gravação só: se o outro aparelho mexeu na ordem pouco antes (e este ainda não sabia), nada entrou. A janela volta com o que foi
@@ -1145,29 +1257,40 @@ function opDesfazerParte(id, res, antes, depois) {
   toast(`Desfeito: a ordem voltou como estava (${opOrdemTxt(a)}, imprimindo).`);
 }
 /* Imprimindo: volta para a fila na hora. Em acabamento: pergunta antes, porque o material volta para o estoque
-   e a ordem precisa ser impressa de novo. */
+   e a ordem precisa ser impressa de novo. Com a fila pela data de entrega, ela volta urgente (já tinha começado: reabrirOrdem). */
 function opVoltarFila(id) {
   const o = byId('ordens', id);
   if (!o || (o.status !== 'imprimindo' && o.status !== 'acabamento')) return render();
   if (o.status === 'acabamento') {
     if (!confirmar(`Voltar a ordem de ${opOrdemTxt(o)} para a fila?\n\nUse só se marcou "Terminou a impressão" por engano. Se as peças estragaram, use "Peças estragaram".\n\n${opAvisoDesfazer(o)}\n\nA ordem vai precisar ser impressa de novo.`)) return;
-    reabrirOrdem(o, 'fila');
+    reabrirOrdem(o, 'fila', true);
     opRender();
-    return toast('A ordem voltou para a fila e o material voltou para o estoque.');
+    return toast(urgenteNaFila(o) ? 'A ordem voltou urgente para a fila e o material voltou para o estoque.' : 'A ordem voltou para a fila e o material voltou para o estoque.');
   }
   const antes = copia(o), marca = marcaDesfazer();
-  reabrirOrdem(o, 'fila');
+  reabrirOrdem(o, 'fila', true);
   const depois = copia(o);
   opRender();
-  avisoDesfazer('A ordem voltou para a fila.', marca,
+  // com a fila pela data de entrega ela volta urgente (o selo aparece na fila): o aviso diz
+  avisoDesfazer(urgenteNaFila(depois) ? 'A ordem voltou urgente para a fila.' : 'A ordem voltou para a fila.', marca,
     () => opDesfazerOrdem(id, antes, depois, a => reabrirOrdem(a, 'imprimindo'), 'Desfeito: a ordem voltou a imprimir, com a mesma hora de início.'));
 }
 function opMover(id, dir) {
   const o = byId('ordens', id);
-  if (o) moverOrdem(o, dir < 0 ? -1 : 1);
+  // fila pela data de entrega: a vizinha é de outra data (a seta apagada, ou a tela parada): nada muda, e o aviso explica o que serve para
+  // aquela seta. Tocar de novo renova o mesmo aviso, sem empilhar outro igual
+  const moveu = o ? moverOrdem(o, dir < 0 ? -1 : 1) : false;
+  if (o && !moveu && filaPelaEntrega() && o.status === 'fila') {
+    const fila = filaProducao().filter(x => x.o.status === 'fila').map(x => x.o), d = dir < 0 ? -1 : 1;
+    if (podeMover(fila, fila.findIndex(x => x.id === id), d) === 'faixa') {
+      const dica = opDicaFaixa(o, d);
+      $$('#toasts .toast').forEach(t => { if (t.textContent === dica && t._sair) t._sair(); });
+      return toast(dica);
+    }
+  }
   opRender();
   /* devolve o foco à seta da mesma ordem, para dar para continuar movendo pelo teclado */
-  const botoes = $$('#main button[data-mover]').filter(b => b.dataset.id === id && !b.disabled);
+  const botoes = $$('#main button[data-mover]').filter(b => b.dataset.id === id && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
   const alvo = botoes.find(b => Number(b.dataset.mover) === dir) || botoes[0];
   if (alvo) alvo.focus();
 }
@@ -1208,9 +1331,9 @@ function opReabrir(id) {
         { rotulo: 'Deixar as duas imprimindo', fn: volta('imprimindo', msg, true) },
         { rotulo: 'Cancelar' }]);
     }
-    reabrirOrdem(a, st);
+    reabrirOrdem(a, st, st === 'fila');                              // de volta para a fila: com a fila pela data, urgente (já tinha começado)
     opRender();
-    toast(msg);
+    toast(st === 'fila' && urgenteNaFila(a) ? 'Ordem reaberta. Ela voltou urgente para a fila.' : msg);
   };
   if (o.passouAcabamento) {
     const q = num(o.qtd);
@@ -1266,7 +1389,7 @@ function opFormOrdem(o, produtoId, clienteId, qtd, sugestao) {
       { k: 'produtoId', label: 'Produto', type: 'select', options: optsProd, req: true, full: true },
       { k: 'qtd', label: 'Quantidade de peças', type: 'number', req: true },
       { k: 'data', label: 'Data da ordem', type: 'date', req: true },
-      { k: 'prazo', label: 'Prazo (opcional)', type: 'date', hint: 'Data combinada de entrega' },
+      { k: 'prazo', label: 'Prazo (opcional)', type: 'date', hint: filaPelaEntrega() ? 'Data combinada de entrega: a fila segue esta data' : 'Data combinada de entrega' },
       { k: 'clienteId', label: 'Cliente', type: 'select', options: optsCli },
       { k: 'obs', label: 'Observações', type: 'textarea', rows: 2 },
     ],
@@ -1357,11 +1480,14 @@ function opFormNovaOrdem(produtoId, clienteId, qtd, sugestao) {
       if (igual) { opPerguntarIgual(igual, () => { criarMesmoIgual = true; FORM.form.requestSubmit(); }); return false; }
       const marca = marcaDesfazer();
       const n = novaOrdem({ ...d, id: cod && !sugUsada ? cod : '' });
-      // Passar na frente: a mesma conta do "Na frente" (menor que a posição de todas as que usam a impressora), na mesma gravação
-      const frente = !!d.frente && S.ordens.some(x => x.status === 'fila' && x.id !== n.id);
-      if (frente) { n.ordem = Math.min(...S.ordens.filter(ORDEM_ATIVA).map(x => num(x.ordem))) - 1; put('ordens', n); }
-      // o aviso curto (2 linhas no celular de 360 px, como os de sempre)
-      avisoDesfazer(frente ? 'Ordem criada na frente: é a próxima.' : 'Ordem criada. Ela entrou no fim da fila.', marca, () => {
+      // Passar na frente: a mesma conta do "Na frente" (menor que a posição de todas as que usam a impressora; com a fila pela data de
+      // entrega, urgente, também com a fila vazia: segura a vez), na mesma gravação
+      const frente = !!d.frente && (filaPelaEntrega() || S.ordens.some(x => x.status === 'fila' && x.id !== n.id));
+      if (frente) passarNaFrente(n);
+      // o aviso curto (2 linhas no celular de 360 px, como os de sempre); com a fila pela data de entrega, o lugar de verdade (e a urgência)
+      const naFila = filaPelaEntrega() ? filaProducao().filter(x => x.o.status === 'fila') : [], i = naFila.findIndex(x => x.o.id === n.id);
+      avisoDesfazer(frente ? (urgenteNaFila(n) ? 'Ordem criada na frente, urgente: é a próxima.' : 'Ordem criada na frente: é a próxima.') : i < 0 || i === naFila.length - 1 ? 'Ordem criada. Ela entrou no fim da fila.'
+        : !i ? 'Ordem criada pela data: é a próxima.' : `Ordem criada pela data: ${i + 1}º lugar na fila.`, marca, () => {
         const a = byId('ordens', n.id);
         if (!a || a.status !== 'fila') return opJaMudou();
         excluirOrdem(a);
@@ -1435,20 +1561,24 @@ function opPreviaNovaOrdem(d) {
   const p = byId('produtos', d.produtoId);
   if (!p) return '<div class="calc"><p class="muted">Escolha o produto para ver quando fica pronta, o material (contando a fila) e o custo.</p></div>';
   const q = Math.max(1, Math.round(num(d.qtd))), c = custoProduto(p), horas = c.horas * q, fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila');
-  // quando fica pronta: a previsão de sempre (com mais de uma impressora, na que fica livre primeiro: previsaoOrdemNova, em calc.js)
-  const frente = !!d.frente && naFila.length > 0, { fim } = previsaoOrdemNova(horas, frente), passa = !!d.prazo && dataLocal(new Date(fim)) > d.prazo;
-  const m = materialDaFila(), r = frente ? gastoSeIniciar({ id: '', produtoId: p.id, qtd: q }) : gastoNaFila(p, q, new Map(m.fil), new Map(m.ins));
+  // quando fica pronta: a previsão de sempre (com mais de uma impressora, na que fica livre primeiro: previsaoOrdemNova, em calc.js); com a fila
+  // pela data de entrega, no lugar da data dela (e o material conta só as ordens da frente)
+  const frente = !!d.frente && naFila.length > 0, prev = previsaoOrdemNova(horas, frente, d.prazo), fim = prev.fim, passa = !!d.prazo && dataLocal(new Date(fim)) > d.prazo;
+  const peloLugar = !frente && filaPelaEntrega() && prev.lugar <= naFila.length;
+  const m = materialDaFila(), r = frente ? gastoSeIniciar({ id: '', produtoId: p.id, qtd: q }) : peloLugar ? gastoNoLugar(p, q, prev.antes) : gastoNaFila(p, q, new Map(m.fil), new Map(m.ins));
+  const usa = frente ? 'o que imprime usa ' : peloLugar ? 'as da frente usam ' : 'a fila usa ';
   const linha = (nome, precisa, tem, usa, falta) => `<div class="op-mat${falta ? ' falta' : ''}"><span>${nome}</span><b>${precisa}</b><small>${tem}${usa ? ' · ' + usa : ''}</small>${falta ? `<em>falta ${falta}</em>` : `<i>${opSvg('ok')}</i>`}</div>`;
-  const fils = r.fils.map(x => (x.f ? linha(cor(x.f.cor) + esc(x.f.nome), gramas(x.g), 'tem ' + gramas(x.f.estoqueG), num(x.f.estoqueG) - x.tem > 0.4 ? (frente ? 'o que imprime usa ' : 'a fila usa ') + gramas(num(x.f.estoqueG) - x.tem) : '', x.falta ? gramas(x.falta) : '')
+  const fils = r.fils.map(x => (x.f ? linha(cor(x.f.cor) + esc(x.f.nome), gramas(x.g), 'tem ' + gramas(x.f.estoqueG), num(x.f.estoqueG) - x.tem > 0.4 ? usa + gramas(num(x.f.estoqueG) - x.tem) : '', x.falta ? gramas(x.falta) : '')
     : linha('<span class="muted">Filamento não encontrado</span>', gramas(x.g), 'confira o cadastro do produto', '', ''))).join('');
-  const ins = r.ins.map(x => linha(esc(x.i.nome), nf(x.q, 2) + ' ' + esc(x.i.unidade || 'un'), 'tem ' + nf(x.i.estoque, 2), num(x.i.estoque) - x.tem > 0.004 ? (frente ? 'o que imprime usa ' : 'a fila usa ') + nf(num(x.i.estoque) - x.tem, 2) : '', x.falta ? nf(x.falta, 2) + ' ' + esc(x.i.unidade || 'un') : '')).join('');
+  const ins = r.ins.map(x => linha(esc(x.i.nome), nf(x.q, 2) + ' ' + esc(x.i.unidade || 'un'), 'tem ' + nf(x.i.estoque, 2), num(x.i.estoque) - x.tem > 0.004 ? usa + nf(num(x.i.estoque) - x.tem, 2) : '', x.falta ? nf(x.falta, 2) + ' ' + esc(x.i.unidade || 'un') : '')).join('');
   const falta = r.fils.some(x => x.falta) || r.ins.some(x => x.falta);
+  const lugar = frente ? '1ª (a próxima)' : peloLugar ? (prev.lugar === 1 ? '1ª (a próxima, pela entrega)' : nf(prev.lugar) + 'ª (pela entrega)') : nf(naFila.length + 1) + 'ª';
   return `<div class="calc op-nova-calc"><div><span>Fica pronta</span><b class="${passa ? 'aviso' : ''}">${opQuandoHora(fim)}${passa ? ' · passa do prazo' : ''}</b></div>
-    <div><span>Tempo de impressão</span><b>${horasFmt(horas)}</b></div><div><span>Lugar na fila</span><b>${frente ? '1ª (a próxima)' : nf(naFila.length + 1) + 'ª'}</b></div>
+    <div><span>Tempo de impressão</span><b>${horasFmt(horas)}</b></div><div><span>Lugar na fila</span><b>${lugar}</b></div>
     ${fils || ins ? `<section class="op-mats">${fils}${ins}</section>` : ''}
     ${c.semFilamento ? '<p class="aviso txt-sm" style="margin:6px 0">Confira os filamentos no cadastro deste produto: o custo pode estar incompleto.</p>' : ''}
     <div><span>Custo por peça</span><b>${brl(c.custo)}</b></div><div class="tot"><span>Custo total</span><b>${brl(c.custo * q)}</b></div>
-    ${falta ? `<p class="neg txt-sm" style="margin-top:8px">Falta material para esta ordem${frente ? '' : ', contando a fila'}. Dá para salvar assim mesmo e repor antes de imprimir.</p>` : ''}
+    ${falta ? `<p class="neg txt-sm" style="margin-top:8px">Falta material para esta ordem${frente ? '' : peloLugar ? ', contando as da frente' : ', contando a fila'}. Dá para salvar assim mesmo e repor antes de imprimir.</p>` : ''}
     ${p.acabamento ? `<p class="hint" style="margin-top:8px">Este produto passa por acabamento${p.etapasAcabamento ? ` (${esc(p.etapasAcabamento)})` : ''}: quando a impressão terminar, a ordem vai para Em acabamento.</p>` : ''}</div>`;
 }
 /* Ordem igual a uma que acabou de entrar (aqui ou no outro aparelho): pergunta com botões grandes antes de criar outra. O

@@ -1236,23 +1236,123 @@ function comAprovarOrcamento(id) {
   render();
   toast(`Orçamento nº ${o.numero} aprovado.${lancou ? ' O sinal ficou em Contas a receber.' : ''}`);
 }
-/* Cria uma ordem de produção para cada item do catálogo e marca o orçamento, para não criar duas vezes. */
+/* Produzir o orçamento aprovado: uma ordem de produção para cada item do catálogo, e o orçamento fica marcado, para não criar duas vezes. A
+   janela mostra as ordens e pergunta "Entregar até" (os mesmos atalhos de data da Nova ordem e Sem data): esse dia vai no prazo de cada ordem
+   e, com a fila pela data de entrega, elas entram no lugar da data (a prévia e o aviso dizem onde). O prazo do orçamento é texto livre ("5 dias
+   úteis após a aprovação"): aparece como lembrete ao lado da pergunta e nenhuma data é tirada dele. Os códigos fixos (orçamento + item) fazem o
+   Produzir nos dois aparelhos ao mesmo tempo não criar as ordens em dobro. A janela fica aberta enquanto a pessoa escolhe a data: só é criado o
+   que ela mostra (os itens e a situação de quando abriu; se o outro aparelho mudou, nada entra e o aviso explica), e a marca do orçamento
+   confere a versão de quando a janela abriu, como as outras janelas (registro). */
+const comItensDoCatalogo = o => (o.itens || []).filter(i => byId('produtos', i.produtoId));
+/* O que a janela do Produzir mostra do orçamento: a situação e os itens do catálogo, com a quantidade de cada ordem. */
+const comChaveProduzir = o => comStatusOrc(o) + '|' + comItensDoCatalogo(o).map(i => i.produtoId + ':' + Math.max(1, Math.round(num(i.qtd)))).join(',');
+/* O dia como o aviso diz: "hoje", "amanhã", "em 09/12". */
+const comDiaTxt = iso => { const t = opDia(iso); return /^\d/.test(t) ? 'em ' + t : t; };
+/* As ordens deste orçamento já existem (o outro aparelho produziu antes, talvez com outra data de entrega): o aviso diz a data delas quando ela
+   não é a escolhida aqui, e onde mudar. '' quando as ordens do outro ainda não estão na tela (então vale o aviso de sempre). */
+function comJaProduzido(id, prazo) {
+  const ords = S.ordens.filter(x => x.orcamentoId === id);
+  if (!ords.length) return '';
+  const dias = [...new Set(ords.map(x => (EH_DATA.test(String(x.prazo || '')) ? String(x.prazo).slice(0, 10) : '')))];
+  const base = 'As ordens deste orçamento já foram criadas em outro aparelho';
+  if (dias.length === 1 && dias[0] === prazo) return base + '. Nada foi criado em dobro.';
+  const quando = dias.length > 1 ? 'com outras datas de entrega' : dias[0] ? 'com entrega ' + comDiaTxt(dias[0]) : 'sem data de entrega';
+  return `${base}, ${quando}. Nada foi criado em dobro: para mudar, edite as ordens na Produção.`;
+}
+let comProdSemData = false;
 function comProduzirOrcamento(id) {
   const o = byId('orcamentos', id);
   if (!o) return;
   if (o.ordensGeradas) { toast('As ordens deste orçamento já foram criadas.'); return; }
-  const itens = (o.itens || []).filter(i => byId('produtos', i.produtoId));
+  const itens = comItensDoCatalogo(o);
   if (!itens.length) { toast('Este orçamento não tem itens do catálogo para produzir.'); return; }
-  const resumo = itens.map(i => `• ${nf(Math.max(1, Math.round(num(i.qtd))))}× ${byId('produtos', i.produtoId).nome}`).join('\n');
-  if (!confirmar(`Criar as ordens de produção do orçamento nº ${o.numero}?\n\n${resumo}\n\nElas entram no fim da fila da impressora.`)) return;
-  const clienteId = byId('clientes', o.clienteId) ? o.clienteId : '';
-  // códigos fixos (orçamento + item): "Produzir" nos dois aparelhos ao mesmo tempo não cria as ordens em dobro
-  itens.forEach((i, n) => novaOrdem({ id: ('orc-' + o.id).slice(0, 58) + '-' + n, produtoId: i.produtoId, qtd: i.qtd, clienteId,
-    obs: 'Orçamento nº ' + o.numero, orcamentoId: o.id }));
-  o.ordensGeradas = true;
-  put('orcamentos', o);
-  toast((itens.length === 1 ? '1 ordem criada' : nf(itens.length) + ' ordens criadas') + ' na fila de produção.');
-  render();
+  const linhas = itens.map(i => `<li>${esc(nf(Math.max(1, Math.round(num(i.qtd)))))}× ${esc(byId('produtos', i.produtoId).nome)}</li>`).join('');
+  const lembrete = String(o.prazo ?? '').trim(), abertaEm = Date.now(), mostrado = comChaveProduzir(o);
+  comProdSemData = false;
+  openForm({
+    title: `Produzir o orçamento nº ${o.numero}`, saveLabel: itens.length === 1 ? 'Criar a ordem' : `Criar ${nf(itens.length)} ordens`,
+    registro: ['orcamentos', id],                     // o orçamento mudado em outro aparelho com a janela aberta: nada entra (a versão de quando abriu)
+    fields: [
+      { type: 'html', html: `<div class="com-prod"><div class="op-rot2">${itens.length === 1 ? 'Ordem de produção' : 'Ordens de produção'}</div><ul class="com-prod-itens">${linhas}</ul></div>` },
+      { k: 'prazo', label: 'Entregar até', type: 'date', full: true },
+      ...(lembrete ? [{ type: 'html', html: `<p class="hint com-prod-lembrete">Prazo combinado no orçamento: “${esc(lembrete.slice(0, 160))}”</p>` }] : []),
+    ],
+    vals: { prazo: '' },
+    change: el => { if (el.name === 'prazo') { comProdSemData = false; comProdPintar(); } },
+    // a prévia conta as ordens que a janela mostra (as de quando ela abriu)
+    preview: d => comPreviaProduzir(itens, d.prazo),
+    save: d => {
+      const atual = byId('orcamentos', id), prazo = EH_DATA.test(String(d.prazo || '')) ? String(d.prazo).slice(0, 10) : '';
+      if (!atual) { toast('Outro aparelho excluiu este orçamento enquanto a janela estava aberta. Nada foi criado.', 'bad'); return; }
+      if (atual.ordensGeradas) { toast(comJaProduzido(id, prazo) || 'As ordens deste orçamento já foram criadas em outro aparelho. Nada foi criado em dobro.', 'warn'); return; }
+      // só o que a janela mostrou: o outro aparelho mudou a situação ou os itens (ou excluiu um produto) com ela aberta
+      if (comChaveProduzir(atual) !== mostrado) {
+        const st = comStatusOrc(atual);
+        toast(st !== 'aprovado' ? `Outro aparelho mudou a situação do orçamento nº ${atual.numero} para ${comSituacaoOrc[st][0]} com a janela aberta. Nada foi criado.`
+          : `Outro aparelho mudou os itens do orçamento nº ${atual.numero} com a janela aberta. Nada foi criado: confira e produza de novo.`, 'bad');
+        return;
+      }
+      const its = comItensDoCatalogo(atual);
+      const clienteId = byId('clientes', atual.clienteId) ? atual.clienteId : '';
+      const marca = marcaDesfazer();
+      // códigos fixos (orçamento + item): "Produzir" nos dois aparelhos ao mesmo tempo não cria as ordens em dobro
+      const criadas = its.map((i, n) => novaOrdem({ id: ('orc-' + atual.id).slice(0, 58) + '-' + n, produtoId: i.produtoId, qtd: i.qtd, clienteId,
+        obs: 'Orçamento nº ' + atual.numero, orcamentoId: atual.id, prazo }));
+      atual.ordensGeradas = true;
+      put('orcamentos', atual);
+      // os dois aparelhos ao mesmo tempo: o banco fica com as ordens do outro (o código fixo), e o aviso diz a data de entrega que valeu
+      FILA.filter(g => g.n > marca).forEach(g => { g.explicar = () => { const t = comJaProduzido(id, prazo); if (!t) return false; toast(t, 'warn'); return true; }; });
+      toast(`${criadas.length === 1 ? '1 ordem criada' : nf(criadas.length) + ' ordens criadas'}: ${comOndeNaFila(criadas.map(x => x.id))}.`);
+    },
+  });
+  const form = FORM.form, pz = campoDoForm(form, 'prazo'), dono = pz && pz.closest('.grid > div');
+  form.classList.add('com-produzir');
+  if (dono) dono.insertAdjacentHTML('beforeend', `<div class="op-ganho" id="com-prod-prazos">${[['Hoje', 0], ['+3 dias', 3], ['+7 dias', 7], ['Sem data', -1]].map(([t, n]) => `<button type="button" class="op-chip" data-i="cp${n}" data-dias="${n}" onclick="comProdPrazo(this)">${t}</button>`).join('')}</div>`);
+  // a janela aberta pelo Enter (o botão Produzir apertado pelo teclado): o Enter seguido ou segurado não cria as ordens sem elas serem vistas
+  form.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.repeat || Date.now() - abertaEm < 500)) e.preventDefault(); });
+  manterCursorNoCampo(form);
+  comProdPintar();
+  FORM.sujo = false;
+}
+/* Os atalhos do "Entregar até" (o mesmo jeito da Nova ordem): o dia no campo, ou Sem data (o campo vazio). */
+function comProdPrazo(el) {
+  const n = Number(el.dataset.dias);
+  comProdSemData = n < 0;
+  setCampo('prazo', n < 0 ? '' : addDias(hoje(), n));
+  comProdPintar();
+}
+function comProdPintar() {
+  const form = FORM && FORM.form, c = form && campoDoForm(form, 'prazo');
+  if (!c) return;
+  $$('#com-prod-prazos .op-chip', form).forEach(b => { const n = Number(b.dataset.dias), on = n < 0 ? !c.value && comProdSemData : !!c.value && c.value === addDias(hoje(), n); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+}
+/* Onde as ordens novas entraram (ou entrariam) na fila: "entraram em 2º e 3º lugar na fila", "entrou no fim da fila"... */
+function comOndeNaFila(ids) {
+  const naFila = filaProducao().filter(x => x.o.status === 'fila'), pos = ids.map(i => naFila.findIndex(x => x.o.id === i)).filter(i => i >= 0).sort((a, b) => a - b);
+  const uma = ids.length === 1, verbo = uma ? 'entrou' : 'entraram';
+  if (!pos.length) return uma ? 'ela está na fila de produção' : 'elas estão na fila de produção';
+  if (pos[0] === naFila.length - pos.length) return `${verbo} no fim da fila`;
+  if (!pos[0] && uma) return 'entrou na frente da fila: é a próxima';
+  const ns = pos.map(i => (i + 1) + 'º');
+  return `${verbo} em ${ns.length > 1 ? ns.slice(0, -1).join(', ') + ' e ' + ns[ns.length - 1] : ns[0]} lugar na fila`;
+}
+/* A prévia da janela: o dia de entrega, quando as ordens ficam prontas pela fila (a mesma conta da Nova ordem, 24 horas por dia: previsaoOrdensNovas,
+   em calc.js), com "passa do prazo" quando o dia escolhido não dá tempo (ou já passou), e onde elas entram na fila (pela data, ou no fim). its: os
+   itens que a janela mostra. */
+function comPreviaProduzir(its, prazo) {
+  const dia = EH_DATA.test(String(prazo || '')) ? String(prazo).slice(0, 10) : '';
+  if (!its || !its.length) return '';
+  const um = its.length === 1, entra = um ? 'ela entra' : 'elas entram';
+  const prev = previsaoOrdensNovas(its.map(i => { const p = byId('produtos', i.produtoId); return num(p ? p.horas : 0) * Math.max(1, Math.round(num(i.qtd))); }), dia);
+  const passa = !!dia && dataLocal(new Date(prev.fim)) > dia;
+  let onde = (um ? 'Ela entra' : 'Elas entram') + ' no fim da fila da impressora.';
+  if (filaPelaEntrega() && dia) {
+    // o lugar da primeira delas, pela data (as outras vêm logo depois, na ordem dos itens)
+    const lugar = prev.lugar, naFila = filaProducao().filter(x => x.o.status === 'fila').length;
+    onde = `Pela data de entrega, ${entra} ${lugar > naFila ? 'no fim da fila' : lugar === 1 ? 'na frente da fila' : (um ? 'em ' : 'a partir do ') + lugar + 'º lugar na fila'}.`;
+  } else if (filaPelaEntrega()) onde = `Sem data, ${entra} no fim da fila.`;
+  return `<div class="calc com-prod-onde"><div><span>Entregar até</span><b>${dia ? esc(dataBR(dia)) : 'sem data'}</b></div>
+    <div><span>${um ? 'Fica pronta' : 'Ficam prontas'}</span><b class="${passa ? 'aviso' : ''}">${opQuandoHora(prev.fim)}${passa ? ' · passa do prazo' : ''}</b></div><p class="hint" style="margin:6px 0 0">${esc(onde)}</p></div>`;
 }
 /* O orçamento já virou venda? (vale enquanto existir algum pedido ligado a ele) */
 const comOrcVendido = o => S.vendas.some(v => v.orcamentoId === o.id);
