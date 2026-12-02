@@ -123,8 +123,9 @@ function comSituacaoPeca(p) {
   return { t: 'prod', p, id: p.id, nome: String(p.nome || ''), tem, minimo, nivel: tem < 0 || (minimo > 0 && tem <= 0) ? 'acabou' : minimo > 0 && tem < minimo ? 'acabando' : 'ok' };
 }
 function comPecasProntas() {
-  // entram as peças em estoque e os produtos com estoque mínimo (mesmo zerados: estão abaixo do mínimo)
-  const prontos = S.produtos.filter(p => num(p.estoque) !== 0 || num(p.estoqueMinimo) > 0);
+  // entram as peças em estoque e os produtos com estoque mínimo (mesmo zerados: estão abaixo do mínimo); a peça escrita de um pedido, só se
+  // sobrou pronta (o estoque dela fica negativo enquanto a ordem do pedido não termina)
+  const prontos = S.produtos.filter(p => (ehPecaEscrita(p) ? num(p.estoque) > 0 : num(p.estoque) !== 0 || num(p.estoqueMinimo) > 0));
   if (!prontos.length) {
     return `<div class="panel"><h2>Peças prontas</h2>${vazio('Nenhuma peça pronta. Conclua uma ordem na Produção.',
       '<a class="btn ghost" href="#producao">Ir para a Produção</a>')}</div>`;
@@ -139,7 +140,7 @@ function comPecasProntas() {
       : temFoto ? '<span style="width:40px;flex:none" aria-hidden="true"></span>' : '';
     const nivel = cadNivel(x.nivel, est, min, Math.max(min * 2, est, 1), `${opPl(est, 'peça pronta', 'peças prontas')}${min > 0 ? ', mínimo ' + nf(min) : ''}`);
     return `<tr ${cadTrCartao(x)} ${cadLinhaBusca('prod', p.nome + ' ' + (p.categoria || '') + ' ' + (p.sku || ''))}>
-      <td class="cad-c-nome"><div class="comfoto">${foto}<div><b>${esc(p.nome)}</b>${p.categoria ? `<small>${esc(p.categoria)}</small>` : ''}</div></div></td>
+      <td class="cad-c-nome"><div class="comfoto">${foto}<div><b>${esc(p.nome)}</b>${ehPecaEscrita(p) ? '<small>peça escrita que sobrou</small>' : p.categoria ? `<small>${esc(p.categoria)}</small>` : ''}</div></div></td>
       <td class="cad-c-est right num${est < 0 ? ' neg' : ''}">${cadNumEstoque('prod', p, nf(est))}${min > 0 ? nivel : ''}${est < 0 ? '<small>vendeu mais do que tinha</small>' : ''}</td>
       <td class="cad-c-sobra right num"><span class="cad-so-cel">${min > 0 ? nivel : ''}</span>${min > 0 ? `<span class="cad-min muted">mínimo </span>${nf(min)}` : '<span class="cad-so-pc">—</span>'}${abaixo ? ` <small class="cad-selo">${selo('Abaixo do mínimo', 'warn')}</small>` : ''}</td>
       <td class="cad-c-x right num" data-l="Valor a preço de custo">${est > 0 ? brl(custo) : '—'}</td>
@@ -153,6 +154,22 @@ function comPecasProntas() {
 }
 /* Produto abaixo do mínimo: abre a ordem de produção (o formulário mora em views-operacao.js). */
 function comProduzir(id) { if (typeof opNovaOrdem === 'function') opNovaOrdem(id); }
+/* A produção e a entrega do pedido, em selos (a coluna Situação da lista e os detalhes): como está a ordem dele (na fila, imprimindo, em
+   acabamento, pronta: situacaoProducao, em calc.js) e o dia de entrega ("Entrega amanhã", "Entrega 05/12"; passou do dia e a produção não
+   ficou pronta: "Entrega atrasada", em vermelho). O botão Entregue fica para depois. */
+const COM_PRODUCAO = { fila: ['Na fila', 'mute'], imprimindo: ['Imprimindo', 'info'], acabamento: ['Em acabamento', 'info'], pronta: ['Pronta', 'ok'] };
+function comSelosPedido(v) {
+  const sp = situacaoProducao(v), r = [];
+  if (sp.estado) r.push(selo(...COM_PRODUCAO[sp.estado]));
+  if (prazoDaFila({ prazo: v.entrega })) {
+    const pronta = comPedidoPronto(v, sp), atrasada = v.entrega < hoje() && !pronta;
+    r.push(selo((atrasada ? 'Entrega atrasada ' : 'Entrega ') + opDia(v.entrega), atrasada ? 'bad' : pronta ? 'mute' : 'info'));
+  }
+  return r;
+}
+/* As peças do pedido estão prontas: as ordens dele terminaram, ou ele não tem ordem nem nada para produzir (a venda do estoque). Só então a entrega
+   que passou não é "atrasada" (o botão Entregue fica para depois). */
+const comPedidoPronto = (v, sp = situacaoProducao(v)) => sp.estado === 'pronta' || (!sp.ordens.length && !pecasParaProduzir(v).length);
 /* Miolo do painel "Pedidos de <mês>": título, tabela com os pedidos mais recentes primeiro e a linha de totais. */
 function comVendasMes() {
   const mes = esc(nomeMesLongo(comMes));
@@ -167,16 +184,17 @@ function comVendasMes() {
     const receber = comAReceberPedido(v);
     receberMes += receber;
     const atrasado = receber > 0 && comContasLigadas(v).some(c => !c.pagoEm && situacaoConta(c) === 'vencida');
-    const situacao = [num(v.devolvido) > 0 ? selo('Devolução', 'warn') : '',
+    // a produção (como está a ordem do pedido) e a entrega primeiro; depois a devolução e o que falta receber
+    const situacao = [...comSelosPedido(v), num(v.devolvido) > 0 ? selo('Devolução', 'warn') : '',
       receber > 0 ? selo('A receber ' + brl(receber), atrasado ? 'bad' : 'info') : ''].filter(Boolean).join(' ');
-    const quem = nomeDaMarca(v.criadoPor, v.criadoEm), cli = byId('clientes', v.clienteId);
+    const quem = nomeDaMarca(v.criadoPor, v.criadoEm), cli = nomeClienteVenda(v);
     // no celular, um cartão por pedido: o que foi vendido e o total no alto; o número, a data, o canal, o cliente e o lucro embaixo
     return `<tr>
       <td class="num k-x">${num(v.numero) > 0 ? `<b>${esc(v.numero)}</b>` : '—'}</td>
       <td class="num k-x">${esc(dataBR(v.data))}</td>
-      <td class="k-t"${comColNome}>${esc(resumoItensVenda(v))}<small>${comPlural(v.qtd, 'peça', 'peças')}${v.obs ? ' · ' + esc(v.obs) : ''}${quem ? ' · por ' + esc(quem) : ''}</small><small class="k-cel">${num(v.numero) > 0 ? 'nº ' + esc(v.numero) + ' · ' : ''}${esc(dataBR(v.data))} · ${esc(v.canalNome || 'Sem canal')}${cli ? ' · ' + esc(cli.nome) : ''}</small></td>
+      <td class="k-t"${comColNome}>${esc(resumoItensVenda(v))}<small>${comPlural(v.qtd, 'peça', 'peças')}${v.obs ? ' · ' + esc(v.obs) : ''}${quem ? ' · por ' + esc(quem) : ''}</small><small class="k-cel">${num(v.numero) > 0 ? 'nº ' + esc(v.numero) + ' · ' : ''}${esc(dataBR(v.data))} · ${esc(v.canalNome || 'Sem canal')}${cli ? ' · ' + esc(cli) : ''}</small></td>
       <td class="k-x">${esc(v.canalNome || 'Sem canal')}</td>
-      <td class="k-x">${nomeDe('clientes', v.clienteId)}</td>
+      <td class="k-x">${cli ? esc(cli) : '—'}</td>
       <td class="right num k-v">${brl(v.bruto)}</td>
       <td class="right num k-x">${brl(v.taxa)}</td>
       <td class="right num k-x">${brl(v.frete)}</td>
@@ -203,7 +221,6 @@ function comPrecoDoCanal(produtoId, canalId) {
   const p = byId('produtos', produtoId), preco = p ? num((p.precos || {})[canalId]) : 0;
   return preco > 0 ? preco : '';
 }
-const comItemPedido = i => ({ produtoId: i.produtoId, qtd: i.qtd, precoUnit: i.precoUnit });
 /* Produtos sem peças prontas suficientes para os itens (o mesmo produto em duas linhas soma): [{ p, qtd, estoque }] */
 function comFaltasEstoque(itens) {
   const m = new Map();
@@ -227,30 +244,41 @@ function comDicasPreco(itens, canal) {
   return dicas;
 }
 /* ---------- Vender: escolher o produto num toque (o botão do Painel, a barra de baixo do celular e o Buscar ou fazer) ----------
-   Os produtos com peça pronta primeiro e, entre eles, os mais usados nos últimos 60 dias (ordens e pedidos). Um toque abre a venda de
-   sempre (comNovaVenda) com aquele produto, já no último canal usado neste aparelho; "Pedido com vários itens" abre a venda vazia.
-   O Enter logo depois de a janela abrir (menos de 0,5 s, como na pergunta) não escolhe nada: quem leu aperta de novo. */
+   Os produtos com peça pronta primeiro e, entre eles, os mais usados nos últimos 60 dias (ordens e pedidos); as peças escritas que sobraram
+   prontas também ("peça escrita"). Um toque abre a venda de sempre (comNovaVenda) com aquele produto, já no último canal usado neste aparelho;
+   "Pedido com vários itens" abre a venda vazia. O nome escrito que não está na lista vira o botão 'Vender “…”' (peça escrita): a venda abre com
+   o produto escrito, para pôr o preço e a entrega. O Enter logo depois de a janela abrir (menos de 0,5 s, como na pergunta) não escolhe nada:
+   quem leu aperta de novo. */
 function comUsoRecente() {
-  const m = new Map(), lim = addDias(hoje(), -60), mais = id => m.set(id, (m.get(id) || 0) + 1);
-  S.ordens.forEach(o => { if (String(o.data || '') >= lim) mais(o.produtoId); });
-  S.vendas.forEach(v => { if (String(v.data || '') >= lim) itensVenda(v).forEach(i => mais(i.produtoId)); });
-  return m;
+  return memo('uso-recente', () => {
+    const m = new Map(), lim = addDias(hoje(), -60), mais = id => m.set(id, (m.get(id) || 0) + 1);
+    S.ordens.forEach(o => { if (String(o.data || '') >= lim) mais(o.produtoId); });
+    S.vendas.forEach(v => { if (String(v.data || '') >= lim) itensVenda(v).forEach(i => mais(i.produtoId)); });
+    return m;
+  });
 }
 function comVender() {
-  if (!S.produtos.length) return comNovaVenda();
+  const prontas = pecasEscritasProntas();
+  if (!produtosDoCatalogo().length && !prontas.length) return comNovaVenda();
   const uso = comUsoRecente(), aberta = Date.now();
-  const lista = comPorNome(S.produtos).sort((a, b) => ((num(b.estoque) > 0) - (num(a.estoque) > 0)) || (uso.get(b.id) || 0) - (uso.get(a.id) || 0));
-  abrirModal(`<div class="ini-q">${icone('lupa')}<input id="comVq" type="search" autocomplete="off" enterkeyhint="go" placeholder="Procurar" aria-label="Procurar o produto"></div>
-    <div class="com-escolha">${lista.map(p => `<button type="button" class="com-item" data-id="${esc(p.id)}" data-b="${esc(iniNorm(p.nome + ' ' + (p.categoria || '') + ' ' + (p.sku || '')))}" onclick="comEscolhido(this.dataset.id)">${iniMiniatura(p)}<span class="com-item-t"><b>${esc(p.nome)}</b><small>${num(p.estoque) > 0 ? `<b>${nf(p.estoque)}</b> em estoque` : '<span class="muted">sem estoque</span>'}</small></span></button>`).join('')}</div>
-    <p class="empty" id="comVvazio" hidden>Nada com esse nome.</p>
+  const lista = [...comPorNome(produtosDoCatalogo()), ...comPorNome(prontas)].sort((a, b) => ((num(b.estoque) > 0) - (num(a.estoque) > 0)) || (uso.get(b.id) || 0) - (uso.get(a.id) || 0));
+  const quanto = p => (ehPecaEscrita(p) ? `<b>${nf(p.estoque)}</b> ${num(p.estoque) === 1 ? 'pronta' : 'prontas'} · peça escrita` : num(p.estoque) > 0 ? `<b>${nf(p.estoque)}</b> em estoque` : '<span class="muted">sem estoque</span>');
+  abrirModal(`<div class="ini-q">${icone('lupa')}<input id="comVq" type="search" autocomplete="off" enterkeyhint="go" placeholder="Procurar ou escrever o produto" aria-label="Procurar ou escrever o produto"></div>
+    <div class="com-escolha">${lista.map(p => `<button type="button" class="com-item" data-id="${esc(p.id)}" data-k="${esc(chaveNome(p.nome))}" data-b="${esc(iniNorm(p.nome + ' ' + (p.categoria || '') + ' ' + (p.sku || '')))}" onclick="comEscolhido(this.dataset.id)">${iniMiniatura(p)}<span class="com-item-t"><b>${esc(p.nome)}</b><small>${quanto(p)}</small></span></button>`).join('')}
+      <button type="button" class="com-escrito" id="comVescrito" hidden onclick="comVenderEscrito()"><span class="com-item-t"><b id="comVnome"></b><small>peça escrita: depois o preço e a entrega</small></span></button></div>
+    <p class="empty" id="comVvazio" hidden>Nada com esse nome no catálogo.</p>
     <div class="actions"><button type="button" class="btn ghost" onclick="comVenderVarios()">Pedido com vários itens</button></div>`, { title: 'Vender: o que saiu?', wide: true });
   $('#modal .caixa').classList.add('com-vender');
   const q = $('#comVq');
   q.oninput = () => {
-    const ts = iniPalavras(q.value);
-    let n = 0;
-    $$('#modal .com-item').forEach(b => { const ok = ts.every(t => iniFormas(t).some(f => b.dataset.b.includes(f))); b.hidden = !ok; if (ok) n++; });   // "gnomos" acha o Gnomo
-    $('#comVvazio').hidden = n > 0;
+    const ts = iniPalavras(q.value), k = chaveNome(q.value);
+    let n = 0, igual = false;
+    $$('#modal .com-item').forEach(b => { const ok = ts.every(t => iniFormas(t).some(f => b.dataset.b.includes(f))); b.hidden = !ok; if (ok) n++; if (ok && b.dataset.k === k) igual = true; });   // "gnomos" acha o Gnomo
+    // o nome escrito que não é o de nenhum da lista: vender como peça escrita
+    const esc2 = $('#comVescrito');
+    esc2.hidden = !k || igual;
+    if (k) $('#comVnome').textContent = `Vender “${q.value.trim().replace(/\s+/g, ' ').slice(0, 80)}”`;
+    $('#comVvazio').hidden = n > 0 || !k;
   };
   q.onkeydown = e => {
     if (e.key !== 'Enter') return;
@@ -258,55 +286,86 @@ function comVender() {
     if (e.repeat || Date.now() - aberta < 500) return;
     const b = $$('#modal .com-item').find(x => !x.hidden);
     if (b) comEscolhido(b.dataset.id);
+    else if (!$('#comVescrito').hidden) comVenderEscrito();
   };
   hidratarImagens($('#modal'));
   focarBusca(q);                    // aberta pelo teclado ou pelo mouse: o cursor no campo (com o dedo, não: base.js)
 }
 function comEscolhido(id) { if (!byId('produtos', id)) return; fecharModal(); comNovaVenda(id); }
 function comVenderVarios() { fecharModal(); comNovaVenda(); }
+/* 'Vender “…”': a venda abre com o produto escrito (peça escrita), para pôr o preço e a entrega. */
+function comVenderEscrito() {
+  const q = $('#comVq'), nome = q ? q.value.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+  if (!nome) return;
+  fecharModal();
+  comNovaVenda(undefined, undefined, { nome });
+}
 /* O último canal de venda usado neste aparelho: a segunda venda do dia na Shopee já abre na Shopee. Sem armazenamento (ou se o canal
    foi excluído), vale o primeiro canal, como sempre foi. */
 const comCanalLembrado = () => { try { return localStorage.getItem('nexos-canal') || ''; } catch (e) { return ''; } };
 const comLembrarCanal = id => { try { if (id) localStorage.setItem('nexos-canal', id); } catch (e) { /* sem armazenamento: vale o primeiro canal */ } };
-/* Formulário de pedido (um ou mais produtos). produtoId (opcional) já deixa o produto escolhido na primeira linha; qtd (opcional), a
-   quantidade dele ("vender gnomo 2", no Buscar ou fazer). O canal começa no último usado neste aparelho. */
-function comNovaVenda(produtoId, qtd) {
-  if (!S.produtos.length) {
-    toast('Cadastre um produto antes de registrar um pedido.');
-    ir('produtos');
-    return;
-  }
-  const produtos = comPorNome(S.produtos);
-  const prodIni = byId('produtos', produtoId) ? produtoId : produtos.length === 1 ? produtos[0].id : '';
-  if (prodIni && typeof cadFicaNoLugar === 'function') cadFicaNoLugar('prod', prodIni);   // nas peças prontas, a linha fica no lugar depois de vender
+/* ---------- Novo pedido: Cliente, Itens (o produto escrito, Qtd, Preço) e Entregar até (versão 27) ----------
+   Na ordem do dono. Cliente: escrever o nome; o nome de um cadastrado (sem diferença de acento, maiúsculas ou espaços) liga o pedido a ele, e
+   os cadastrados com o nome escrito aparecem em botões embaixo do campo; o cliente novo fica só no pedido (vendas.clienteNome). Itens: o
+   produto é escrito, e o sistema reconhece (produtoPeloNome, em calc.js): o nome de um produto do catálogo usa o produto, com o estoque, o preço
+   no canal e o custo dele; nome novo é uma peça escrita, que vai para a impressora (vira um produto escondido e uma ordem na fila) ou, marcada
+   "Não vai para a impressora" (modelagem, frete, serviço), fica só no pedido, sem ordem e sem estoque, como o item avulso de sempre. As
+   sugestões ficam em botões embaixo da linha, com a mesma busca do Vender (e não na lista do navegador, que muda de celular para celular). A
+   peça escrita pode marcar Acabamento (com as etapas: a ordem vai para Em acabamento antes de ficar pronta) e abrir a calculadora da peça (o
+   tempo, o filamento e o arquivo do fatiador), com o preço sugerido pelo canal do pedido; sem a conta, o custo dela fica "a lançar". Na linha
+   ficam escondidos o produto reconhecido, a conta da calculadora, o acabamento e "não vai para a impressora". Entregar até: um dia do
+   calendário, com os atalhos de sempre (Hoje, +3 dias, +7 dias e Sem data); vai no prazo das ordens do pedido. No celular, Data, Canal, Frete,
+   Pagamento e Observação ficam em "Mais detalhes", fechado (com o canal, a data e o pagamento no título): a venda de peça pronta continua com
+   3 toques (Venda, o produto, Salvar). A prévia diz de cada linha se é do catálogo (e quantas há) ou peça escrita, e o que vai para a fila,
+   com o lugar e quando fica pronto. Salvar grava num grupo só: as peças escritas, o pedido (registrarVenda, com a entrega e o cliente escrito)
+   e as ordens, com código fixo ('pv-<pedido>-<n>') e a ligação com o pedido (ordens.vendaId); o produto do catálogo sem peça pronta suficiente
+   pergunta "Produzir as que faltam" / "Registrar sem produzir"; o pedido com peça para fazer e sem data lembra uma vez que ela vai para o fim
+   da fila. O Desfazer desfaz o pedido e as ordens dele. produtoId (opcional) já deixa o produto escolhido na primeira linha; qtd (opcional),
+   a quantidade dele ("vender gnomo 2", no Buscar ou fazer); opc.nome, o produto escrito (o 'Vender “…”' do Vender); opc.clienteId, o cliente
+   (o Vender de um cliente no Buscar ou fazer). O canal começa no último usado neste aparelho. */
+let comPv = null;                // o Novo pedido aberto: { resp (as respostas das perguntas do salvar: pedido igual, sem preço, produzir, sem data) }
+function comNovaVenda(produtoId, qtd, opc = {}) {
+  const cat = produtosDoCatalogo(), pDado = byId('produtos', produtoId) || null;
+  // com um produto só no catálogo (e nada escrito), ele já vem escolhido, como sempre
+  const prodIni = pDado || (!opc.nome && cat.length === 1 && !pecasEscritasProntas().length ? cat[0] : null);
+  if (prodIni && typeof cadFicaNoLugar === 'function') cadFicaNoLugar('prod', prodIni.id);   // nas peças prontas, a linha fica no lugar depois de vender
   const lembrado = comCanalLembrado(), canalIni = byId('canais', lembrado) ? lembrado : S.canais.length ? S.canais[0].id : '', canalObj = byId('canais', canalIni);
-  const qtdIni = Math.max(1, Math.round(num(qtd)) || 1);
+  const qtdIni = Math.max(1, Math.round(num(qtd)) || 1), cliIni = byId('clientes', opc.clienteId) || null;
+  const nomeIni = prodIni ? prodIni.nome : String(opc.nome || '').trim().replace(/\s+/g, ' ').slice(0, 120);
   let freteDigitado = false;                                   // frete que a pessoa preencheu à mão não muda sozinho
-  let registrarMesmoIgual = false;                             // a pessoa já respondeu que é outro pedido, igual
+  const P = comPv = { resp: {} };
   openForm({
     title: 'Novo pedido',
     wide: true,
+    pedido: true,               // a calculadora da peça (comCalcularPeca) abre por cima desta janela, com o preço pelo canal do pedido
     fields: [
-      { k: 'data', label: 'Data', type: 'date', req: true },
-      { k: 'canalId', label: 'Canal de venda', type: 'select',
-        options: S.canais.length ? S.canais.map(c => [c.id, c.nome]) : [['', 'Sem canal']] },
-      { k: 'clienteId', label: 'Cliente', type: 'select', full: true,
-        options: [['', '— sem cliente —'], ...comPorNome(S.clientes).map(c => [c.id, c.nome])] },
+      { k: 'clienteNome', label: 'Cliente', full: true, ph: 'Escreva o nome (ou deixe vazio)' },
+      { k: 'clienteId', type: 'hidden' },
       { k: 'itens', label: 'Itens do pedido', type: 'rows', min: 1, add: '+ Item', novo: () => ({ qtd: 1 }),
-        hint: 'O preço vem do cadastro do produto no canal escolhido. Mude se neste pedido foi diferente.',
+        hint: 'Escreva o produto. O nome de um produto do catálogo usa o estoque e o preço dele; nome novo vira uma peça sob encomenda deste pedido.',
         cols: [
-          { k: 'produtoId', label: 'Produto', type: 'select', w: '2fr',
-            options: [['', '— escolha o produto —'], ...produtos.map(p => [p.id, `${p.nome} (${nf(p.estoque)} em estoque)`])] },
+          { k: 'produtoNome', label: 'Produto', w: '2fr', ph: 'Escreva o produto' },
           { k: 'qtd', label: 'Qtd', type: 'number', step: 1, min: 1, w: '.6fr' },
           { k: 'precoUnit', label: 'Preço un. (R$)', type: 'number', w: '.9fr' },
-        ] },
+          { k: 'produtoId', type: 'hidden' },                   // o produto reconhecido (do catálogo, ou a peça escrita que sobrou)
+          { k: 'conta', type: 'hidden' },                       // a conta da calculadora (texto JSON; vazio sem ela)
+          { k: 'acab', type: 'hidden' },                        // '1': a peça escrita passa por acabamento
+          { k: 'etapas', type: 'hidden' },                      // as etapas do acabamento
+          { k: 'fora', type: 'hidden' },                        // '1': não vai para a impressora (fica só no pedido)
+        ],
+        extra: comPvFaixa },
+      { k: 'entrega', label: 'Entregar até', type: 'date' },
+      { k: 'canalId', label: 'Canal de venda', type: 'select',
+        options: S.canais.length ? S.canais.map(c => [c.id, c.nome]) : [['', 'Sem canal']] },
+      { k: 'data', label: 'Data', type: 'date', req: true },
       { k: 'frete', label: 'Frete pago pela Nexos neste pedido (R$)', type: 'number', hint: 'Já vem com o frete do canal. Mude se neste pedido foi diferente.' },
       { k: 'pagamento', label: 'Pagamento', type: 'select', options: [['recebido', 'Já recebido'], ['receber', 'A receber']] },
       { k: 'vencimento', label: 'Vencimento (quando o cliente vai pagar)', type: 'date', hint: 'O valor fica em Contas a receber até você marcar como recebido.' },
       { k: 'obs', label: 'Observação', type: 'textarea', rows: 2 },
     ],
     vals: {
-      data: hoje(), canalId: canalIni, clienteId: '', itens: [{ produtoId: prodIni, qtd: qtdIni, precoUnit: comPrecoDoCanal(prodIni, canalIni) }],
+      clienteNome: cliIni ? cliIni.nome : '', clienteId: cliIni ? cliIni.id : '', entrega: '', data: hoje(), canalId: canalIni,
+      itens: [{ produtoNome: nomeIni, produtoId: prodIni ? prodIni.id : '', qtd: qtdIni, precoUnit: prodIni ? comPrecoDoCanal(prodIni.id, canalIni) : '' }],
       frete: canalObj ? num(canalObj.frete) : 0, pagamento: 'recebido', vencimento: addDias(hoje(), 7), obs: '',
     },
     change(el, form) {
@@ -315,20 +374,19 @@ function comNovaVenda(produtoId, qtd) {
         if (el.value.trim()) el.dataset.digitado = '1'; else delete el.dataset.digitado;
         return;
       }
-      if (col === 'produtoId') {                               // produto escolhido: preço dele no canal e quantidade 1
-        const linha = el.closest('.row');
-        if (!linha) return;
-        const preco = $('[data-col="precoUnit"]', linha), qtd = $('[data-col="qtd"]', linha);
-        preco.value = paraCampo(comPrecoDoCanal(el.value, form.elements.canalId.value));
-        delete preco.dataset.digitado;
-        validarNumero(preco);
-        if (!(numTexto(qtd.value) >= 1)) { qtd.value = '1'; validarNumero(qtd); }
+      if (col === 'produtoNome') { const linha = el.closest('.row'); if (linha) comPvLinhaMudou(linha, form); return; }
+      if (el.dataset && el.dataset.faixa === 'etapas') {       // as etapas do acabamento (na faixa da linha) vão para a coluna escondida
+        const linha = el.closest('.row'), h = linha && $('[data-col="etapas"]', linha);
+        if (h) h.value = el.value.trim().slice(0, 120);
         return;
       }
+      if (el.name === 'clienteNome') { comPvClienteMudou(form); return; }
+      if (el.name === 'entrega') { form.dataset.semData = ''; comPintarAtalhos(form); return; }
       if (el.name === 'frete') { freteDigitado = el.value.trim() !== ''; return; }
-      if (el.name === 'pagamento') { comMostrarVencimento(form, 'pagamento'); return; }
+      if (el.name === 'pagamento') { comMostrarVencimento(form, 'pagamento'); comPvResumo(form); return; }
+      if (el.name === 'data') { comPvResumo(form); return; }
       if (el.name !== 'canalId') return;
-      // canal trocado: refaz o preço das linhas que a pessoa não digitou e o frete, se ela não mudou
+      // canal trocado: refaz o preço das linhas reconhecidas que a pessoa não digitou e o frete, se ela não mudou
       $$('[data-rows="itens"] .row', form).forEach(linha => {
         const preco = $('[data-col="precoUnit"]', linha), prod = $('[data-col="produtoId"]', linha);
         if (!preco || !prod || !prod.value || preco.dataset.digitado) return;
@@ -340,57 +398,296 @@ function comNovaVenda(produtoId, qtd) {
         form.elements.frete.value = paraCampo(c ? num(c.frete) : 0);
         validarNumero(form.elements.frete);
       }
+      comPvResumo(form);
     },
     preview(d) {
-      const linhas = (d.itens || []).filter(i => byId('produtos', i.produtoId));
-      if (!linhas.length) return '<div class="calc"><div><span>Escolha o produto para ver o resultado do pedido.</span></div></div>';
-      const canal = byId('canais', d.canalId) || comSemCanal, regra = comRegraCanal(canal);
+      const its = comPvItens(d);
+      if (!its.length) return '<div class="calc"><div><span>Escreva o produto para ver o resultado do pedido.</span></div></div>';
+      const canal = byId('canais', d.canalId) || comSemCanal, regra = comRegraCanal(canal), faltas = comPvFaltas(its), entrega = prazoDaFila({ prazo: d.entrega });
       // a conta vem de simularVenda (calc.js), a mesma que registrarVenda grava
-      const s = simularVenda({ canalId: canal.id, frete: d.frete, itens: linhas.map(comItemPedido) });
+      const s = simularVenda({ canalId: canal.id, frete: d.frete, itens: its.map(i => comPvParaVenda(i)) });
       const avisos = [];
-      if (linhas.some(i => !Number.isInteger(i.qtd) || i.qtd < 1)) avisos.push('Confira as quantidades: use números inteiros, a partir de 1.');
-      comFaltasEstoque(linhas).forEach(f => avisos.push(`${esc(f.p.nome)}: há ${nf(f.estoque)} em estoque e o pedido tem ${nf(f.qtd)}. O estoque vai ficar negativo.`));
-      const receber = d.pagamento === 'receber' && s.bruto > 0;
+      if (its.some(i => !i.nome)) avisos.push('Escreva o produto de cada item com preço.');
+      if (its.some(i => !Number.isInteger(i.qtd) || i.qtd < 1)) avisos.push('Confira as quantidades: use números inteiros, a partir de 1.');
+      const receber = d.pagamento === 'receber' && s.bruto > 0, aLancar = its.some(i => i.escrita && !i.conta);
       return `<div class="calc">
-        ${s.itens.map(i => comLinha(`${nf(i.qtd)}× ${esc(i.produtoNome)} · ${i.precoUnit > 0 ? brl(i.precoUnit) + ' cada' : '<span class="aviso">sem preço</span>'}`, brl(i.bruto))).join('')}
+        ${s.itens.map((x, n) => comLinha(`${nf(x.qtd)}× ${esc(its[n].nome || 'Item sem nome')} · ${x.precoUnit > 0 ? brl(x.precoUnit) + ' cada' : '<span class="aviso">sem preço</span>'}<small class="com-pv-st">${esc(comPvSituacao(its[n], faltas))}</small>`, brl(x.bruto))).join('')}
         ${comLinha('Total do pedido', brl(s.bruto), '', true)}
         ${comLinha('Taxa do canal' + (regra ? ` (${regra})` : ''), comMenos(s.taxa))}
         ${comLinha('Frete', comMenos(s.frete))}
         ${comLinha(`Imposto (${pct(S.config.imposto)})`, comMenos(s.imposto))}
-        ${comLinha('Custo das peças', comMenos(s.custo))}
+        ${comLinha(aLancar ? 'Custo das peças (sem o da peça escrita, a lançar)' : 'Custo das peças', comMenos(s.custo))}
         ${comLinha(`Lucro (margem ${pct(s.margem)})`, brl(s.lucro), comSinal(s.lucro), true)}
         ${receber ? comLinha('Fica em Contas a receber', `${brl(s.bruto)} · ${d.vencimento ? 'vence ' + esc(dataBR(d.vencimento)) : 'sem vencimento'}`, 'aviso') : ''}
-      </div>${avisos.map(comAviso).join('')}${comDicasPreco(s.itens, canal).map(t => `<p class="hint">${t}</p>`).join('')}`;
+      </div>${comPvFilaHTML(its, faltas, entrega)}${avisos.map(comAviso).join('')}${comDicasPreco(s.itens, canal).map(t => `<p class="hint">${t}</p>`).join('')}`;
     },
-    save(d) {
-      const linhas = (d.itens || []).filter(i => i.produtoId || i.precoUnit > 0);     // linha sem produto e sem preço não conta
-      if (linhas.some(i => !byId('produtos', i.produtoId))) { toast('Escolha o produto de cada item (ou tire a linha vazia no ✕).', 'bad'); return false; }
-      if (!linhas.length) { toast('Inclua pelo menos um item com produto e preço.', 'bad'); return false; }
-      if (linhas.some(i => !Number.isInteger(i.qtd) || i.qtd < 1)) { toast('A quantidade de cada item precisa ser um número inteiro, a partir de 1.', 'bad'); return false; }
-      if (!linhas.some(i => i.precoUnit > 0)) { toast('Informe o preço por unidade dos itens.', 'bad'); return false; }
+    save(d, form) {
+      const its = comPvItens(d), R = P.resp;
+      if (its.some(i => !i.nome)) { toast('Escreva o produto de cada item (ou tire a linha vazia no ✕).', 'bad'); return false; }
+      if (!its.length) { toast('Inclua pelo menos um item com produto e preço.', 'bad'); return false; }
+      if (its.some(i => !Number.isInteger(i.qtd) || i.qtd < 1)) { toast('A quantidade de cada item precisa ser um número inteiro, a partir de 1.', 'bad'); return false; }
+      if (!its.some(i => i.precoUnit > 0)) { toast('Informe o preço por unidade dos itens.', 'bad'); return false; }
       if (d.pagamento === 'receber' && !d.vencimento) { toast('Informe quando o cliente vai pagar (vencimento).', 'bad'); return false; }
-      // nada em dobro: pedido igual a um que acabou de entrar (aqui ou no outro aparelho) pergunta antes. Só com cliente: a venda
-      // sem cliente (a da feira, em que a mesma peça sai várias vezes seguidas) entra direto, sem pergunta (escolha do dono, 27/11).
-      const cli = byId('clientes', d.clienteId);
-      const igual = registrarMesmoIgual || !cli ? null : pedidoIgualRecente({ clienteId: cli.id, itens: linhas });
-      registrarMesmoIgual = false;
-      if (igual) { comPerguntarIgual(igual, () => { registrarMesmoIgual = true; FORM.form.requestSubmit(); }); return false; }
-      const semPreco = [...new Set(linhas.filter(i => !(i.precoUnit > 0)).map(i => byId('produtos', i.produtoId).nome))];
-      if (semPreco.length && !confirmar(`Sem preço: ${semPreco.join(', ')}.\n\n${semPreco.length === 1 ? 'Esse item entra' : 'Esses itens entram'} de graça no pedido. Registrar mesmo assim?`)) return false;
-      const faltas = comFaltasEstoque(linhas);
-      if (faltas.length && !confirmar(`Estoque insuficiente:\n${faltas.map(f => `• ${f.p.nome}: há ${nf(f.estoque)} em estoque e o pedido tem ${nf(f.qtd)}`).join('\n')}\n\nRegistrar mesmo assim? O estoque vai ficar negativo.`)) return false;
-      const v = registrarVenda({ data: d.data, canalId: d.canalId, frete: d.frete, clienteId: cli ? cli.id : '', obs: d.obs, itens: linhas.map(comItemPedido) });
+      // o cliente: o escolhido, ou o cadastrado com o nome escrito; senão o nome fica só no pedido
+      const cli = byId('clientes', d.clienteId) || clientePeloNome(d.clienteNome), clienteNome = cli ? '' : String(d.clienteNome || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+      const nomeCli = cli ? cli.nome : clienteNome, entrega = prazoDaFila({ prazo: d.entrega });
+      // nada em dobro: pedido igual a um que acabou de entrar (aqui ou no outro aparelho) pergunta antes. Só com cliente (o cadastrado ou o nome
+      // escrito): a venda sem cliente (a da feira, em que a mesma peça sai várias vezes seguidas) entra direto, sem pergunta (escolha do dono, 27/11)
+      const igual = R.igual || !nomeCli ? null : pedidoIgualRecente({ clienteId: cli ? cli.id : '', clienteNome, itens: its.map(i => ({ produtoId: i.p ? i.p.id : '', produtoNome: i.nome, qtd: i.qtd })) });
+      if (igual) { comPerguntarIgual(igual, () => { R.igual = true; if (FORM) FORM.form.requestSubmit(); }); return false; }
+      const semPreco = [...new Set(its.filter(i => !(i.precoUnit > 0)).map(i => i.nome))];
+      if (semPreco.length && !R.semPreco) {
+        if (!confirmar(`Sem preço: ${semPreco.join(', ')}.\n\n${semPreco.length === 1 ? 'Esse item entra' : 'Esses itens entram'} de graça no pedido. Registrar mesmo assim?`)) return false;
+        R.semPreco = true;
+      }
+      // o produto do catálogo sem peça pronta suficiente: produzir as que faltam (as ordens nascem com o pedido) ou registrar sem produzir
+      const faltas = comPvFaltas(its);
+      if (faltas.length && R.produzir === undefined) { comPvPerguntarFaltas(faltas, P); return false; }
+      const produzir = faltas.length > 0 && R.produzir === true;
+      // a peça para fazer sem data vai para o fim da fila: o salvar lembra uma vez (o atalho "Sem data" já responde)
+      if ((its.some(i => i.escrita) || produzir) && !entrega && form.dataset.semData !== '1' && !R.semData && filaPelaEntrega()) { comPvLembrarData(P); return false; }
+      // tudo num grupo só: as peças escritas, o pedido, as ordens e a conta a receber
+      const marca = marcaDesfazer(), id = uid(), criadas = [], ordens = [], clienteId = cli ? cli.id : '';
+      const itensV = its.map(i => {
+        if (!i.escrita) return comPvParaVenda(i);
+        const peca = put('produtos', pecaEscrita(codigoDoPedido('pe-', id, i.k), i.nome, i.conta, { acabamento: i.acab, etapas: i.etapas }));
+        criadas.push(peca.id);
+        return comPvParaVenda(i, peca.id);
+      });
+      const v = registrarVenda({ id, data: d.data, canalId: d.canalId, frete: d.frete, clienteId, clienteNome, entrega, obs: d.obs, itens: itensV });
+      let n = 0;
+      itensV.forEach((x, j) => { if (its[j].escrita) ordens.push(novaOrdem({ id: codigoDoPedido('pv-', v.id, n++), produtoId: x.produtoId, qtd: x.qtd, prazo: entrega, clienteId, vendaId: v.id }).id); });
+      if (produzir) faltas.forEach(f => ordens.push(novaOrdem({ id: codigoDoPedido('pv-', v.id, n++), produtoId: f.p.id, qtd: f.falta, prazo: entrega, clienteId, vendaId: v.id }).id));
       comLembrarCanal(d.canalId);                              // a próxima venda deste aparelho já abre neste canal
       const receber = d.pagamento === 'receber' && num(v.bruto) > 0;
       if (receber) {
-        criarConta({ tipo: 'receber', descricao: `Pedido nº ${v.numero}${cli ? ' — ' + cli.nome : ''}`, valor: v.bruto, vencimento: d.vencimento,
-          clienteId: cli ? cli.id : '', origem: 'venda', origemId: v.id, parte: 'saldo' });
+        criarConta({ tipo: 'receber', descricao: `Pedido nº ${v.numero}${nomeCli ? ' — ' + nomeCli : ''}`, valor: v.bruto, vencimento: d.vencimento,
+          clienteId, origem: 'venda', origemId: v.id, parte: 'saldo' });
       }
       comIrParaMes(d.data);                                    // a tela de vendas abre no mês deste pedido
-      toast(`Pedido nº ${v.numero} registrado.${receber ? ` ${brl(v.bruto)} ficou em Contas a receber.` : ''}`);
+      avisoDesfazer(`Pedido nº ${v.numero} registrado.${ordens.length ? ' ' + comPvOndeTxt(ordens) : ''}${receber ? ` ${brl(v.bruto)} ficou em Contas a receber.` : ''}`, marca,
+        () => comDesfazerPedido(v.id, ordens, criadas));
     },
   });
-  if (FORM && FORM.form) comMostrarVencimento(FORM.form, 'pagamento');
+  const F = FORM, form = F && F.form;
+  if (!form) return;
+  form.classList.add('com-pedido');
+  const dono = k => { const c = campoDoForm(form, k); return c && c.closest('.grid > div'); };
+  // o cliente: os cadastrados com o nome escrito em botões embaixo do campo (ou "cliente novo")
+  const dc = dono('clienteNome');
+  if (dc) { dc.insertAdjacentHTML('beforeend', '<div class="op-ganho com-pv-cli" id="com-pv-cli" aria-live="polite"></div>'); campoDoForm(form, 'clienteNome').setAttribute('autocomplete', 'off'); }
+  // Entregar até: os atalhos de sempre (como a Nova ordem e o Produzir do orçamento)
+  const de = dono('entrega');
+  comAtalhosData(form, 'entrega');
+  // celular: Data, Canal, Frete, Pagamento e Observação em "Mais detalhes", fechado (o canal, a data e o pagamento no título)
+  if (iniCelular() && de) {
+    const det = document.createElement('details');
+    det.className = 'full op-det op-nova-mais com-pv-mais'; det.innerHTML = '<summary></summary><div class="grid"></div>';
+    de.after(det);
+    ['canalId', 'data', 'frete', 'pagamento', 'vencimento', 'obs'].forEach(k => { const x = dono(k); if (x) det.lastElementChild.appendChild(x); });
+  }
+  comMostrarVencimento(form, 'pagamento');
+  comPvClienteMudou(form, true);
+  comPvResumo(form);
+  tocarSeleciona(form);                                        // celular: tocar na quantidade ou no preço seleciona o número (digitar troca)
+  manterCursorNoCampo(form);                                   // o clique nos botões de escolher não tira o cursor do campo
+  // o cursor (no computador): na venda de uma peça pronta, na quantidade (digitar já troca); com o produto escrito, no preço; senão, no Cliente
+  if (!('ontouchstart' in window)) {
+    const linha = $('[data-rows="itens"] .row', form), alvo = linha && (prodIni ? $('[data-col="qtd"]', linha) : nomeIni ? $('[data-col="precoUnit"]', linha) : null);
+    if (alvo) { alvo.focus(); if (alvo.select) alvo.select(); }
+  }
+  F.sujo = false;
+}
+/* A linha de item do Novo pedido como o openForm a leu (lerCampos): o produto escrito, a quantidade, o preço e o que a linha guarda escondido.
+   p: o produto reconhecido pelo nome (do catálogo, ou a peça escrita que sobrou pronta), ou null; escrita: a peça escrita que vai para a
+   impressora; fora: o item escrito que não vai para a impressora. null para a linha vazia. */
+function comPvItem(i, k) {
+  const nome = String(i.produtoNome ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (!nome && !(num(i.precoUnit) > 0)) return null;
+  const p = produtoPeloNome(nome, i.produtoId), fora = !p && !!nome && i.fora === '1', conta = p || fora ? null : contaDoItem(i.conta);
+  return { k, nome, p, conta, fora, escrita: !p && !!nome && !fora, acab: !p && !fora && i.acab === '1', etapas: String(i.etapas ?? '').trim().slice(0, 120),
+    qtd: num(i.qtd), precoUnit: num(i.precoUnit) };
+}
+const comPvItens = d => (d.itens || []).map(comPvItem).filter(Boolean);
+/* O item para simularVenda e registrarVenda: o produto reconhecido (o custo dele); a peça escrita com o produto escondido dela (produtoId: o
+   código dele, ao salvar) e o custo da conta (sem conta: 0, a lançar); o item que não vai para a impressora, sem produto e sem custo. */
+const comPvParaVenda = (i, produtoId) => (i.p ? { produtoId: i.p.id, qtd: i.qtd, precoUnit: i.precoUnit }
+  : { produtoId: i.escrita ? produtoId || '' : '', produtoNome: i.nome, qtd: i.qtd, precoUnit: i.precoUnit, custoUnit: i.conta ? i.conta.custo : 0 });
+/* As peças reconhecidas (do catálogo, ou que sobraram prontas) sem estoque suficiente no pedido (o mesmo produto em duas linhas soma): falta = a
+   quantidade − o estoque, sem contar as ordens de repor o estoque que já estão na fila (naFila: a prévia e a pergunta mostram, para a pessoa
+   decidir). [{ p, qtd, estoque, falta, naFila }] */
+function comPvFaltas(its) {
+  const m = new Map();
+  its.forEach(i => { if (i.p) m.set(i.p, (m.get(i.p) || 0) + Math.max(1, Math.round(i.qtd))); });
+  return [...m].map(([p, qtd]) => {
+    const estoque = num(p.estoque), naFila = soma(S.ordens.filter(o => o.produtoId === p.id && ORDEM_ABERTA(o) && !o.vendaId && !o.orcamentoId), 'qtd');
+    return { p, qtd, estoque, falta: qtd - Math.max(0, estoque), naFila };
+  }).filter(x => x.falta > 0);
+}
+/* O que a prévia diz de uma linha: "do catálogo · 12 em estoque" (· faltam 3), "peça escrita" (· custo a lançar), "não vai para a impressora". */
+function comPvSituacao(i, faltas) {
+  if (i.p) {
+    const f = faltas.find(x => x.p === i.p), est = num(i.p.estoque);
+    return (ehPecaEscrita(i.p) ? `peça escrita que sobrou · ${comPlural(Math.max(0, est), 'pronta', 'prontas')}` : `do catálogo · ${nf(est)} em estoque`) +
+      (f ? ` · faltam ${nf(f.falta)}${f.naFila ? ` (${nf(f.naFila)} já na fila do produto)` : ''}` : '');
+  }
+  if (i.fora) return 'não vai para a impressora';
+  return 'peça escrita' + (i.acab ? ' · passa por acabamento' : '') + (i.conta ? ` · custo de ${brl(i.conta.custo)} por peça` : ' · custo a lançar');
+}
+/* "Vai para a fila": as peças escritas e as que faltam do catálogo (se produzir), o lugar na fila e quando ficam prontas pela previsão de sempre
+   (previsaoOrdensNovas, em calc.js: 24 horas por dia, com 1, 2 ou 3 impressoras), com "passa da entrega" quando o dia não dá tempo. */
+function comPvFilaHTML(its, faltas, entrega) {
+  const vao = [...its.filter(i => i.escrita).map(i => ({ nome: i.nome, qtd: Math.max(1, Math.round(i.qtd)), h: i.conta ? num(i.conta.horas) : 0, semTempo: !i.conta || !(num(i.conta.horas) > 0) })),
+    ...faltas.map(f => ({ nome: f.p.nome, qtd: f.falta, h: num(f.p.horas), falta: true }))];
+  if (!vao.length) return '';
+  const prev = previsaoOrdensNovas(vao.map(x => x.h * x.qtd), entrega), naFila = filaProducao().filter(x => x.o.status === 'fila').length;
+  const lugar = !filaPelaEntrega() || !entrega || prev.lugar > naFila ? 'no fim da fila' : prev.lugar === 1 ? 'na frente (é a próxima)' : prev.lugar + 'º lugar';
+  const passa = !!entrega && dataLocal(new Date(prev.fim)) > entrega, semTempo = vao.some(x => x.semTempo), umaSo = vao.length === 1;
+  return `<div class="calc com-pv-fila"><h4>Vai para a fila</h4>
+    ${vao.map(x => comLinha(`${nf(x.qtd)}× ${esc(x.nome)}${x.falta ? ' (as que faltam)' : ''}`, x.semTempo ? 'sem tempo' : horasFmt(x.h * x.qtd))).join('')}
+    ${comLinha('Lugar na fila', lugar)}
+    ${comLinha(umaSo ? 'Fica pronta' : 'Ficam prontas', opQuandoHora(prev.fim) + (passa ? ' · passa da entrega' : ''), passa ? 'aviso' : '')}
+    ${semTempo ? '<p class="hint" style="margin:6px 0 0">A peça escrita sem tempo ainda não entra na conta de quando fica pronta.</p>' : ''}
+    ${faltas.length ? '<p class="hint" style="margin:6px 0 0">Ao salvar, o sistema pergunta se produz as que faltam.</p>' : ''}</div>`;
+}
+/* As sugestões de produto para o que foi escrito na linha (a mesma busca do Vender): os do catálogo e as peças escritas que sobraram, o de nome
+   igual primeiro, depois os com peça pronta e os mais usados. Sem nada escrito: os com peça pronta e os mais usados. */
+function comPvSugestoes(texto, max = 4) {
+  const t = iniPalavras(texto), k = chaveNome(texto), uso = comUsoRecente();
+  return [...produtosDoCatalogo(), ...pecasEscritasProntas()]
+    .filter(p => { const b = iniNorm(p.nome + ' ' + (p.categoria || '') + ' ' + (p.sku || '')); return t.every(w => iniFormas(w).some(f => b.includes(f))); })
+    .sort((a, b) => ((chaveNome(b.nome) === k) - (chaveNome(a.nome) === k)) || ((num(b.estoque) > 0) - (num(a.estoque) > 0)) || (uso.get(b.id) || 0) - (uso.get(a.id) || 0) ||
+      String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'))
+    .slice(0, max);
+}
+/* A faixa embaixo de uma linha de item (r: os valores da linha). Linha reconhecida (do catálogo, ou a peça que sobrou): nada (a prévia diz o
+   resto). Senão, as sugestões em botões e, com o nome escrito, a peça escrita: Calcular (ou Mudar a conta), Acabamento (com as etapas) e "Não
+   vai para a impressora". */
+function comPvFaixa(r) {
+  const nome = String((r && r.produtoNome) ?? '').trim();
+  if (produtoPeloNome(nome, r && r.produtoId)) return '';
+  const sug = comPvSugestoes(nome), conta = contaDoItem(r.conta), fora = r.fora === '1', acab = !fora && r.acab === '1', partes = [];
+  const sub = p => (ehPecaEscrita(p) ? `peça escrita · ${comPlural(p.estoque, 'pronta', 'prontas')}` : num(p.estoque) > 0 ? `${nf(p.estoque)} em estoque` : 'sem estoque');
+  if (sug.length) partes.push(`<div class="com-pv-sugs">${sug.map(p => `<button type="button" class="op-chip com-pv-sug" data-id="${esc(p.id)}" onclick="comPvEscolher(this)"><b>${esc(p.nome)}</b><small>${sub(p)}</small></button>`).join('')}</div>`);
+  if (nome) {
+    partes.push(`<div class="com-pv-esc"><span class="com-pv-esc-t">${fora ? 'Não vai para a impressora: fica só no pedido' : conta ? `Peça calculada · custo de ${brl(conta.custo)} por peça` : 'Peça escrita: vai para a impressora'}</span>` +
+      (fora ? '' : `<button type="button" class="btn ghost sm" data-k="calc" onclick="comCalcularPeca(this)">${conta ? 'Mudar a conta' : 'Calcular'}</button><button type="button" class="op-chip${acab ? ' on' : ''}" data-k="acab" aria-pressed="${acab}" onclick="comPvAlternar(this)">Acabamento</button>`) +
+      (conta ? '' : `<button type="button" class="op-chip${fora ? ' on' : ''}" data-k="fora" aria-pressed="${fora}" onclick="comPvAlternar(this)">Não vai para a impressora</button>`) +
+      (acab ? `<input type="text" class="com-pv-etapas" data-faixa="etapas" maxlength="120" autocomplete="off" placeholder="Etapas: lixar, pintar…" aria-label="Etapas do acabamento" value="${esc(r.etapas || '')}">` : '') + '</div>');
+  }
+  return partes.length ? `<div class="row-extra com-pv-faixa">${partes.join('')}</div>` : '';
+}
+/* Refaz a faixa de uma linha a partir do que está nela (o botão apertado pelo teclado continua com o cursor). */
+function comPvPintarFaixa(linha) {
+  const v = k => { const el = $(`[data-col="${k}"]`, linha); return el ? el.value : ''; };
+  const velha = $('.row-extra', linha), a = document.activeElement, chave = velha && a && velha.contains(a) ? (a.dataset.k || a.dataset.id || (a.dataset.faixa ? 'etapas' : '')) : '';
+  const html = comPvFaixa({ produtoNome: v('produtoNome'), produtoId: v('produtoId'), conta: v('conta'), acab: v('acab'), etapas: v('etapas'), fora: v('fora') });
+  if (velha) velha.remove();
+  if (html) linha.insertAdjacentHTML('beforeend', html);
+  if (!chave) return;
+  const nova = $('.row-extra', linha), el = nova && (chave === 'etapas' ? $('.com-pv-etapas', nova) : nova.querySelector(`[data-k="${CSS.escape(chave)}"], [data-id="${CSS.escape(chave)}"]`));
+  if (el) { try { el.focus({ preventScroll: true }); } catch (e) { /* sem foco: segue */ } }
+}
+/* O nome da linha mudou: o produto reconhecido (o preço dele no canal entra, se a pessoa não digitou outro; deixou de ser o produto: o preço que
+   tinha vindo dele sai) e a faixa. preferido: o produto tocado nas sugestões. */
+function comPvLinhaMudou(linha, form, preferido) {
+  const c = k => $(`[data-col="${k}"]`, linha), idEl = c('produtoId'), preco = c('precoUnit'), qtd = c('qtd');
+  if (!idEl || !preco) return;
+  const p = produtoPeloNome(c('produtoNome').value, preferido || idEl.value), novo = p ? p.id : '';
+  if (novo !== idEl.value) {
+    idEl.value = novo;
+    if (!preco.dataset.digitado) { preco.value = p ? paraCampo(comPrecoDoCanal(p.id, (campoDoForm(form, 'canalId') || {}).value)) : ''; validarNumero(preco); }
+    if (p && qtd && !(numTexto(qtd.value) >= 1)) { qtd.value = '1'; validarNumero(qtd); }
+  }
+  comPvPintarFaixa(linha);
+}
+/* Tocar numa sugestão: o produto na linha (o nome dele, o preço no canal) e o cursor na quantidade (no computador). */
+function comPvEscolher(el) {
+  const F = FORM, linha = el && el.closest ? el.closest('.row') : null, p = byId('produtos', el && el.dataset.id);
+  if (!F || !F.form || !F.o.pedido || F.form.hidden || !linha || !F.form.contains(linha) || !p) return;
+  $('[data-col="produtoNome"]', linha).value = p.nome;
+  comPvLinhaMudou(linha, F.form, p.id);
+  F.sujo = true; F.atualizar();
+  const q = $('[data-col="qtd"]', linha);
+  if (q && !('ontouchstart' in window)) { q.focus(); q.select(); }
+}
+/* Acabamento e "Não vai para a impressora" da peça escrita: ligam e desligam a coluna escondida da linha. */
+function comPvAlternar(el) {
+  const F = FORM, linha = el && el.closest ? el.closest('.row') : null, k = el && el.dataset.k;
+  if (!F || !F.form || !F.o.pedido || F.form.hidden || !linha || !F.form.contains(linha) || (k !== 'acab' && k !== 'fora')) return;
+  const h = $(`[data-col="${k}"]`, linha);
+  if (!h) return;
+  h.value = h.value === '1' ? '' : '1';
+  comPvPintarFaixa(linha);
+  F.sujo = true; F.atualizar();
+  const e = k === 'acab' && h.value === '1' ? $('.com-pv-etapas', linha) : null;
+  if (e && !('ontouchstart' in window)) e.focus();
+}
+/* O nome do cliente mudou: o cadastrado com esse nome fica ligado (senão, nenhum: o nome fica só no pedido) e os botões embaixo mostram os
+   cadastrados com o nome escrito (o ligado, aceso), ou "Cliente novo". */
+function comPvClienteMudou(form, abrindo) {
+  const n = campoDoForm(form, 'clienteNome'), idEl = campoDoForm(form, 'clienteId'), cx = $('#com-pv-cli', form);
+  if (!n || !idEl) return;
+  const atual = byId('clientes', idEl.value), k = chaveNome(n.value);
+  if (!abrindo && (!atual || chaveNome(atual.nome) !== k)) idEl.value = (clientePeloNome(n.value) || {}).id || '';
+  if (!cx) return;
+  const ligado = byId('clientes', idEl.value), t = iniPalavras(n.value);
+  const lista = !t.length ? [] : comPorNome(S.clientes).filter(c => { const b = iniNorm(c.nome); return t.every(w => iniFormas(w).some(f => b.includes(f))); }).slice(0, 4);
+  if (ligado && !lista.includes(ligado)) lista.unshift(ligado);
+  trocarHTML(cx, lista.length ? lista.map(c => `<button type="button" class="op-chip${ligado === c ? ' on' : ''}" data-id="${esc(c.id)}" aria-pressed="${ligado === c}" onclick="comPvCliente(this.dataset.id)">${esc(c.nome)}</button>`).join('')
+    : k ? '<span class="hint com-pv-novo">Cliente novo: o nome fica só neste pedido.</span>' : '');
+}
+/* Tocar num cliente cadastrado: o nome dele no campo e o pedido ligado a ele. */
+function comPvCliente(id) {
+  const F = FORM, c = byId('clientes', id);
+  if (!F || !F.form || !F.o.pedido || F.form.hidden || !c) return;
+  campoDoForm(F.form, 'clienteNome').value = c.nome;
+  campoDoForm(F.form, 'clienteId').value = c.id;
+  comPvClienteMudou(F.form, true);
+  F.sujo = true; F.atualizar();
+}
+/* Celular: o título de "Mais detalhes" mostra o canal, a data e o pagamento (o que está escondido não passa despercebido). */
+function comPvResumo(form) {
+  const s = form && $('details.com-pv-mais > summary', form);
+  if (!s) return;
+  const canal = byId('canais', (campoDoForm(form, 'canalId') || {}).value), data = (campoDoForm(form, 'data') || {}).value, pag = (campoDoForm(form, 'pagamento') || {}).value;
+  s.innerHTML = `<span>Mais detalhes: <b>${esc(canal ? canal.nome : 'Sem canal')}</b> · ${esc(data === hoje() ? 'hoje' : dataBR(data) || 'sem data')} · ${pag === 'receber' ? 'a receber' : 'já recebido'}</span>`;
+}
+/* "Produzir as que faltam" / "Registrar sem produzir": a pergunta do salvar quando o produto do catálogo não tem peça pronta suficiente. */
+function comPvPerguntarFaltas(faltas, P) {
+  const linhas = faltas.map(f => `<b>${esc(f.p.nome)}</b>: ${f.estoque > 0 ? `há ${comPlural(f.estoque, 'pronta', 'prontas')}` : 'não há peça pronta'} e o pedido tem ${nf(f.qtd)}. Faltam ${nf(f.falta)}${f.naFila ? ` (${nf(f.naFila)} já na fila do produto)` : ''}.`).join('<br>');
+  const responde = v => () => { P.resp.produzir = v; if (FORM && FORM.form) FORM.form.requestSubmit(); };
+  perguntar('Faltam peças prontas', `${linhas}<br>As que faltam podem ir para a fila agora, com a entrega do pedido.`, [
+    { rotulo: 'Registrar sem produzir', fn: responde(false) },
+    { rotulo: 'Produzir as que faltam', cls: '', foco: true, fn: responde(true) },
+  ]);
+}
+/* O pedido com peça para fazer e sem data: lembra uma vez que ela vai para o fim da fila (as ordens com data imprimem antes). */
+function comPvLembrarData(P) {
+  P.resp.semData = true;
+  perguntar('Sem data de entrega', 'Sem data, a peça deste pedido vai para o fim da fila: as ordens com data de entrega imprimem antes.', [
+    { rotulo: 'Escolher a data', fn: () => { const c = FORM && FORM.form && campoDoForm(FORM.form, 'entrega'); if (!c) return; try { c.scrollIntoView({ block: 'center' }); } catch (e) { /* sem rolagem */ } if (!('ontouchstart' in window)) c.focus(); } },
+    { rotulo: 'Salvar sem data', cls: '', foco: true, fn: () => { if (FORM && FORM.form) FORM.form.requestSubmit(); } },
+  ]);
+}
+/* Onde as ordens novas do pedido entraram na fila, curto (o aviso tem 2 linhas no celular): "Ordem na fila: 3º lugar.", "2 ordens na fila: é a
+   próxima." */
+function comPvOndeTxt(ids) {
+  const naFila = filaProducao().filter(x => x.o.status === 'fila'), pos = ids.map(i => naFila.findIndex(x => x.o.id === i)).filter(i => i >= 0).sort((a, b) => a - b);
+  const quem = ids.length === 1 ? 'Ordem na fila' : nf(ids.length) + ' ordens na fila';
+  if (!pos.length) return quem + '.';
+  return `${quem}: ${!pos[0] ? 'é a próxima' : pos[0] === naFila.length - pos.length ? 'no fim' : pos[0] + 1 + 'º lugar'}.`;
+}
+/* O Desfazer do Novo pedido: o pedido sai (as peças voltam para o estoque e a conta a receber sai), as ordens dele saem da fila (se ainda não
+   começaram) e as peças escritas que só ele usava saem também. */
+function comDesfazerPedido(vendaId, ordensIds, pecasIds) {
+  const v = byId('vendas', vendaId), os = (ordensIds || []).map(id => byId('ordens', id)).filter(Boolean);
+  if (!v || os.some(o => o.status !== 'fila')) { render(); toast('Isto já mudou depois (o pedido saiu ou uma ordem dele já começou). Nada foi desfeito.', 'bad'); return; }
+  excluirVenda(v);
+  os.forEach(o => excluirOrdem(o));
+  (pecasIds || []).forEach(pid => { const p = byId('produtos', pid); if (ehPecaEscrita(p) && !S.ordens.some(o => o.produtoId === pid) && !S.vendas.some(x => itensVenda(x).some(i => i.produtoId === pid))) rm('produtos', pid); });
+  render();
+  toast(`Desfeito: o pedido nº ${v.numero} saiu${os.length ? os.length === 1 ? ', e a ordem dele também' : ', e as ordens dele também' : ''}.`);
 }
 /* Pedido igual a um que acabou de entrar (mesmos produtos, quantidades e cliente; só pedido com cliente, porque a venda sem
    cliente, a da feira, entra direto): pergunta com botões grandes antes de registrar outro. O cursor (e o Enter) fica em "Não
@@ -400,7 +697,8 @@ function comPerguntarIgual(v, registrar) {
   const min = Math.round((Date.now() - Date.parse(v.criadoEm || '')) / 60000);
   const quando = !(min >= 1) ? 'agora há pouco' : 'há ' + comPlural(min, 'minuto', 'minutos');
   const titulo = comTituloPedido(v).replace(/^Pedido/, 'pedido');
-  perguntar('Pedido igual', `Acabou de entrar o ${esc(titulo)} com os mesmos itens (${esc(resumoItensVenda(v))}, ${brl(v.bruto)})${v.clienteId ? ' para ' + nomeDe('clientes', v.clienteId) : ''}, registrado ${quando}. Registrar mais um?`, [
+  const cli = nomeClienteVenda(v);
+  perguntar('Pedido igual', `Acabou de entrar o ${esc(titulo)} com os mesmos itens (${esc(resumoItensVenda(v))}, ${brl(v.bruto)})${cli ? ' para ' + esc(cli) : ''}, registrado ${quando}. Registrar mais um?`, [
     { rotulo: 'Registrar mais um', fn: registrar },
     { rotulo: 'Não registrar', cls: '', foco: true, fn: () => { if (FORM) FORM.sujo = false; fecharForm(); toast(`Nada foi registrado. Fica só o ${titulo}, que já tinha entrado.`); } },
   ]);
@@ -411,14 +709,16 @@ function comDetalhesVenda(id) {
   const v = byId('vendas', id);
   if (!v) { toast('Este pedido não existe mais.', 'bad'); return; }
   const its = itensVenda(v), devs = Array.isArray(v.devolucoes) ? v.devolucoes : [];
-  const cli = byId('clientes', v.clienteId), orc = byId('orcamentos', v.orcamentoId);
+  const cli = nomeClienteVenda(v), orc = byId('orcamentos', v.orcamentoId);
   const quem = nomeDaMarca(v.criadoPor, v.criadoEm);
-  const info = [esc(dataBR(v.data)), esc(v.canalNome || 'Sem canal'), cli ? esc(cli.nome) : 'Sem cliente',
+  const info = [esc(dataBR(v.data)), esc(v.canalNome || 'Sem canal'), cli ? esc(cli) : 'Sem cliente',
     orc ? 'Orçamento nº ' + esc(orc.numero) : '', v.shopeeOrderSn ? 'Shopee ' + esc(v.shopeeOrderSn) : '', quem ? 'registrado por ' + esc(quem) : ''].filter(Boolean).join(' · ');
   const devolvido = soma(its, 'devolvido');
+  // a peça escrita (o produto escondido do pedido): "Guardar em Produtos" põe ela no catálogo (com o tempo, o filamento e o custo dela)
+  const escrita = i => { const p = byId('produtos', i.produtoId); return ehPecaEscrita(p) ? `<small>peça escrita</small><button type="button" class="btn ghost sm com-guardar" data-id="${esc(v.id)}" data-p="${esc(p.id)}" onclick="comGuardarEmProdutos(this.dataset.id, this.dataset.p)">Guardar em Produtos</button>` : ''; };
   const tabItens = tabela(['Produto', { t: 'Vendidas', r: 1 }, { t: 'Devolvidas', r: 1 }, { t: 'Preço un.', r: 1 }, { t: 'Total', r: 1 }, { t: 'Lucro', r: 1 }],
     its.map(i => `<tr>
-      <td${comColNome}><b>${esc(comNomeItem(i))}</b></td>
+      <td${comColNome}><b>${esc(comNomeItem(i))}</b>${escrita(i)}</td>
       <td class="right num">${nf(i.qtdOriginal)}</td>
       <td class="right num${i.devolvido ? ' aviso' : ''}">${i.devolvido ? nf(i.devolvido) : '—'}</td>
       <td class="right num">${brl(i.precoUnit)}</td>
@@ -451,6 +751,7 @@ function comDetalhesVenda(id) {
   abrirModal(`
     <p class="muted">${info}</p>
     ${v.obs ? `<p class="txt-sm mt">${esc(v.obs)}</p>` : ''}
+    ${comEntregaEProducaoHTML(v)}
     <h2 class="mt">Itens</h2>${tabItens}
     ${devolvido ? '<p class="hint">Total e lucro já descontam as peças devolvidas.</p>' : ''}
     ${devs.length ? `<h2 class="mt">Devoluções</h2>${tabDev}` : ''}
@@ -471,6 +772,149 @@ function comDetalhesVenda(id) {
       <button type="button" class="btn danger" data-id="${esc(v.id)}" onclick="comExcluirVenda(this.dataset.id)">Excluir pedido</button>
       <button type="button" class="btn ghost" onclick="fecharModal()">Fechar</button>
     </div>`, { title: comTituloPedido(v), wide: true });
+}
+/* Nos detalhes do pedido: a entrega ("Mudar a entrega" muda o pedido e as ordens abertas dele de uma vez) e a produção (as ordens do pedido e
+   como estão; "Produzir" cria as ordens do que falta no estoque e ainda não tem ordem: pecasParaProduzir, em calc.js). Sem ordem e sem nada
+   para produzir (a venda de peça pronta), só a entrega. */
+function comEntregaEProducaoHTML(v) {
+  const sp = situacaoProducao(v), falta = pecasParaProduzir(v), fila = filaProducao(), naFila = fila.filter(x => x.o.status === 'fila');
+  const dia = prazoDaFila({ prazo: v.entrega }), atrasada = !!dia && dia < hoje() && !comPedidoPronto(v, sp);
+  const ordem = o => {
+    // a peça escrita sem o tempo: "sem tempo" (o Concluir pede o tempo e o filamento), em vez de uma hora que não diz nada
+    const x = fila.find(y => y.o === o), st = comSituacaoOrdem[o.status] || comSituacaoOrdem.fila, semTempo = opSemTempo(byId('produtos', o.produtoId));
+    const onde = o.status === 'fila' && x ? `${naFila.indexOf(x) + 1}º na fila · ${semTempo ? 'sem tempo' : 'fica pronta ' + opQuandoHora(x.fim)}` : o.status === 'imprimindo' && x ? (semTempo ? 'sem tempo' : `termina ${opQuandoHora(x.fim)}`)
+      : o.status === 'acabamento' ? 'impressa, falta o acabamento' : o.status === 'concluido' ? 'pronta' + (o.fim ? ' em ' + dataBR(o.fim) : '') : '';
+    return `<li><span><b>${esc(nf(o.qtd) + '× ' + ((byId('produtos', o.produtoId) || {}).nome || 'Produto excluído'))}</b>${onde ? `<small>${esc(onde)}</small>` : ''}</span>${selo(st[0], st[1])}</li>`;
+  };
+  // o custo da peça escrita pela produção que não entrou no pedido (o acerto foi recusado porque o pedido mudou no outro aparelho, ou a ordem foi
+  // concluída numa aba antiga): "Usar o custo da produção" (versão 27)
+  const acerto = acertoDoPedido(v), nomeP = x => (byId('produtos', (v.itens[x.k] || {}).produtoId) || {}).nome || 'peça escrita';
+  return `<div class="com-ent"><div class="calc"><div><span>Entregar até</span><b class="${atrasada ? 'neg' : ''}">${dia ? esc(dataBR(dia)) + (atrasada ? ' · atrasada' : '') : 'sem data'}</b></div></div>
+    <button type="button" class="btn ghost sm" data-id="${esc(v.id)}" onclick="comMudarEntrega(this.dataset.id)">Mudar a entrega</button></div>
+    ${sp.ordens.length || falta.length ? `<h2 class="mt">Produção</h2>${sp.ordens.length ? `<ul class="com-prod-ped">${sp.ordens.map(ordem).join('')}</ul>` : ''}
+    ${falta.length ? `<div class="com-falta"><p class="hint">Falta produzir: ${esc(falta.map(f => nf(f.qtd) + '× ' + f.p.nome).join(', '))}.</p><button type="button" class="btn sm" data-id="${esc(v.id)}" onclick="comProduzirPedido(this.dataset.id)">Produzir</button></div>` : ''}
+    ${acerto.length ? `<div class="com-acerto"><p class="hint aviso">Custo pela produção: ${esc(acerto.map(x => `${nomeP(x)}, ${brl(x.para)} por peça (no pedido: ${brl(x.de)})`).join('; '))}.</p><button type="button" class="btn sm" data-id="${esc(v.id)}" onclick="comUsarCustoProducao(this.dataset.id)">Usar o custo da produção</button></div>` : ''}` : ''}`;
+}
+/* "Usar o custo da produção" (nos detalhes do pedido): o custo das peças escritas do pedido passa a ser o das ordens dele que já imprimiram
+   (acertarCustoDoPedido, em calc.js), com Desfazer. O produto do catálogo continua com o custo do dia da venda; o Financeiro não muda. */
+function comUsarCustoProducao(id) {
+  const v = byId('vendas', id);
+  if (!v) { toast('Este pedido não existe mais.', 'bad'); return; }
+  const marca = marcaDesfazer(), a = acertarCustoDoPedido(v);
+  if (!a.length) { render(); toast('O pedido já está com o custo da produção.'); comDetalhesVenda(id); return; }
+  render();
+  comDetalhesVenda(id);
+  avisoDesfazer(`Custo da produção no ${comTituloPedido(v).replace(/^Pedido/, 'pedido')}: lucro de ${brl(v.lucro)}.`, marca, () => {
+    const x = byId('vendas', id);
+    if (!x || !desfazerAcertoDoPedido(x, a)) { render(); toast('Isto já mudou depois. Nada foi desfeito.', 'bad'); return; }
+    render();
+    if ($('#modal.open') && !FORM && byId('vendas', id)) comDetalhesVenda(id);
+    toast('Desfeito: o pedido voltou ao custo de antes.');
+  });
+}
+/* Os atalhos de um campo de dia (Hoje, +3 dias, +7 dias e Sem data), como os da Nova ordem e do Produzir do orçamento, embaixo do campo.
+   "Sem data" esvazia o campo e fica aceso (form.dataset.semData: o Novo pedido não lembra da data depois dele). */
+function comAtalhosData(form, campo) {
+  const c = campoDoForm(form, campo), dono = c && c.closest('.grid > div');
+  if (!dono) return;
+  dono.insertAdjacentHTML('beforeend', `<div class="op-ganho com-atalhos" id="com-at-${esc(campo)}" data-campo="${esc(campo)}">${[['Hoje', 0], ['+3 dias', 3], ['+7 dias', 7], ['Sem data', -1]]
+    .map(([t, n]) => `<button type="button" class="op-chip" data-i="dt${n}" data-dias="${n}" onclick="comAtalhoData(this)">${t}</button>`).join('')}</div>`);
+  comPintarAtalhos(form);
+}
+function comAtalhoData(el) {
+  const F = FORM, box = el && el.closest ? el.closest('.com-atalhos') : null, n = Number(el && el.dataset.dias);
+  if (!F || !F.form || !box || !F.form.contains(box)) return;
+  F.form.dataset.semData = n < 0 ? '1' : '';
+  setCampo(box.dataset.campo, n < 0 ? '' : addDias(hoje(), n));
+  comPintarAtalhos(F.form);
+}
+function comPintarAtalhos(form) {
+  $$('.com-atalhos', form).forEach(box => {
+    const c = campoDoForm(form, box.dataset.campo);
+    $$('.op-chip', box).forEach(b => { const n = Number(b.dataset.dias), on = !!c && (n < 0 ? !c.value && form.dataset.semData === '1' : !!c.value && c.value === addDias(hoje(), n)); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  });
+}
+/* "Mudar a entrega" (nos detalhes do pedido): o dia novo vai no pedido e no prazo das ordens abertas dele, numa gravação só (com a fila pela data
+   de entrega, elas vão para o lugar do dia novo). O pedido mudado no outro aparelho com a janela aberta: nada entra e a janela volta com o que foi
+   digitado. Depois volta para os detalhes do pedido. */
+function comMudarEntrega(id) {
+  const v = byId('vendas', id);
+  if (!v) { toast('Este pedido não existe mais.', 'bad'); return; }
+  const abertas = () => ordensDoPedido(byId('vendas', id) || v).filter(ORDEM_ABERTA);
+  openForm({
+    title: 'Mudar a entrega — ' + comTituloPedido(v),
+    registro: ['vendas', id],
+    reabrir: () => comMudarEntrega(id),
+    fields: [{ k: 'entrega', label: 'Entregar até', type: 'date', full: true }],
+    vals: { entrega: prazoDaFila({ prazo: v.entrega }) },
+    saveLabel: 'Mudar a entrega',
+    change: (el, form) => { if (el.name === 'entrega') { form.dataset.semData = ''; comPintarAtalhos(form); } },
+    preview: () => {
+      const n = abertas().length;
+      return `<p class="hint" style="margin-top:10px">${!n ? 'Este pedido não tem ordem aberta: muda só a entrega dele.' : (n === 1 ? 'A ordem aberta deste pedido muda junto' : `As ${nf(n)} ordens abertas deste pedido mudam junto`) + (filaPelaEntrega() ? ': a fila segue o dia novo.' : '.')}</p>`;
+    },
+    save: d => {
+      const atual = byId('vendas', id);
+      if (!atual) { toast('Este pedido não existe mais.', 'bad'); return; }
+      const dia = prazoDaFila({ prazo: d.entrega }), os = abertas().filter(o => (o.prazo || '') !== dia);
+      if (dia === prazoDaFila({ prazo: atual.entrega }) && !os.length) { toast('A entrega continua a mesma.'); comDetalhesVenda(id); return; }
+      if (dia) atual.entrega = dia; else delete atual.entrega;
+      put('vendas', atual);
+      os.forEach(o => { o.prazo = dia; put('ordens', o); });
+      render();
+      comDetalhesVenda(id);                                    // volta para os detalhes do pedido, já com a entrega nova
+      toast(`${dia ? 'Entrega: ' + opDia(dia) : 'Pedido sem data de entrega'}.${os.length ? ` ${os.length === 1 ? 'A ordem dele mudou junto' : `As ${nf(os.length)} ordens dele mudaram junto`}.` : ''}`);
+    },
+  });
+  if (FORM && FORM.form) { comAtalhosData(FORM.form, 'entrega'); manterCursorNoCampo(FORM.form); }
+}
+/* "Produzir" (nos detalhes do pedido): as ordens do que falta no estoque e ainda não tem ordem, com a entrega do pedido, a ligação com ele e
+   código fixo (os dois aparelhos que apertam juntos criam uma só), com Desfazer. semDetalhes: o Produzir do aviso "Pedido nº X sem ordem" do Painel
+   (a tela continua no Painel, sem abrir os detalhes). */
+function comProduzirPedido(id, semDetalhes) {
+  const v = byId('vendas', id);
+  if (!v) { toast('Este pedido não existe mais.', 'bad'); return; }
+  const falta = pecasParaProduzir(v);
+  if (!falta.length) { toast('Nada falta produzir neste pedido.'); if (semDetalhes) render(); else comDetalhesVenda(id); return; }
+  const marca = marcaDesfazer(), prazo = prazoDaFila({ prazo: v.entrega }), clienteId = byId('clientes', v.clienteId) ? v.clienteId : '';
+  const ids = falta.map(f => novaOrdem({ id: codigoLivre('ordens', codigoDoPedido('pv-', v.id, '')), produtoId: f.p.id, qtd: f.qtd, prazo, clienteId, vendaId: v.id }).id);
+  render();
+  if (!semDetalhes) comDetalhesVenda(id);
+  avisoDesfazer(`${ids.length === 1 ? 'Ordem criada' : nf(ids.length) + ' ordens criadas'}: ${comOndeNaFila(ids)}.`, marca, () => {
+    const os = ids.map(x => byId('ordens', x)).filter(Boolean);
+    if (os.some(o => o.status !== 'fila')) { render(); toast('Isto já mudou depois. Nada foi desfeito.', 'bad'); return; }
+    os.forEach(o => excluirOrdem(o));
+    render();
+    if ($('#modal.open') && byId('vendas', id) && !FORM) comDetalhesVenda(id);
+    toast(os.length === 1 ? 'Desfeito: a ordem saiu da fila.' : 'Desfeito: as ordens saíram da fila.');
+  });
+}
+/* "Guardar em Produtos" (nos detalhes do pedido): a peça escrita passa a ser um produto do catálogo (com o tempo, o filamento, o custo e o estoque
+   dela); com um produto do mesmo nome já no catálogo, pergunta antes. Com Desfazer. */
+function comGuardarEmProdutos(vendaId, produtoId, mesmoNome) {
+  const p = byId('produtos', produtoId);
+  if (!ehPecaEscrita(p)) { toast('Esta peça já está em Produtos.'); if (byId('vendas', vendaId)) comDetalhesVenda(vendaId); return; }
+  const igual = produtosDoCatalogo().find(x => chaveNome(x.nome) === chaveNome(p.nome));
+  if (igual && !mesmoNome) {
+    perguntar('Produto com o mesmo nome', `Já existe o produto <b>${esc(String(igual.nome).trim())}</b> em Produtos. Dois produtos com o mesmo nome confundem a escolha nas listas.`, [
+      { rotulo: 'Guardar outro com o mesmo nome', fn: () => comGuardarEmProdutos(vendaId, produtoId, true) },
+      { rotulo: 'Não guardar', cls: '', foco: true, fn: () => { if (byId('vendas', vendaId)) comDetalhesVenda(vendaId); } }]);
+    return;
+  }
+  const marca = marcaDesfazer();
+  delete p.encomenda;
+  put('produtos', p);
+  render();
+  if (byId('vendas', vendaId)) comDetalhesVenda(vendaId);
+  avisoDesfazer(`“${p.nome}” agora está em Produtos.`, marca, () => {
+    const a = byId('produtos', produtoId);
+    if (!a || ehPecaEscrita(a)) return;
+    a.encomenda = true;
+    put('produtos', a);
+    render();
+    if ($('#modal.open') && !FORM && byId('vendas', vendaId)) comDetalhesVenda(vendaId);
+    toast('Desfeito: a peça voltou a ser só do pedido.');
+  });
 }
 /* Cópia do pedido com uma devolução a mais, só para a prévia: nada é gravado. */
 const comCopiaComDevolucao = (v, dev) => ({ ...v, devolucoes: [...(Array.isArray(v.devolucoes) ? v.devolucoes : []), { id: '', ...dev }] });
@@ -559,20 +1003,42 @@ function comDesfazerDevolucao(id, devId) {
   comDetalhesVenda(id);
   toast('Devolução desfeita.');
 }
+/* Excluir o pedido: as peças que continuavam vendidas voltam para o estoque e as contas a receber dele saem (excluirVenda). Com ordens do pedido
+   que ainda não começaram a imprimir, pergunta se elas saem da fila junto (as já impressas ficam: a peça escrita que ficar pronta sobra nas Peças
+   prontas); a peça escrita que só ele usava sai junto. */
 function comExcluirVenda(id) {
   const v = byId('vendas', id);
   if (!v) return;
   const its = itensVenda(v), contas = comContasDaVenda(v);
-  const voltam = soma(its.filter(i => byId('produtos', i.produtoId)), 'qtd'), devolvidas = soma(its, 'devolvido');
+  // as peças do catálogo voltam para o estoque (a peça escrita só volta a zero: o estoque dela era o que faltava produzir)
+  const voltam = soma(its.filter(i => { const p = byId('produtos', i.produtoId); return p && !ehPecaEscrita(p); }), 'qtd'), devolvidas = soma(its, 'devolvido');
+  const naFila = S.ordens.filter(o => o.vendaId === v.id && o.status === 'fila'), impressas = S.ordens.filter(o => o.vendaId === v.id && o.status !== 'fila');
   const avisos = [];
   if (voltam > 0) avisos.push(`${comPlural(voltam, 'peça volta', 'peças voltam')} para o estoque.`);
   if (devolvidas > 0) avisos.push(devolvidas === 1 ? 'A peça devolvida não volta (já conta como perda).' : `As ${nf(devolvidas)} peças devolvidas não voltam (já contam como perda).`);
   if (contas.length) avisos.push(contas.length === 1 ? 'A conta a receber deste pedido também será apagada.' : `As ${nf(contas.length)} contas a receber deste pedido também serão apagadas.`);
-  if (!confirmar(`Excluir o ${comTituloPedido(v).replace(/^Pedido/, 'pedido')} (${resumoItensVenda(v)})?${avisos.length ? '\n\n' + avisos.join('\n') : ''}`)) return;
-  excluirVenda(v);
-  if ($('#modal.open')) fecharModal();
-  render();
-  toast(voltam > 0 ? `Pedido excluído. ${comPlural(voltam, 'peça voltou', 'peças voltaram')} para o estoque.` : 'Pedido excluído.');
+  if (impressas.length) avisos.push(impressas.length === 1 ? 'A ordem dele que já começou continua na Produção.' : `As ${nf(impressas.length)} ordens dele que já começaram continuam na Produção.`);
+  const titulo = `Excluir o ${comTituloPedido(v).replace(/^Pedido/, 'pedido')} (${resumoItensVenda(v)})?`;
+  const excluir = tirarDaFila => {
+    const atual = byId('vendas', id);
+    if (!atual) { render(); return; }
+    const pecas = itensVenda(atual).map(i => byId('produtos', i.produtoId)).filter(ehPecaEscrita).map(p => p.id);
+    excluirVenda(atual);
+    const saem = tirarDaFila ? naFila.map(o => byId('ordens', o.id)).filter(o => o && o.status === 'fila') : [];
+    saem.forEach(o => excluirOrdem(o));
+    // a peça escrita sem ordem, sem outro pedido e sem estoque não serve para mais nada: sai também
+    [...new Set(pecas)].forEach(pid => { const p = byId('produtos', pid); if (ehPecaEscrita(p) && !num(p.estoque) && !S.ordens.some(o => o.produtoId === pid) && !S.vendas.some(x => itensVenda(x).some(i => i.produtoId === pid))) rm('produtos', pid); });
+    if ($('#modal.open')) fecharModal();
+    render();
+    toast(['Pedido excluído.', voltam > 0 ? `${comPlural(voltam, 'peça voltou', 'peças voltaram')} para o estoque.` : '', saem.length ? (saem.length === 1 ? 'A ordem saiu da fila.' : `${nf(saem.length)} ordens saíram da fila.`) : ''].filter(Boolean).join(' '));
+  };
+  if (!naFila.length) { if (confirmar(`${titulo}${avisos.length ? '\n\n' + avisos.join('\n') : ''}`)) excluir(false); return; }
+  const doDetalhe = !!$('#modal.open') && !FORM;                 // aberta nos detalhes do pedido: Cancelar volta para eles
+  perguntar('Excluir o pedido', `${esc(titulo)}${avisos.length ? '<br>' + avisos.map(esc).join('<br>') : ''}<br>${naFila.length === 1 ? 'A ordem dele que ainda não começou' : `As ${nf(naFila.length)} ordens dele que ainda não começaram`} pode${naFila.length === 1 ? '' : 'm'} sair da fila junto.`, [
+    { rotulo: 'Excluir e tirar da fila', cls: '', fn: () => excluir(true) },
+    { rotulo: 'Excluir e deixar na fila', fn: () => excluir(false) },
+    { rotulo: 'Cancelar', foco: true, fn: () => { if (doDetalhe && byId('vendas', id)) comDetalhesVenda(id); } },
+  ]);
 }
 
 /* ---------- Tela: Orçamentos ---------- */
@@ -588,7 +1054,8 @@ VIEWS.orcamentos = function () {
   const linhas = S.orcamentos.slice().sort((a, b) => num(b.numero) - num(a.numero) || String(b.data || '').localeCompare(String(a.data || ''))).map(o => {
     const itens = o.itens || [], status = comStatusOrc(o), t = totalOrcamento(o), contaSinal = comContaSinal(o);
     const vencido = status === 'aberto' && !!o.validade && o.validade < dia;
-    const produz = status === 'aprovado' && !o.ordensGeradas && itens.some(i => byId('produtos', i.produtoId));
+    // Produzir: o aprovado com o que imprimir (os itens do catálogo, as peças calculadas e os itens escritos, que a janela pergunta)
+    const produz = status === 'aprovado' && !o.ordensGeradas && comParaProduzir(o).length > 0;
     // no celular, um cartão por orçamento: o número e o cliente com o total no alto; os itens, a validade e a situação embaixo
     return `<tr>
       <td class="num k-x"><b>${esc(o.numero)}</b></td>
@@ -597,7 +1064,7 @@ VIEWS.orcamentos = function () {
       <td class="k-s">${comPlural(itens.length, 'item', 'itens')}${itens[0] ? `<small>${esc(comDescItem(itens[0]))}</small>` : ''}</td>
       <td class="right num k-v">${brl(t.total)}${t.sinal > 0 ? `<small>sinal ${brl(t.sinal)}</small>` : ''}</td>
       <td class="num k-s" data-l="Válido até">${o.validade ? esc(dataBR(o.validade)) : '—'}${vencido ? ' ' + selo('Vencido', 'warn') : ''}</td>
-      <td class="k-s">${comSeloOrc(o)}${o.ordensGeradas ? '<small>Ordens de produção criadas</small>' : ''}${comOrcVendido(o) ? '<small>Venda registrada</small>' : ''}${contaSinal ? `<small>Sinal ${contaSinal.pagoEm ? 'recebido' : 'a receber'}</small>` : ''}</td>
+      <td class="k-s">${comSeloOrc(o)}${o.ordensGeradas ? (S.ordens.some(x => x.orcamentoId === o.id) || !o.semProducao ? '<small>Ordens de produção criadas</small>' : '<small>Nada foi para a impressora</small>') : ''}${comOrcVendido(o) ? '<small>Venda registrada</small>' : ''}${contaSinal ? `<small>Sinal ${contaSinal.pagoEm ? 'recebido' : 'a receber'}</small>` : ''}</td>
       <td class="k-b"><div class="rowbtns">
         ${comBotao('PDF', 'comOrcamentoPDF', o.id)}
         ${comBotao('WhatsApp', 'comOrcamentoTexto', o.id)}
@@ -707,7 +1174,9 @@ function comEditarOrcamento(id) {
         hint: 'Escolha um produto do catálogo, escreva um item avulso ou calcule uma peça sob encomenda.',
         botoes: '<button type="button" class="btn ghost sm com-calc-abre" onclick="comCalcularPeca()">Calcular peça sob encomenda</button>',
         cols: [
-          { k: 'produtoId', label: 'Produto', type: 'select', w: '1.2fr', options: [['', '— item avulso —'], ...comPorNome(S.produtos).map(p => [p.id, p.nome])] },
+          // os produtos do catálogo (a peça escrita de um pedido fica fora; a que um item já usa continua na lista)
+          { k: 'produtoId', label: 'Produto', type: 'select', w: '1.2fr', options: [['', '— item avulso —'], ...comPorNome(produtosDoCatalogo()).map(p => [p.id, p.nome]),
+            ...[...new Set(((o && o.itens) || []).map(i => i && i.produtoId))].map(id => byId('produtos', id)).filter(ehPecaEscrita).map(p => [p.id, p.nome + ' (peça escrita)'])] },
           { k: 'descricao', label: 'Descrição', w: '1.6fr' },
           { k: 'qtd', label: 'Qtd', type: 'number', w: '.6fr' },
           { k: 'precoUnit', label: 'Valor un. (R$)', type: 'number', w: '.8fr' },
@@ -842,13 +1311,26 @@ function comEditarOrcamento(id) {
    escondida da linha: contaDoItem); "Cancelar" volta sem mudar nada. "Mudar a conta" de uma linha com quantidade quebrada (1,5) abre com
    ela, e o Usar sem mexer não muda a quantidade nem o total. "Cadastrar também como produto" cria o produto com o código sorteado quando a
    calculadora abriu (o mesmo se o salvar vier duas vezes) e o item passa a apontar para ele (com um produto de mesmo nome já no catálogo,
-   pergunta antes); o item que já aponta para o produto não oferece cadastrar de novo. */
-let comCalc = null;              // a calculadora aberta: { linha (a linha do item recalculado), precoDigitado, idProduto, produtoId }
-/* A linha de item do orçamento como está na tela: produto, descrição, quantidade, valor un. e a conta (o texto da coluna escondida). */
+   pergunta antes); o item que já aponta para o produto não oferece cadastrar de novo.
+   Desde a versão 27 ela abre também por cima do Novo pedido, na linha da peça escrita (o botão Calcular ou Mudar a conta da faixa dela): o preço
+   sugerido é o do canal do pedido, com as taxas dele (precoNoCanal; no orçamento continua a venda direta), "Usar no pedido" põe o nome, a
+   quantidade, o preço e a conta naquela linha, e ela ganha "Passa por acabamento" (com as etapas), que vai para a peça escrita. */
+let comCalc = null;              // a calculadora aberta: { linha (a linha do item recalculado), precoDigitado, idProduto, produtoId, pedido, canal }
+/* A linha de item do orçamento (ou do Novo pedido) como está na tela: produto, descrição (no pedido, o produto escrito), quantidade, valor un., a
+   conta (o texto da coluna escondida) e, no pedido, o acabamento e "não vai para a impressora". */
 const comLerLinha = linha => {
   const v = k => { const el = $(`[data-col="${k}"]`, linha); return el ? el.value.trim() : ''; };
-  return { produtoId: v('produtoId'), descricao: v('descricao'), qtd: numTexto(v('qtd')) || 0, precoUnit: numTexto(v('precoUnit')) || 0, conta: v('conta') };
+  return { produtoId: v('produtoId'), descricao: v('descricao') || v('produtoNome'), qtd: numTexto(v('qtd')) || 0, precoUnit: numTexto(v('precoUnit')) || 0, conta: v('conta'),
+    acab: v('acab'), etapas: v('etapas'), fora: v('fora') };
 };
+/* O preço da peça na calculadora: no Novo pedido, pelo canal do pedido (com as taxas e a margem dele); no orçamento, a venda direta (precoVendaDireta).
+   Sempre com o preço sugerido já em centavos exatos (sugeridoCentavo). */
+function comCalcPreco(peca, custo, preco) {
+  const C = comCalc;
+  if (!C || !C.pedido) return precoVendaDireta(peca, custo, preco);
+  const x = precoNoCanal(peca, C.canal || SEM_CANAL, preco, custo);
+  return { ...x, sugeridoCentavo: arredCentavo(x.sugerido) };
+}
 const comLinhaVazia = linha => { const r = comLerLinha(linha); return !r.produtoId && !r.descricao && !r.conta && !(r.precoUnit > 0); };
 /* A faixa embaixo da linha de uma peça calculada: o custo de uma peça e o botão que abre a calculadora de novo com a conta dela. Sem conta: nada. */
 function comExtraConta(r) {
@@ -862,31 +1344,36 @@ function comPintarLinhaConta(linha) {
 }
 /* el: o botão "Mudar a conta" de uma linha (recalcula aquele item) ou nada (peça nova). */
 function comCalcularPeca(el) {
-  if (!FORM || !FORM.form || !FORM.o.orcamento || FORM.form.hidden) return;
+  if (!FORM || !FORM.form || (!FORM.o.orcamento && !FORM.o.pedido) || FORM.form.hidden) return;
   if (!S.filamentos.length) { toast('Cadastre um filamento antes: o custo da peça sai do preço por kg do filamento.', 'bad'); return; }
+  const pedido = !!FORM.o.pedido, canal = pedido ? byId('canais', (campoDoForm(FORM.form, 'canalId') || {}).value) || SEM_CANAL : null;
   const linha = el && el.closest ? el.closest('.row') : null, r = linha ? comLerLinha(linha) : null;
-  const conta = r ? contaDoItem(r.conta) : null, produto = conta ? byId('produtos', r.produtoId) : null;
+  const conta = r ? contaDoItem(r.conta) : null, produto = conta && !pedido ? byId('produtos', r.produtoId) : null;
   const insumosFixos = ((conta || {}).insumos || []).map(x => ({ ...x }));      // valem quando o campo de insumos não aparece
   const cc = cadCamposCusto(conta, S.insumos.length > 0);
   // a quantidade da linha como está (1,5 continua 1,5: arredondar mudava o total do orçamento num Usar sem mexer); peça nova, 1, inteira
-  const qtdLinha = conta && r.qtd > 0 ? r.qtd : 1, inteira = Number.isInteger(qtdLinha);
+  const qtdLinha = (conta || pedido) && r && r.qtd > 0 ? r.qtd : 1, inteira = Number.isInteger(qtdLinha);
+  // no pedido, a linha da peça escrita já tem o nome (e talvez a quantidade e o preço): a calculadora abre com eles, e com o acabamento dela
+  const daLinha = pedido && r ? { nome: r.descricao, qtd: qtdLinha, precoUnit: r.precoUnit > 0 ? r.precoUnit : '', acabamento: r.acab === '1', etapasAcabamento: r.etapas } : {};
   const vals = conta
     ? { nome: r.descricao, qtd: qtdLinha, materiais: conta.materiais, horas: conta.horas || '', extras: conta.extras || '',
-      insumos: conta.insumos, maoObra: conta.maoObra, precoUnit: r.precoUnit > 0 ? r.precoUnit : '' }
-    : { nome: '', qtd: 1, materiais: [], horas: '', extras: '', insumos: [], maoObra: [{ etapa: 'Preparo e embalagem', pessoaId: '', minutos: 10 }], precoUnit: '' };
-  // reaberta: o valor por peça segue a sugestão só se ainda é ela (senão é um valor que a pessoa escolheu, e fica)
-  const precoDigitado = !!conta && r.precoUnit > 0 && centavos(r.precoUnit) !== centavos(precoVendaDireta(conta, custoProduto(conta).custo).sugeridoCentavo);
-  comCalc = { linha, precoDigitado, idProduto: uid(), produtoId: produto ? produto.id : '' };
+      insumos: conta.insumos, maoObra: conta.maoObra, precoUnit: r.precoUnit > 0 ? r.precoUnit : '', ...(pedido ? { acabamento: r.acab === '1', etapasAcabamento: r.etapas } : {}) }
+    : { nome: '', qtd: 1, materiais: [], horas: '', extras: '', insumos: [], maoObra: [{ etapa: 'Preparo e embalagem', pessoaId: '', minutos: 10 }], precoUnit: '', ...daLinha };
+  comCalc = { linha, precoDigitado: false, idProduto: uid(), produtoId: produto ? produto.id : '', pedido, canal };
+  // reaberta: o valor por peça segue a sugestão só se ainda é ela (senão é um valor que a pessoa escolheu, e fica); no pedido, o preço que a linha
+  // já tinha (digitado antes de calcular) também fica
+  comCalc.precoDigitado = r && r.precoUnit > 0 && (!conta ? pedido : centavos(r.precoUnit) !== centavos(comCalcPreco(conta, custoProduto(conta).custo).sugeridoCentavo));
   cadFatiadoAtual = null; cadFatiadoSeq++;         // leitura do fatiador de uma janela anterior não vale para esta
   openForm({
     sobre: true,
-    title: conta ? 'Mudar a conta da peça' : 'Calcular peça sob encomenda',
+    title: conta ? 'Mudar a conta da peça' : pedido ? 'Calcular a peça' : 'Calcular peça sob encomenda',
     wide: true,
-    saveLabel: 'Usar no orçamento',
-    descartar: 'Descartar esta conta? O orçamento continua como estava.',
+    saveLabel: pedido ? 'Usar no pedido' : 'Usar no orçamento',
+    descartar: pedido ? 'Descartar esta conta? O pedido continua como estava.' : 'Descartar esta conta? O orçamento continua como estava.',
     // o link da linha discreta (Conferir, que abre a Configuração) fecha as duas janelas: uma pergunta só, que diz o que se perde (sairPara)
-    sair: baixoMexido => (baixoMexido ? 'O orçamento e esta conta ainda não foram salvos e vão ser descartados.'
-      : 'Esta conta ainda não foi usada no orçamento e vai ser descartada. O orçamento fecha como estava.'),
+    sair: baixoMexido => (pedido ? (baixoMexido ? 'O pedido e esta conta ainda não foram salvos e vão ser descartados.' : 'Esta conta ainda não foi usada no pedido e vai ser descartada. O pedido fecha como estava.')
+      : baixoMexido ? 'O orçamento e esta conta ainda não foram salvos e vão ser descartados.'
+        : 'Esta conta ainda não foi usada no orçamento e vai ser descartada. O orçamento fecha como estava.'),
     fatiadoDe: 'desta peça',
     fields: [
       { k: 'nome', label: 'Nome da peça', req: true, ph: 'Ex.: Troféu com o nome do time' },
@@ -899,11 +1386,16 @@ function comCalcularPeca(el) {
       cc.insumos,
       { type: 'titulo', label: 'Mão de obra' },
       cc.maoObra,
+      // no pedido, a peça escrita pode passar por acabamento: a ordem dela vai para Em acabamento antes de ficar pronta
+      ...(pedido ? [{ type: 'titulo', label: 'Acabamento' },
+        { k: 'acabamento', type: 'check', full: true, label: 'Passa por acabamento depois de imprimir: lixar, pintar, montar…' },
+        { k: 'etapasAcabamento', label: 'Etapas do acabamento', full: true, ph: 'Ex.: lixar, pintar e montar' }] : []),
       { type: 'titulo', label: 'Preço' },
-      { k: 'precoUnit', label: 'Valor por peça (R$)', type: 'number', hint: 'Vem com o preço sugerido da venda direta. Pode mudar.' },
+      { k: 'precoUnit', label: 'Valor por peça (R$)', type: 'number', hint: pedido ? `Vem com o preço sugerido para ${canal && canal.id ? canal.nome : 'o pedido'}. Pode mudar.` : 'Vem com o preço sugerido da venda direta. Pode mudar.' },
       produto ? { type: 'html', html: `<p class="hint" style="margin-top:0">Esta peça já está em Produtos (${esc(produto.nome)}). Mudar aqui muda só o orçamento.</p>` }
         : { k: 'cadastrar', type: 'check', full: true, label: 'Cadastrar também como produto',
-          hint: 'Entra em Produtos com esta conta e este valor na venda direta. Aí o Produzir do orçamento cria a ordem dela.' },
+          hint: pedido ? `Entra em Produtos com esta conta e este valor em ${canal && canal.id ? canal.nome : 'nenhum canal'}. Aí o pedido usa o produto (o estoque dele).`
+            : 'Entra em Produtos com esta conta e este valor na venda direta. Aí o Produzir do orçamento cria a ordem dela.' },
     ],
     vals,
     change(el) { if (el.name === 'precoUnit' && comCalc) comCalc.precoDigitado = el.value.trim() !== ''; },
@@ -929,19 +1421,19 @@ function comCalcPrevia(d, form, insumosFixos) {
   if (comCalc) comCalc.sugerido = 0;               // a sugestão de agora (o campo vazio volta para ela quando o cursor sai dele)
   if (!peca.materiais.length) return html + '<p class="hint" style="margin-top:10px">Informe o peso de pelo menos um filamento para ver o preço.</p>';
   if (c.semFilamento) html += '<p class="aviso txt-sm" style="margin-top:10px">Um dos filamentos foi excluído. Escolha outro para o custo ficar certo.</p>';
-  const sug = precoVendaDireta(peca, c.custo).sugeridoCentavo, campo = campoDoForm(form, 'precoUnit');
+  const sug = comCalcPreco(peca, c.custo).sugeridoCentavo, campo = campoDoForm(form, 'precoUnit');
   if (comCalc) comCalc.sugerido = sug;
   // o valor por peça acompanha a sugestão até a pessoa digitar outro; vazio com o cursor nele é a pessoa apagando para digitar outro valor:
   // fica vazio (a prévia segue a sugestão) até ela digitar ou sair do campo
   const apagando = !!campo && campo === document.activeElement && !campo.value.trim();
   if (campo && comCalc && !comCalc.precoDigitado && !apagando && sug > 0 && centavos(numTexto(campo.value) || 0) !== centavos(sug)) { campo.value = paraCampo(sug); validarNumero(campo); }
   const digitado = campo ? numTexto(campo.value) : NaN, preco = isFinite(digitado) && digitado > 0 ? arredCentavo(digitado) : sug;
-  const qtd = num(d.qtd) > 0 ? num(d.qtd) : 1, x = precoVendaDireta(peca, c.custo, preco), canal = canalDireto();
+  const qtd = num(d.qtd) > 0 ? num(d.qtd) : 1, x = comCalcPreco(peca, c.custo, preco), pedido = !!(comCalc && comCalc.pedido), canal = pedido ? comCalc.canal || SEM_CANAL : canalDireto();
   const usar = sug > 0 && centavos(preco) !== centavos(sug) ? ' <button type="button" class="btn ghost sm" onclick="comCalcUsarSugerido()">Usar</button>' : '';
   // o lucro por peça sai das linhas como aparecem (valor − taxa − frete − imposto − custo, cada um nos centavos mostrados): a conta exata dava
   // 1 centavo de diferença em 1 de cada 4 contas (18,19 − 1,09 − 9,82 mostrava 7,27). A fórmula do preço e o custo não mudam
   const lucro = !x.vende ? 0 : (comCentTela(preco) - (x.taxa > 0 ? comCentTela(x.taxa) : 0) - (x.frete > 0 ? comCentTela(x.frete) : 0) - comCentTela(x.imposto) - comCentTela(c.custo)) / 100;
-  return html + `<div class="calc com-calc-preco"><h4>Preço na venda direta${canal.id ? ' (' + esc(canal.nome) + ')' : ''}</h4>
+  return html + `<div class="calc com-calc-preco"><h4>${pedido ? (canal.id ? 'Preço em ' + esc(canal.nome) : 'Preço sem canal') : 'Preço na venda direta' + (canal.id ? ' (' + esc(canal.nome) + ')' : '')}</h4>
     ${comLinha(`Preço sugerido (margem de ${pct(x.margemAlvo)})`, sug > 0 ? brl(sug) + usar : 'as taxas e a margem passam de 100%')}
     ${comLinha('Valor por peça', preco > 0 ? brl(preco) : '—')}
     ${x.taxa > 0 ? comLinha('Taxa do canal', comMenos(x.taxa)) : ''}
@@ -971,7 +1463,7 @@ function comCalcUsar(d, insumosFixos) {
   const maoObra = (peca.maoObra || []).map(l => ({ etapa: l.etapa || '', pessoaId: l.pessoaId || '', minutos: l.minutos }));
   const insumos = (peca.insumos || []).filter(x => x.insumoId && x.qtd > 0).map(x => ({ insumoId: x.insumoId, qtd: x.qtd }));
   const base = { materiais, horas: num(d.horas), maoObra, insumos, extras: num(d.extras) };
-  const custo = custoProduto(base).custo, preco = d.precoUnit > 0 ? arredCentavo(d.precoUnit) : precoVendaDireta(base, custo).sugeridoCentavo;
+  const custo = custoProduto(base).custo, preco = d.precoUnit > 0 ? arredCentavo(d.precoUnit) : comCalcPreco(base, custo).sugeridoCentavo;
   if (!(preco > 0)) { toast('Informe o valor por peça.', 'bad'); return false; }
   const conta = contaDoItem({ ...base, custo, em: hoje() }), qtd = num(d.qtd) > 0 ? num(d.qtd) : 1;
   let produtoId = C.produtoId && byId('produtos', C.produtoId) ? C.produtoId : '', criado = false;
@@ -980,7 +1472,8 @@ function comCalcUsar(d, insumosFixos) {
     // antes, com os botões grandes de sempre e o cursor e o Enter em "Não cadastrar", como no Filamento novo (dois nomes iguais nas listas de
     // produto confundem a escolha; com o OK do navegador em foco, o 2º Enter de quem apertou duas vezes no Usar cadastrava sem ler). "Não
     // cadastrar" desmarca a caixa e volta para a conta: o Usar seguinte põe a peça só no orçamento
-    const chave = comChaveNome(nome), igual = S.produtos.find(p => comChaveNome(p.nome) === chave);
+    // (a peça escrita de um pedido não conta: ela fica fora de Produtos)
+    const chave = comChaveNome(nome), igual = produtosDoCatalogo().find(p => comChaveNome(p.nome) === chave);
     if (igual && C.mesmoNome !== chave) {
       perguntar('Produto com o mesmo nome', `Já existe o produto <b>${esc(String(igual.nome).trim())}</b> em Produtos. Dois produtos com o mesmo nome confundem a escolha nas listas.`, [
         { rotulo: 'Cadastrar outro com o mesmo nome', fn: () => { if (comCalc !== C || !FORM || !FORM.baixo) return; C.mesmoNome = chave; FORM.form.requestSubmit(); } },
@@ -992,16 +1485,18 @@ function comCalcUsar(d, insumosFixos) {
         } }]);
       return false;
     }
-    const direta = byId('canais', 'direta');
+    // o preço vai no canal da venda direta (no pedido, no canal do pedido)
+    const direta = C.pedido ? (C.canal && C.canal.id ? C.canal : null) : byId('canais', 'direta');
     put('produtos', { id: C.idProduto, nome, categoria: '', foto: null, arquivo: null, materiais, horas: base.horas, maoObra, maoObraMin: soma(maoObra, 'minutos'),
-      insumos, extras: base.extras, acabamento: false, etapasAcabamento: '', estoque: 0, estoqueMinimo: 0, sku: '', precos: direta ? { [direta.id]: preco } : {} });
+      insumos, extras: base.extras, acabamento: !!(C.pedido && d.acabamento), etapasAcabamento: C.pedido && d.acabamento ? String(d.etapasAcabamento || '').trim() : '',
+      estoque: 0, estoqueMinimo: 0, sku: '', precos: direta ? { [direta.id]: preco } : {} });
     produtoId = C.produtoId = C.idProduto; criado = true;
     // o orçamento lembra o que já entrou em Produtos por esta janela (se o outro aparelho o excluir, o aviso diz que o produto continua lá)
     FORM.baixo.produtosNovos = [...(FORM.baixo.produtosNovos || []), nome];
   }
   const B = voltarParaBaixo();
   comCalc = null;
-  if (B) comPorItemCalculado(B, C.linha, { produtoId, descricao: nome, qtd, precoUnit: preco, conta });
+  if (B) comPorItemCalculado(B, C.linha, { produtoId, descricao: nome, qtd, precoUnit: preco, conta, acab: !!d.acabamento, etapas: String(d.etapasAcabamento || '').trim() });
   if (criado) toast(`Produto “${nome}” cadastrado em Produtos.`);
 }
 /* Põe o item calculado no orçamento (B: a janela do orçamento, de volta): na linha que foi recalculada, numa linha ainda vazia ou numa nova. */
@@ -1010,12 +1505,24 @@ function comPorItemCalculado(B, linha, item) {
   if (!f || !corpo) return;
   let row = linha && linha.isConnected && corpo.contains(linha) ? linha : $$('.row', corpo).find(comLinhaVazia) || null;
   if (!row) { corpo.insertAdjacentHTML('beforeend', linhaHTML(f, f.novo ? f.novo() : {})); row = corpo.lastElementChild; }
+  const poe = (k, v) => { const el = $(`[data-col="${k}"]`, row); if (!el) return; el.value = v; if (el.dataset.num) validarNumero(el); };
+  if (B.o.pedido) {                                // no Novo pedido: o produto escrito, a quantidade, o preço (fica como escolhido) e a conta na linha
+    poe('produtoNome', item.descricao); poe('produtoId', byId('produtos', item.produtoId) ? item.produtoId : '');
+    poe('qtd', paraCampo(item.qtd)); poe('precoUnit', paraCampo(item.precoUnit));
+    const pr = $('[data-col="precoUnit"]', row); if (pr) pr.dataset.digitado = '1';
+    poe('conta', JSON.stringify(item.conta)); poe('acab', item.acab ? '1' : ''); poe('etapas', item.acab ? item.etapas || '' : ''); poe('fora', '');
+    comPvPintarFaixa(row);
+    B.sujo = true; B.atualizar();
+    try { row.scrollIntoView({ block: 'nearest' }); } catch (e) { /* sem rolagem: segue */ }
+    const bc = $('.row-extra [data-k="calc"]', row);
+    if (bc && !('ontouchstart' in window)) focarDeNovo(bc);
+    return;
+  }
   const col = f.cols.find(c => c.k === 'produtoId'), p = byId('produtos', item.produtoId);
   if (p && col) {                                  // o produto cadastrado agora entra nas listas de produto do orçamento (e nas linhas novas)
     if (!col.options.some(o => o[0] === p.id)) col.options.push([p.id, p.nome]);
     $$('[data-col="produtoId"]', form).forEach(sel => { if (![...sel.options].some(o => o.value === p.id)) sel.add(new Option(p.nome, p.id)); });
   }
-  const poe = (k, v) => { const el = $(`[data-col="${k}"]`, row); if (!el) return; el.value = v; if (el.dataset.num) validarNumero(el); };
   poe('produtoId', p ? p.id : '');
   poe('descricao', item.descricao);
   poe('qtd', paraCampo(item.qtd));
@@ -1236,16 +1743,32 @@ function comAprovarOrcamento(id) {
   render();
   toast(`Orçamento nº ${o.numero} aprovado.${lancou ? ' O sinal ficou em Contas a receber.' : ''}`);
 }
-/* Produzir o orçamento aprovado: uma ordem de produção para cada item do catálogo, e o orçamento fica marcado, para não criar duas vezes. A
-   janela mostra as ordens e pergunta "Entregar até" (os mesmos atalhos de data da Nova ordem e Sem data): esse dia vai no prazo de cada ordem
-   e, com a fila pela data de entrega, elas entram no lugar da data (a prévia e o aviso dizem onde). O prazo do orçamento é texto livre ("5 dias
-   úteis após a aprovação"): aparece como lembrete ao lado da pergunta e nenhuma data é tirada dele. Os códigos fixos (orçamento + item) fazem o
-   Produzir nos dois aparelhos ao mesmo tempo não criar as ordens em dobro. A janela fica aberta enquanto a pessoa escolhe a data: só é criado o
-   que ela mostra (os itens e a situação de quando abriu; se o outro aparelho mudou, nada entra e o aviso explica), e a marca do orçamento
-   confere a versão de quando a janela abriu, como as outras janelas (registro). */
-const comItensDoCatalogo = o => (o.itens || []).filter(i => byId('produtos', i.produtoId));
-/* O que a janela do Produzir mostra do orçamento: a situação e os itens do catálogo, com a quantidade de cada ordem. */
-const comChaveProduzir = o => comStatusOrc(o) + '|' + comItensDoCatalogo(o).map(i => i.produtoId + ':' + Math.max(1, Math.round(num(i.qtd)))).join(',');
+/* Produzir o orçamento aprovado: uma ordem de produção para cada item do catálogo e, desde a versão 27, para cada peça calculada (a conta dela
+   vira uma peça escrita, um produto escondido com o tempo e o filamento da conta) e para cada item escrito sem conta que a pessoa marcar como
+   "vai para a impressora" (vira uma peça escrita sem tempo: o Concluir pede o tempo e as gramas); o orçamento fica marcado, para não criar duas
+   vezes. A janela mostra as ordens e pergunta "Entregar até" (os mesmos atalhos de data da Nova ordem e Sem data): esse dia vai no prazo de cada
+   ordem e, com a fila pela data de entrega, elas entram no lugar da data (a prévia e o aviso dizem onde). O prazo do orçamento é texto livre ("5
+   dias úteis após a aprovação"): aparece como lembrete ao lado da pergunta e nenhuma data é tirada dele. Os códigos fixos (orçamento + item) fazem
+   o Produzir nos dois aparelhos ao mesmo tempo não criar as ordens em dobro (os do catálogo, 'orc-<orçamento>-<n>', os de sempre: uma aba ainda na
+   versão 26 chega aos mesmos). A janela fica aberta enquanto a pessoa escolhe a data: só é criado o que ela mostra (os itens e a situação de quando
+   abriu; se o outro aparelho mudou, nada entra e o aviso explica), e a marca do orçamento confere a versão de quando a janela abriu, como as outras
+   janelas (registro). Com nada para a impressora (só itens escritos, nenhum marcado), o orçamento fica marcado sem ordens e o Painel para de
+   lembrar dele. */
+/* O que o Produzir pode criar: os itens do catálogo (tipo 'cat', n: a posição entre eles, a do código de sempre), as peças calculadas ('calc', com a
+   conta) e os itens escritos sem conta ('esc', a janela pergunta). k: a posição do item entre os itens que valem no orçamento (comItensOrc): o
+   código da peça escrita ('pe-o<orçamento>-<k>') e o da ordem dela ('orc-<orçamento>-e<k>'), os mesmos que a venda do orçamento procura. */
+function comParaProduzir(o) {
+  let n = 0;
+  return comItensOrc(o.itens).map((i, k) => {
+    const p = byId('produtos', i.produtoId), qtd = Math.max(1, Math.round(num(i.qtd)));
+    if (p) return { tipo: 'cat', n: n++, k, p, nome: p.nome, qtd, i };
+    return { tipo: i.conta ? 'calc' : 'esc', k, nome: i.descricao, qtd, conta: i.conta || null, i };
+  });
+}
+/* A peça escrita que o Produzir criou para o item k do orçamento (para a venda do orçamento tirar do estoque dela), ou null. */
+const comPecaDoOrcamento = (o, k, nome) => { const p = byId('produtos', codigoDoPedido('pe-o', o.id, k)); return ehPecaEscrita(p) && chaveNome(p.nome) === chaveNome(nome) ? p : null; };
+/* O que a janela do Produzir mostra do orçamento: a situação e os itens que ela pode criar, com a quantidade de cada ordem. */
+const comChaveProduzir = o => comStatusOrc(o) + '|' + comParaProduzir(o).map(x => (x.tipo === 'cat' ? x.p.id : x.tipo + ':' + x.k + ':' + chaveNome(x.nome) + ':' + JSON.stringify(x.conta)) + ':' + x.qtd).join(',');
 /* O dia como o aviso diz: "hoje", "amanhã", "em 09/12". */
 const comDiaTxt = iso => { const t = opDia(iso); return /^\d/.test(t) ? 'em ' + t : t; };
 /* As ordens deste orçamento já existem (o outro aparelho produziu antes, talvez com outra data de entrega): o aviso diz a data delas quando ela
@@ -1264,24 +1787,33 @@ function comProduzirOrcamento(id) {
   const o = byId('orcamentos', id);
   if (!o) return;
   if (o.ordensGeradas) { toast('As ordens deste orçamento já foram criadas.'); return; }
-  const itens = comItensDoCatalogo(o);
-  if (!itens.length) { toast('Este orçamento não tem itens do catálogo para produzir.'); return; }
-  const linhas = itens.map(i => `<li>${esc(nf(Math.max(1, Math.round(num(i.qtd)))))}× ${esc(byId('produtos', i.produtoId).nome)}</li>`).join('');
+  const todos = comParaProduzir(o), fixos = todos.filter(x => x.tipo !== 'esc'), escritos = todos.filter(x => x.tipo === 'esc');
+  if (!todos.length) { toast('Este orçamento não tem itens para produzir.'); return; }
+  const linhas = fixos.map(x => `<li>${esc(nf(x.qtd))}× ${esc(x.nome)}${x.tipo === 'calc' ? ' <small>(peça calculada)</small>' : ''}</li>`).join('');
   const lembrete = String(o.prazo ?? '').trim(), abertaEm = Date.now(), mostrado = comChaveProduzir(o);
+  // o que a janela vai criar: as ordens fixas (catálogo e peças calculadas) e os itens escritos marcados ("vai para a impressora")
+  const marcados = form => fixos.concat(escritos.filter(x => { const c = form && form.querySelector(`.com-prod-esc input[data-k="${x.k}"]`); return !!c && c.checked; }));
+  const rotulo = n => (n === 1 ? 'Criar a ordem' : n ? `Criar ${nf(n)} ordens` : 'Nada vai para a impressora');
   comProdSemData = false;
   openForm({
-    title: `Produzir o orçamento nº ${o.numero}`, saveLabel: itens.length === 1 ? 'Criar a ordem' : `Criar ${nf(itens.length)} ordens`,
+    title: `Produzir o orçamento nº ${o.numero}`, saveLabel: rotulo(fixos.length),
     registro: ['orcamentos', id],                     // o orçamento mudado em outro aparelho com a janela aberta: nada entra (a versão de quando abriu)
     fields: [
-      { type: 'html', html: `<div class="com-prod"><div class="op-rot2">${itens.length === 1 ? 'Ordem de produção' : 'Ordens de produção'}</div><ul class="com-prod-itens">${linhas}</ul></div>` },
+      ...(fixos.length ? [{ type: 'html', html: `<div class="com-prod"><div class="op-rot2">${fixos.length === 1 ? 'Ordem de produção' : 'Ordens de produção'}</div><ul class="com-prod-itens">${linhas}</ul></div>` }] : []),
+      // o item escrito sem conta: a pessoa marca o que vai para a impressora (vira uma peça escrita sem tempo); nada vem marcado (serviço, frete, modelagem)
+      ...(escritos.length ? [{ type: 'html', html: `<div class="com-prod-esc"><div class="op-rot2">${escritos.length === 1 ? 'Item escrito: vai para a impressora?' : 'Itens escritos: marque o que vai para a impressora'}</div>${escritos.map(x =>
+        `<label class="check"><input type="checkbox" data-k="${x.k}"> <span>${esc(nf(x.qtd))}× ${esc(x.nome)}</span></label>`).join('')}<p class="hint" style="margin:4px 0 0">O que for vira uma peça escrita sem tempo: o tempo e as gramas ficam para quando ela ficar pronta.</p></div>` }] : []),
       { k: 'prazo', label: 'Entregar até', type: 'date', full: true },
       ...(lembrete ? [{ type: 'html', html: `<p class="hint com-prod-lembrete">Prazo combinado no orçamento: “${esc(lembrete.slice(0, 160))}”</p>` }] : []),
     ],
     vals: { prazo: '' },
-    change: el => { if (el.name === 'prazo') { comProdSemData = false; comProdPintar(); } },
+    change: (el, form) => {
+      if (el.name === 'prazo') { comProdSemData = false; comProdPintar(); return; }
+      if (el.dataset && el.dataset.k !== undefined) { const b = $('button[type=submit]', form); if (b) b.textContent = rotulo(marcados(form).length); }
+    },
     // a prévia conta as ordens que a janela mostra (as de quando ela abriu)
-    preview: d => comPreviaProduzir(itens, d.prazo),
-    save: d => {
+    preview: (d, form) => comPreviaProduzir(marcados(form), d.prazo),
+    save: (d, form) => {
       const atual = byId('orcamentos', id), prazo = EH_DATA.test(String(d.prazo || '')) ? String(d.prazo).slice(0, 10) : '';
       if (!atual) { toast('Outro aparelho excluiu este orçamento enquanto a janela estava aberta. Nada foi criado.', 'bad'); return; }
       if (atual.ordensGeradas) { toast(comJaProduzido(id, prazo) || 'As ordens deste orçamento já foram criadas em outro aparelho. Nada foi criado em dobro.', 'warn'); return; }
@@ -1292,17 +1824,36 @@ function comProduzirOrcamento(id) {
           : `Outro aparelho mudou os itens do orçamento nº ${atual.numero} com a janela aberta. Nada foi criado: confira e produza de novo.`, 'bad');
         return;
       }
-      const its = comItensDoCatalogo(atual);
-      const clienteId = byId('clientes', atual.clienteId) ? atual.clienteId : '';
-      const marca = marcaDesfazer();
-      // códigos fixos (orçamento + item): "Produzir" nos dois aparelhos ao mesmo tempo não cria as ordens em dobro
-      const criadas = its.map((i, n) => novaOrdem({ id: ('orc-' + atual.id).slice(0, 58) + '-' + n, produtoId: i.produtoId, qtd: i.qtd, clienteId,
-        obs: 'Orçamento nº ' + atual.numero, orcamentoId: atual.id, prazo }));
+      const escolhidos = new Set(marcados(form).map(x => x.tipo + ':' + x.k)), fazer = comParaProduzir(atual).filter(x => escolhidos.has(x.tipo + ':' + x.k));
+      const clienteId = byId('clientes', atual.clienteId) ? atual.clienteId : '', obs = 'Orçamento nº ' + atual.numero;
+      const marca = marcaDesfazer(), venda = S.vendas.find(v => v.orcamentoId === atual.id), ligadas = new Set();
+      // cada linha do pedido já registrado e o item do orçamento de onde ela veio: a venda do orçamento faz as linhas na mesma ordem
+      // (comItensParaVenda: um item pode virar duas linhas pelos centavos); se o orçamento mudou depois e as linhas não batem, vale o nome
+      const linhasOrc = venda ? comItensParaVenda(atual) : [], vIt = venda && Array.isArray(venda.itens) ? venda.itens : [];
+      const mesmaOrdem = !!venda && linhasOrc.length === vIt.length && linhasOrc.every((l, j) => !!vIt[j] && chaveNome(l.descricao) === chaveNome(vIt[j].produtoNome) && num(l.qtd) === num(vIt[j].qtd));
+      // códigos fixos (orçamento + item): "Produzir" nos dois aparelhos ao mesmo tempo não cria as ordens em dobro. A peça calculada e o item escrito
+      // marcado viram uma peça escrita (o produto escondido, com a conta dela ou sem tempo), na mesma gravação. Com a venda do orçamento já
+      // registrada, as linhas dela que vieram daquele item (dois itens escritos com o mesmo nome são duas peças) passam a sair do estoque dessa peça
+      // (como se a venda viesse depois): quando a ordem terminar, a peça não sobra nas Peças prontas
+      const criadas = fazer.map(x => {
+        if (x.tipo === 'cat') return novaOrdem({ id: ('orc-' + atual.id).slice(0, 58) + '-' + x.n, produtoId: x.p.id, qtd: x.qtd, clienteId, obs, orcamentoId: atual.id, prazo });
+        const peca = pecaEscrita(codigoDoPedido('pe-o', atual.id, x.k), x.nome, x.conta, null);
+        if (venda) itensVenda(venda).forEach((it, j) => {
+          if (ligadas.has(j) || it.produtoId || !Array.isArray(venda.itens) || !venda.itens[j] || chaveNome(it.produtoNome) !== chaveNome(x.nome)) return;
+          if (mesmaOrdem && linhasOrc[j].item !== x.k) return;
+          ligadas.add(j); venda.itens[j].produtoId = peca.id; peca.estoque -= it.qtd;
+        });
+        put('produtos', peca);
+        return novaOrdem({ id: codigoDoPedido('orc-', atual.id, 'e' + x.k), produtoId: peca.id, qtd: x.qtd, clienteId, obs, orcamentoId: atual.id, prazo });
+      });
+      if (venda && ligadas.size) put('vendas', venda);
       atual.ordensGeradas = true;
+      if (!criadas.length) atual.semProducao = true;          // nada para a impressora: o orçamento fica marcado e o Painel para de lembrar dele
       put('orcamentos', atual);
       // os dois aparelhos ao mesmo tempo: o banco fica com as ordens do outro (o código fixo), e o aviso diz a data de entrega que valeu
       FILA.filter(g => g.n > marca).forEach(g => { g.explicar = () => { const t = comJaProduzido(id, prazo); if (!t) return false; toast(t, 'warn'); return true; }; });
-      toast(`${criadas.length === 1 ? '1 ordem criada' : nf(criadas.length) + ' ordens criadas'}: ${comOndeNaFila(criadas.map(x => x.id))}.`);
+      toast(criadas.length ? `${criadas.length === 1 ? '1 ordem criada' : nf(criadas.length) + ' ordens criadas'}: ${comOndeNaFila(criadas.map(x => x.id))}.`
+        : `Nada foi para a impressora. O orçamento nº ${atual.numero} não vai mais lembrar de produzir.`);
     },
   });
   const form = FORM.form, pz = campoDoForm(form, 'prazo'), dono = pz && pz.closest('.grid > div');
@@ -1337,13 +1888,14 @@ function comOndeNaFila(ids) {
   return `${verbo} em ${ns.length > 1 ? ns.slice(0, -1).join(', ') + ' e ' + ns[ns.length - 1] : ns[0]} lugar na fila`;
 }
 /* A prévia da janela: o dia de entrega, quando as ordens ficam prontas pela fila (a mesma conta da Nova ordem, 24 horas por dia: previsaoOrdensNovas,
-   em calc.js), com "passa do prazo" quando o dia escolhido não dá tempo (ou já passou), e onde elas entram na fila (pela data, ou no fim). its: os
-   itens que a janela mostra. */
+   em calc.js), com "passa do prazo" quando o dia escolhido não dá tempo (ou já passou), e onde elas entram na fila (pela data, ou no fim). its: as
+   ordens que a janela vai criar (comParaProduzir: as fixas e os itens escritos marcados). */
 function comPreviaProduzir(its, prazo) {
   const dia = EH_DATA.test(String(prazo || '')) ? String(prazo).slice(0, 10) : '';
   if (!its || !its.length) return '';
   const um = its.length === 1, entra = um ? 'ela entra' : 'elas entram';
-  const prev = previsaoOrdensNovas(its.map(i => { const p = byId('produtos', i.produtoId); return num(p ? p.horas : 0) * Math.max(1, Math.round(num(i.qtd))); }), dia);
+  // as horas de cada ordem: as do produto do catálogo ou as da conta da peça calculada (a peça escrita sem conta ainda não tem tempo)
+  const prev = previsaoOrdensNovas(its.map(x => (x.tipo === 'cat' ? num(x.p.horas) : x.conta ? num(x.conta.horas) : 0) * x.qtd), dia);
   const passa = !!dia && dataLocal(new Date(prev.fim)) > dia;
   let onde = (um ? 'Ela entra' : 'Elas entram') + ' no fim da fila da impressora.';
   if (filaPelaEntrega() && dia) {
@@ -1370,7 +1922,8 @@ function comItensParaVenda(o) {
   itens.forEach((i, k) => {
     const inteiro = Number.isInteger(i.qtd) && i.qtd >= 1, v = valores[k];
     const custo = i.conta ? { custoUnit: i.conta.custo * (inteiro ? 1 : i.qtd) } : i.produtoId ? {} : { custoUnit: 0 };
-    const item = (qtd, cents) => out.push({ produtoId: i.produtoId, descricao: i.descricao, qtd, precoUnit: cents / 100, ...custo });
+    // item: a posição do item no orçamento (comItensOrc), para achar a peça escrita que o Produzir criou para ele (comPecaDoOrcamento)
+    const item = (qtd, cents) => out.push({ produtoId: i.produtoId, descricao: i.descricao, qtd, precoUnit: cents / 100, ...custo, item: k });
     if (!inteiro) { item(1, v); return; }
     const un = Math.floor(v / i.qtd), resto = v - un * i.qtd;           // 0 ≤ resto < qtd: "resto" unidades ficam com 1 centavo a mais
     if (!resto) { item(i.qtd, un); return; }
@@ -1380,7 +1933,9 @@ function comItensParaVenda(o) {
   return out;
 }
 /* Registra a venda de um orçamento aprovado: UM pedido com todos os itens, com o preço combinado, o cliente e o
-   canal escolhido. As peças do catálogo saem do estoque de prontas. O restante (total − sinal) pode ficar a receber. */
+   canal escolhido. As peças do catálogo saem do estoque de prontas (e as peças escritas que o Produzir criou para o orçamento, do estoque delas:
+   comPecaDoOrcamento). O restante (total − sinal) pode ficar a receber. Desde a versão 27 o pedido leva o nome do cliente que não está em Clientes
+   (vendas.clienteNome) e a entrega: o prazo das ordens do orçamento (o Produzir pergunta "Entregar até") ou, sem ele, a janela pergunta. */
 function comFaturarOrcamento(id) {
   const o = byId('orcamentos', id);
   if (!o) return;
@@ -1392,8 +1947,14 @@ function comFaturarOrcamento(id) {
   const restante = Math.max(0, arred(t.total - sinalReal, 2)), temRestante = restante > 0;
   const canais = comPorNome(S.canais);
   const padrao = byId('canais', 'direta') || canais[0] || comSemCanal;
-  // itens do pedido: a peça sob encomenda com o custo da conta dela; os avulsos sem conta entram sem custo de peça
-  const itensPedido = itens.map(i => ({ produtoId: i.produtoId, produtoNome: i.descricao, qtd: i.qtd, precoUnit: i.precoUnit, custoUnit: i.custoUnit }));
+  // itens do pedido: a peça sob encomenda com o custo da conta dela; os avulsos sem conta entram sem custo de peça; o item que o Produzir mandou
+  // para a impressora sai do estoque da peça escrita dele (o estoque dela volta a zero quando a ordem termina)
+  const itensDoPedido = x => comItensParaVenda(x).map(i => ({ produtoId: i.produtoId || (comPecaDoOrcamento(x, i.item, i.descricao) || {}).id || '', produtoNome: i.descricao, qtd: i.qtd,
+    precoUnit: i.precoUnit, custoUnit: i.custoUnit }));
+  const itensPedido = itensDoPedido(o);
+  // a entrega: o dia das ordens do orçamento (o mais cedo); sem ele, a janela pergunta
+  const entregaDasOrdens = x => [...new Set(S.ordens.filter(y => y.orcamentoId === x.id).map(y => prazoDaFila(y)).filter(Boolean))].sort()[0] || '';
+  const entregaOrc = entregaDasOrdens(o);
   // o que esta janela mostra: se o orçamento mudar em outro aparelho com ela aberta, a venda não sai com valores velhos
   const fotoOrc = x => JSON.stringify([comItensParaVenda(x), arred(totalOrcamento(x).total, 2), arred(comSinalEmContas(x), 2)]);
   const fotoAbertura = fotoOrc(o);
@@ -1402,6 +1963,7 @@ function comFaturarOrcamento(id) {
     { k: 'data', label: 'Data da venda', type: 'date', req: true },
     { k: 'canalId', label: 'Por onde foi vendido', type: 'select', options: canais.length ? canais.map(c => [c.id, c.nome]) : [['', 'Sem canal']] },
     { k: 'frete', label: 'Frete pago pela Nexos neste pedido (R$)', type: 'number', hint: 'Deixe 0 se o cliente pagou ou retirou' },
+    ...(entregaOrc ? [] : [{ k: 'entrega', label: 'Entregar até', type: 'date' }]),
   ];
   if (temRestante) {
     fields.push(
@@ -1419,13 +1981,14 @@ function comFaturarOrcamento(id) {
     change(el, form) {
       if (el.name === 'frete') { freteDigitado = el.value.trim() !== ''; return; }
       if (el.name === 'restante') { comMostrarVencimento(form, 'restante'); return; }
+      if (el.name === 'entrega') { form.dataset.semData = ''; comPintarAtalhos(form); return; }
       if (el.name !== 'canalId' || freteDigitado) return;
       const c = byId('canais', el.value);
       form.elements.frete.value = paraCampo(c ? num(c.frete) : 0);
     },
     preview: d => {
       const s = simularVenda({ canalId: d.canalId, frete: d.frete, itens: itensPedido });
-      const cs = comContaSinal(o), faltas = comFaltasEstoque(itens);
+      const cs = comContaSinal(o), faltas = comFaltasEstoque(itensPedido), dia = entregaOrc || prazoDaFila({ prazo: d.entrega });
       const situacaoSinal = cs ? (cs.pagoEm ? 'já recebido' : 'em Contas a receber') : 'não lançado em Contas';
       return `<div class="calc"><h4>Resumo do pedido</h4>
         ${s.itens.map(i => comLinha(`${nf(i.qtd)}× ${esc(i.produtoNome)}`, brl(i.bruto))).join('')}
@@ -1438,6 +2001,7 @@ function comFaturarOrcamento(id) {
         ${sinalReal > 0 ? comH4('Pagamento') + comLinha(`Sinal em Contas — ${situacaoSinal}`, brl(sinalReal)) + comLinha('Restante', brl(restante))
           : t.sinal > 0 ? comH4('Pagamento') + comLinha(`Sinal combinado (${comPctTxt(t.sinalPct)}) — ${situacaoSinal}`, brl(t.sinal)) : ''}
         ${temRestante && d.restante === 'receber' ? comLinha('Fica em Contas a receber', `${brl(restante)} · ${d.vencimento ? 'vence ' + esc(dataBR(d.vencimento)) : 'sem vencimento'}`, 'aviso') : ''}
+        ${comLinha(entregaOrc ? 'Entregar até (o dia das ordens)' : 'Entregar até', dia ? esc(dataBR(dia)) : 'sem data')}
         </div>${faltas.length ? comAviso(`Ainda não há peças prontas suficientes de: ${esc(faltas.map(f => f.p.nome).join(', '))}. Dá para registrar mesmo assim; o estoque fica negativo até a produção terminar.`) : ''}
         ${temRestante ? '' : '<p class="hint">O sinal cobre o total do pedido.</p>'}
         <p class="hint">Vira um pedido em Vendas e estoque, ligado a este cliente. Itens avulsos sem conta entram sem custo de peça.</p>`;
@@ -1458,9 +2022,13 @@ function comFaturarOrcamento(id) {
       }
       const clienteId = byId('clientes', atual.clienteId) ? atual.clienteId : '', nome = comClienteOrc(atual);
       const sinalAgora = comSinalEmContas(atual), resto = Math.max(0, arred(totalOrcamento(atual).total - sinalAgora, 2));
-      // código fixo (o do orçamento): registrar a mesma venda em dois aparelhos não cria dois pedidos nem baixa o estoque duas vezes
-      const v = registrarVenda({ id: ('ov-' + atual.id).slice(0, 64), data: d.data, canalId: d.canalId, frete: d.frete, clienteId,
-        obs: 'Orçamento nº ' + atual.numero, orcamentoId: atual.id, itens: itensPedido });
+      const entrega = entregaDasOrdens(atual) || prazoDaFila({ prazo: d.entrega });
+      // código fixo (o do orçamento): registrar a mesma venda em dois aparelhos não cria dois pedidos nem baixa o estoque duas vezes. O cliente
+      // que não está em Clientes vai escrito no pedido
+      const v = registrarVenda({ id: ('ov-' + atual.id).slice(0, 64), data: d.data, canalId: d.canalId, frete: d.frete, clienteId, clienteNome: clienteId ? '' : nome, entrega,
+        obs: 'Orçamento nº ' + atual.numero, orcamentoId: atual.id, itens: itensDoPedido(atual) });
+      // a peça escrita do orçamento que já imprimiu antes da venda: o pedido já nasce com o custo da produção (versão 27; mesma gravação)
+      acertarCustoDoPedido(v);
       const vaiReceber = receber && resto > 0;
       if (vaiReceber) {
         criarConta({ tipo: 'receber',
@@ -1472,6 +2040,7 @@ function comFaturarOrcamento(id) {
     },
   });
   if (temRestante && FORM && FORM.form) comMostrarVencimento(FORM.form, 'restante');
+  if (!entregaOrc && FORM && FORM.form) { comAtalhosData(FORM.form, 'entrega'); manterCursorNoCampo(FORM.form); }
 }
 function comExcluirOrcamento(id) {
   const o = byId('orcamentos', id);

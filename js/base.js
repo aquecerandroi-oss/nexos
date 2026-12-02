@@ -1141,7 +1141,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 30;
+const VERSAO = 31;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1703,6 +1703,8 @@ function arquivoHTML(f, v) {
    select (options: [[valor, rótulo]]), textarea, check, rows (cols: [...]), file, titulo, html. */
 function campo(f, v, pre = 'c') {
   if (f.type === 'html') return `<div class="full">${f.html}</div>`;
+  // escondido (ex.: o código do cliente escolhido no pedido, ao lado do nome escrito): só o campo, sem rótulo e sem lugar na grade
+  if (f.type === 'hidden') return controle(f, v, `name="${esc(f.k)}"`);
   if (f.type === 'titulo') return `<div class="full form-sec">${esc(f.label)}</div>`;
   const cls = f.full || f.type === 'rows' || f.type === 'textarea' ? ' class="full"' : '';
   const hint = f.hint ? `<div class="hint">${esc(f.hint)}</div>` : '';
@@ -2373,7 +2375,8 @@ function iniProcurar(txt) {
   if (!verbo) NAV.forEach(([g, its]) => its.forEach(([k, t]) => add('Ir para', 5, iniNota(t, INI_OUTROS[k], palavras), { t, s: g, ic: k, a: [['Abrir', () => ir(k)]] })));
   if (nomes.length || (verbo && !numeros.length && palavras.length === 1)) {
     const todos = !nomes.length;                                          // só o verbo: os mais prováveis daquele verbo
-    if (!['comprar', 'repor', 'pagar', 'receber', 'feito'].includes(verbo)) S.produtos.forEach(p => {
+    // os produtos do catálogo (a peça escrita de um pedido fica fora, como nas outras listas de escolher)
+    if (!['comprar', 'repor', 'pagar', 'receber', 'feito'].includes(verbo)) produtosDoCatalogo().forEach(p => {
       const ep = soma(S.ordens.filter(o => o.produtoId === p.id && ORDEM_ABERTA(o)), 'qtd'), sug = sugestoesProducao().find(s => s.p.id === p.id);
       // o número que faz parte do nome do produto ("vaso 15" no Vaso 15 cm) é do nome, não a quantidade: só o número que sobra depois
       // de casar o nome vira a quantidade ("vender vaso 15 2"); sem ele, a venda e a ordem abrem com 1, como sempre
@@ -2415,7 +2418,7 @@ function iniProcurar(txt) {
       });
     }
     if (!todos && (!verbo || verbo === 'vender')) S.clientes.forEach(c => {
-      const hc = historicoCliente(c.id), vender = ['Vender', () => { comNovaVenda(); setCampo('clienteId', c.id); }];
+      const hc = historicoCliente(c.id), vender = ['Vender', () => comNovaVenda(undefined, undefined, { clienteId: c.id })];
       add('Clientes', 2, iniNota(c.nome, (c.telefone || '') + ' ' + (c.cidade || '') + ' cliente', nomes), { t: c.nome, ic: 'clientes', reg: ['clientes', c.id],
         s: [opPl(hc.vendas.length, 'pedido', 'pedidos'), hc.aReceber > 0 ? 'deve ' + brl(hc.aReceber) : '', c.telefone].filter(Boolean).join(' · '),
         a: verbo === 'vender' ? [vender, ['Histórico', () => comHistoricoCliente(c.id)], ['Editar', () => comEditarCliente(c.id)]] : [['Histórico', () => comHistoricoCliente(c.id)], vender, ['Editar', () => comEditarCliente(c.id)]] });

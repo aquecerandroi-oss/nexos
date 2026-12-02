@@ -169,7 +169,7 @@ const shpIdVenda = sn => ('shp-' + String(sn || '').replace(/[^A-Za-z0-9_-]/g, '
 /* Canal da Shopee no Nexos: o padrão (id 'shopee') ou o primeiro com Shopee no nome. */
 const shpCanal = () => byId('canais', 'shopee') || S.canais.find(c => /shopee/i.test(c.nome || '')) || null;
 /* Produto do Nexos com o mesmo código (SKU) do item na Shopee. */
-const shpProduto = sku => (sku ? S.produtos.find(p => shpNorm(p.sku) && shpNorm(p.sku) === shpNorm(sku)) : null) || null;
+const shpProduto = sku => (sku ? produtosDoCatalogo().find(p => shpNorm(p.sku) && shpNorm(p.sku) === shpNorm(sku)) : null) || null;
 async function shpImportar() {
   if (DEMO) return toast('Na demonstração a integração com a Shopee fica desligada.');
   if (!shpStatus || shpStatus.erro) await shpCarregarStatus();
@@ -200,7 +200,8 @@ function shpListaHTML() {
   const r = shpResultado, pedidos = (r && r.pedidos) || [];
   const avisos = ((r && r.avisos) || []).map(a => `<p class="hint aviso">${esc(a)}</p>`).join('');
   if (!pedidos.length) return vazio('Nenhum pedido neste período.') + avisos;
-  const opcoes = [['', '— sem produto (entra só o valor) —'], ...S.produtos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(p => [p.id, p.nome])];
+  // os produtos do catálogo (a peça escrita de um pedido fica fora, como nas outras listas de escolher)
+  const opcoes = [['', '— sem produto (entra só o valor) —'], ...produtosDoCatalogo().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(p => [p.id, p.nome])];
   const linhas = pedidos.map((o, k) => {
     const ja = byId('vendas', shpIdVenda(o.order_sn)) || S.vendas.find(v => v.shopeeOrderSn && v.shopeeOrderSn === o.order_sn);
     const situ = SHP_SITUACAO[o.status] || o.status || '—';

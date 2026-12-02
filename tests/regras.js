@@ -67,7 +67,10 @@
   // 7. reabrir e concluir de novo
   reabrirOrdem(O, 'fila');
   ok('reabrir: devolve tudo', F.estoqueG === 1450 && I.estoque === 20 && P.estoque === -2 && horimetro() === 0, [F.estoqueG, I.estoque, P.estoque, horimetro()]);
-  ok('alerta de estoque negativo', alertas().some(a => /Estoque negativo/.test(a.texto)), alertas());
+  // desde a versão 27 o aviso desconta o que já está em produção: a ordem reaberta, na fila, cobre as 2 peças que faltam (sem aviso); sem ela na
+  // produção, o aviso aparece como sempre
+  ok('alerta de estoque negativo', (() => { const st = O.status; O.status = 'concluido'; REV++; const tem = alertas().some(a => /Estoque negativo/.test(a.texto)); O.status = st; REV++;
+    return tem && !alertas().some(a => /Estoque negativo/.test(a.texto)); })(), alertas());
   concluirOrdem(O);
   ok('concluir de novo', F.estoqueG === 1150 && I.estoque === 14 && P.estoque === 1, [F.estoqueG, I.estoque, P.estoque]);
 
@@ -822,7 +825,8 @@
     [t1, t2, t3].forEach(t => t._sair());
   });
   await tenta(['janelas: ao abrir Vender o cursor vai para a quantidade, nunca para a data'], async () => {
-    comNovaVenda();
+    // o Vender abre a venda já com o produto escolhido (desde a versão 20); desde a versão 27 a venda vazia começa no Cliente, o primeiro campo
+    comNovaVenda('prod-e1b');
     const a = document.activeElement;
     ok('janelas: ao abrir Vender o cursor vai para a quantidade, nunca para a data', !!a && a.type !== 'date' && a.dataset.col === 'qtd', [a && a.tagName, a && a.type, a && (a.name || a.dataset.col)]);
   });
@@ -1168,7 +1172,8 @@
   put('insumos', { id: 'p2-i1', nome: 'Caixa Pouca', unidade: 'un', custo: 1, estoque: 3, minimo: 5 });
   put('insumos', { id: 'p2-i2', nome: 'Caixa Zero', unidade: 'un', custo: 1, estoque: 0, minimo: 5 });
   put('produtos', { id: 'p2-a', nome: 'Peça A', materiais: [{ filamentoId: 'p2-f3', pesoG: 50 }], horas: 60, estoque: 0, estoqueMinimo: 4, precos: { direta: 30 } });
-  put('produtos', { id: 'p2-b', nome: 'Peça B', materiais: [{ filamentoId: 'p2-f3', pesoG: 20 }], horas: 1, estoque: -2, precos: { direta: 30 } });
+  // (estoque -5: as 3 ordens dela na fila cobrem 3; desde a versão 27 o aviso de estoque negativo desconta o que já está em produção)
+  put('produtos', { id: 'p2-b', nome: 'Peça B', materiais: [{ filamentoId: 'p2-f3', pesoG: 20 }], horas: 1, estoque: -5, precos: { direta: 30 } });
   put('produtos', { id: 'p2-c', nome: 'Peça C', materiais: [{ filamentoId: 'p2-f3', pesoG: 20 }], horas: 1, estoque: 0, acabamento: true, precos: { direta: 30 } });
   const o_ = (id, produtoId, ordem, extra = {}) => put('ordens', { id, produtoId, qtd: 1, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(120), ordem, ...extra });
   o_('p2-o0', 'p2-b', 101);                                                          // a primeira da fila (sem "Na frente")
@@ -1207,7 +1212,8 @@
       primeira: !/data-id="p2-o0"[^>]*onclick="opFrente/.test(p), pronto: tem('opAcabamentoPronto', 'p2-o4', 'Pronto'), produzir: tem('comProduzirOrcamento', 'p2-orc', 'Produzir'),
       criar: new RegExp(`data-id="p2-a" data-qtd="3" data-cod="${codigoSugestao('p2-a')}" onclick="opCriarDaSugestao\\(this\\.dataset\\.id, this\\.dataset\\.qtd, this\\.dataset\\.cod\\)">Criar ordem<`).test(p),
       pagar: tem('ctaPagar', 'p2-ct1', 'Pagar') && tem('ctaPagar', 'p2-ct2', 'Pagar') && tem('ctaPagar', 'p2-ct4', 'Pagar'), receber: tem('ctaPagar', 'p2-ct3', 'Receber'),
-      abrir: /href="#vendas">Abrir</.test(p) && /href="#config">Abrir</.test(p),
+      // (desde a versão 27 o estoque negativo tem Produzir no lugar do Abrir da tela de vendas)
+      abrir: tem('opProduzirFalta', 'p2-b', 'Produzir') && /href="#config">Abrir</.test(p),
       comprei: ['p2-f1', 'p2-f2'].every(id => new RegExp(`data-t="fil" data-id="${id}" onclick="cadComprei\\(this\\.dataset\\.t, this\\.dataset\\.id\\)">Comprei<`).test(p)),
       repor: ['p2-i1', 'p2-i2'].every(id => new RegExp(`data-t="ins" data-id="${id}" onclick="cadComprei\\(this\\.dataset\\.t, this\\.dataset\\.id\\)">Repor<`).test(p)) };
     ok('Painel: cada linha tem o botão que resolve (Feito, Na frente, Pronto, Criar ordem com o código fixo, Produzir, Pagar, Receber, Comprei e Repor)', Object.values(botoes).every(Boolean), botoes);
@@ -3165,7 +3171,8 @@
     'Nova ordem: a pergunta de ordem igual continua (o cursor em "Não criar"), e a ordem que nasce da sugestão continua com o código fixo dela'], async () => {
     await tela35('producao'); await assenta35(); limparAvisos();
     opNovaOrdem();
-    const chips = $$('#op-prod .op-chip').map(b => b.dataset.id + ':' + txt35($('small', b))), opts = $$('#modal [name=produtoId] option').map(o => o.value).filter(Boolean);
+    // (desde a versão 27 a lista termina com "Outra peça (escrever)", a peça escrita: ela fica fora da conta dos produtos)
+    const chips = $$('#op-prod .op-chip').map(b => b.dataset.id + ':' + txt35($('small', b))), opts = $$('#modal [name=produtoId] option').map(o => o.value).filter(v => v && v !== '__outra');
     ok('Nova ordem: os produtos em botões, os abaixo do mínimo primeiro ("faltam 12"), os outros com quantas prontas ("9 prontas"); todos continuam na lista',
       chips[0] === 'e6-bola:faltam 12' && chips.includes('e6-noel:9 prontas') && chips.length <= 6 && opts.length === S.produtos.length && !campoDoForm($('#modal form'), 'produtoId').value, { chips, opts });
     opNovaProduto('e6-bola');
@@ -6418,6 +6425,793 @@
   try { if (avisoGuardado40 === null) localStorage.removeItem('nexos-fila-entrega'); else localStorage.setItem('nexos-fila-entrega', avisoGuardado40); } catch (e) { /* sem armazenamento */ }
   try { opFilaAvisoVisto = false; } catch (e) { /* código de antes da versão 26 */ }
   window.confirm = confirma40;
+  await carregarTudo();
+
+  // 41. versão 27 (parte 1): o pedido com o produto escrito, a data de entrega e a ordem de produção que nasce sozinha. Os dados novos (a peça
+  // escrita guardada como produto escondido, produtos.encomenda; vendas.entrega e vendas.clienteNome; ordens.vendaId), o reconhecimento pelo nome
+  // (chaveNome, produtoPeloNome), as listas de escolher só com o catálogo (produtosDoCatalogo; a peça escrita que sobrou entra no Vender, nas Peças
+  // prontas e no Acertar), as contagens ao excluir, o Novo pedido inteiro (Cliente escrito, o produto escrito com sugestões, Qtd, Preço, Entregar
+  // até, "Não vai para a impressora", Acabamento, a calculadora com o preço pelo canal do pedido), a prévia, o salvar num grupo só (as ordens 'pv-'),
+  // "Produzir as que faltam" / "Registrar sem produzir", o lembrete da data, o Desfazer, a Situação da lista, os detalhes (Entrega, Produção, Mudar a
+  // entrega, Produzir, Guardar em Produtos), o excluir com ordens, a venda e o Produzir do orçamento com o cliente escrito, a entrega e os itens
+  // escritos, rankingProdutos, pedido igual e ordem igual pelo nome, o estoque negativo e a Nova ordem sem catálogo com "Outra peça (escrever)".
+  // Banco limpo (com a fila pela data ligada).
+  for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
+  localStorage.removeItem(DEMO_KEY);
+  await carregarTudo(); await tela35('painel'); fechar35(); limparAvisos();
+  const confirma41 = window.confirm;
+  window.confirm = () => true;
+  Object.assign(S.config, { filaPelaEntrega: true, impressoras: 1, imposto: 6, margem: 40, falha: 5, falhaAuto: false }); saveMeta('config');
+  put('filamentos', { id: 'v27-f', nome: 'PLA 27', tipo: 'PLA', cor: '#cc2222', precoKg: 100, estoqueG: 20000 });
+  put('filamentos', { id: 'v27-f2', nome: 'PLA Só da Encomenda 27', tipo: 'PLA', cor: '#22cc22', precoKg: 90, estoqueG: 1000 });
+  put('insumos', { id: 'v27-i', nome: 'Caixa 27', unidade: 'un', custo: 1, estoque: 50, minimo: 0 });
+  put('pessoas', { id: 'v27-pe', nome: 'Elis 27', valorHora: 30 });
+  const prod41 = (id, nome, estoque, horas, precos = { direta: 40 }, extra = {}) => put('produtos', { id, nome, materiais: [{ filamentoId: 'v27-f', pesoG: 20 }], insumos: [], horas, estoque, estoqueMinimo: 0,
+    maoObra: [], precos, categoria: '', sku: '', ...extra });
+  prod41('v27-vaso', 'Vaso Grande 27', 5, 2, { direta: 40, shopee: 55 });
+  prod41('v27-chav', 'Chaveiro 27', 0, 0.5, { direta: 12 });
+  prod41('v27-gnomo', 'Gnomo de Natal 27', 9, 1, { direta: 39 });
+  put('clientes', { id: 'v27-cli', nome: 'Mateus Já Cadastrado 27', telefone: '', email: '', cidade: '', obs: '' });
+  await pausa(200); await assenta35();
+  const esc41 = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); return el; };
+  const linha41 = n => $$('[data-rows="itens"] .row', FORM.form)[n];
+  const col41 = (n, k) => linha41(n).querySelector(`[data-col="${k}"]`);
+  const nomeLinha41 = (n, v) => esc41(col41(n, 'produtoNome'), v);
+  const faixa41 = n => txt35($('.row-extra', linha41(n)));
+  const previa41 = () => txt35($('#modal.open #preview'));
+  const pergunta41 = () => { const c = $('#modal .caixa.pergunta'); return c ? { titulo: txt35($('h3', c)), texto: txt35($('.pergunta-txt', c)), botoes: $$('.pergunta-botoes .btn', c).map(b => txt35(b)) } : null; };
+  const responde41 = rot => { const b = $$('#modal .pergunta-botoes .btn').find(x => txt35(x) === rot); if (b) b.click(); return !!b; };
+  const novaDe41 = antes => S.vendas.filter(v => !antes.has(v.id));
+  const idsVendas41 = () => new Set(S.vendas.map(v => v.id));
+  const limpaTudo41 = async () => { fechar35(); limparAvisos(); S.ordens.slice().forEach(o => rm('ordens', o.id)); S.vendas.slice().forEach(v => rm('vendas', v.id)); S.orcamentos.slice().forEach(o => rm('orcamentos', o.id));
+    S.contas.slice().forEach(c => rm('contas', c.id)); S.produtos.filter(p => p.encomenda === true).forEach(p => rm('produtos', p.id)); novoGrupo(); await pausa(150); await assenta35();
+    put('produtos', { ...byId('produtos', 'v27-vaso'), estoque: 5 }); put('produtos', { ...byId('produtos', 'v27-chav'), estoque: 0 }); put('produtos', { ...byId('produtos', 'v27-gnomo'), estoque: 9 }); novoGrupo(); await pausa(150); await assenta35(); };
+
+  await tenta(['Pedido escrito (dados): o nome é comparado sem acento, maiúsculas e espaços (chaveNome) e o nome escrito reconhece o produto do catálogo (o escolhido, com dois de mesmo nome), a peça escrita que sobrou pronta (só com estoque) ou nenhum (peça nova); as listas de escolher usam só o catálogo (produtosDoCatalogo) e as peças que sobraram (pecasEscritasProntas)'], async () => {
+    put('produtos', { id: 'v27-dup1', nome: 'Copo 27', materiais: [], insumos: [], horas: 1, estoque: 0, precos: {}, maoObra: [] });
+    put('produtos', { id: 'v27-dup2', nome: 'copo  27', materiais: [], insumos: [], horas: 1, estoque: 0, precos: {}, maoObra: [] });
+    put('produtos', pecaEscrita('v27-esc0', 'Troféu Zero 27', null, null));
+    put('produtos', { ...pecaEscrita('v27-esc2', 'Troféu Sobra 27', null, null), estoque: 2 });
+    await pausa(100);
+    const r = { chave: chaveNome('  Troféu   AZUL ') === 'trofeu azul', cat: (produtoPeloNome('vaso grande 27') || {}).id, acento: (produtoPeloNome('VÁSO  grande 27') || {}).id,
+      escolhido: (produtoPeloNome('COPO 27', 'v27-dup2') || {}).id, primeiro: (produtoPeloNome('copo 27') || {}).id, zero: produtoPeloNome('Troféu Zero 27'), sobra: (produtoPeloNome('trofeu sobra 27') || {}).id,
+      novo: produtoPeloNome('Troféu do time 27'), vazio: produtoPeloNome('  '),
+      catalogo: produtosDoCatalogo().map(p => p.id).filter(id => /^v27-/.test(id)).sort().join(), prontas: pecasEscritasProntas().map(p => p.id).join() };
+    rm('produtos', 'v27-dup1'); rm('produtos', 'v27-dup2'); rm('produtos', 'v27-esc0'); rm('produtos', 'v27-esc2'); novoGrupo(); await pausa(100); await assenta35();
+    ok('Pedido escrito (dados): o nome é comparado sem acento, maiúsculas e espaços (chaveNome) e o nome escrito reconhece o produto do catálogo (o escolhido, com dois de mesmo nome), a peça escrita que sobrou pronta (só com estoque) ou nenhum (peça nova); as listas de escolher usam só o catálogo (produtosDoCatalogo) e as peças que sobraram (pecasEscritasProntas)',
+      r.chave && r.cat === 'v27-vaso' && r.acento === 'v27-vaso' && r.escolhido === 'v27-dup2' && r.primeiro === 'v27-dup1' && r.zero === null && r.sobra === 'v27-esc2' && r.novo === null && r.vazio === null &&
+      r.catalogo === 'v27-chav,v27-dup1,v27-dup2,v27-gnomo,v27-vaso' && r.prontas === 'v27-esc2', r);
+  });
+
+  await tenta(['Pedido escrito (dados): a peça escrita é um produto escondido (encomenda) com o que a produção lê (sem tempo e sem filamento também vale; as listas tortas saem limpas); o pedido guarda a entrega (só um dia de verdade) e o cliente escrito (só sem cliente cadastrado); a ordem guarda o pedido (vendaId), e o "Uma parte" passa a ligação para a ordem das boas; o código "pv-" cabe em 64 letras com o código de um pedido da Shopee'], async () => {
+    const vazia = pecaEscrita('v27-pz', ' Troféu sem tempo ', null, { acabamento: true, etapas: ' pintar ' });
+    const cheia = pecaEscrita('v27-pc', 'Troféu 27', { materiais: [{ filamentoId: 'v27-f', pesoG: 30 }, { filamentoId: '<x>', pesoG: 5 }, 'torto', { filamentoId: 'v27-f', pesoG: -1 }], horas: 2.5,
+      maoObra: [{ etapa: 'Pintura', pessoaId: 'v27-pe', minutos: 20 }, { minutos: 0 }], insumos: [{ insumoId: 'v27-i', qtd: 1 }], extras: 3 }, null);
+    const v1 = registrarVenda({ data: hoje(), canalId: 'direta', clienteNome: '  Elis Pedido Escrito  ', entrega: dia40(3), itens: [{ produtoId: '', produtoNome: 'Modelagem', qtd: 1, precoUnit: 50, custoUnit: 0 }] });
+    const v2 = registrarVenda({ data: hoje(), canalId: 'direta', clienteId: 'v27-cli', clienteNome: 'Outro nome', entrega: 'amanhã', itens: [{ produtoId: '', produtoNome: 'Frete', qtd: 1, precoUnit: 10, custoUnit: 0 }] });
+    const o = novaOrdem({ produtoId: 'v27-vaso', qtd: 4, vendaId: v1.id, prazo: dia40(3) }); iniciarOrdem(o);
+    const parte = concluirParte(o, { boas: 1, ruins: 0, resto: 'agora' });
+    const longo = 'shp-' + '9'.repeat(60), cod = codigoDoPedido('pv-', longo, 12);
+    await pausa(150); await assenta35();
+    const r = { vazia: [vazia.encomenda, vazia.nome, vazia.materiais.length, vazia.horas, vazia.estoque, vazia.estoqueMinimo, JSON.stringify(vazia.precos), vazia.acabamento, vazia.etapasAcabamento].join('|'),
+      cheia: [JSON.stringify(cheia.materiais), cheia.horas, cheia.maoObra.length, cheia.maoObraMin, cheia.insumos.length, cheia.extras, cheia.acabamento].join('|'),
+      v1: [noBanco('vendas', v1.id).entrega, noBanco('vendas', v1.id).clienteNome].join('|'), v2: ['entrega' in noBanco('vendas', v2.id), 'clienteNome' in noBanco('vendas', v2.id)].join('|'),
+      ordem: (noBanco('ordens', o.id) || {}).vendaId === v1.id, boas: parte && parte.nova && (noBanco('ordens', parte.nova.id) || {}).vendaId === v1.id, cod, codOk: ID_OK.test(cod) && cod.length <= 64 && cod.startsWith('pv-shp-') && cod.endsWith('-12') };
+    ok('Pedido escrito (dados): a peça escrita é um produto escondido (encomenda) com o que a produção lê (sem tempo e sem filamento também vale; as listas tortas saem limpas); o pedido guarda a entrega (só um dia de verdade) e o cliente escrito (só sem cliente cadastrado); a ordem guarda o pedido (vendaId), e o "Uma parte" passa a ligação para a ordem das boas; o código "pv-" cabe em 64 letras com o código de um pedido da Shopee',
+      r.vazia === 'true|Troféu sem tempo|0|0|0|0|{}|true|pintar' && r.cheia === `${JSON.stringify([{ filamentoId: 'v27-f', pesoG: 30 }])}|2.5|1|20|1|3|false` && r.v1 === `${dia40(3)}|Elis Pedido Escrito` && r.v2 === 'false|false' &&
+      r.ordem && r.boas && r.codOk, r);
+    await limpaTudo41();
+  });
+
+  await tenta(['Pedido escrito (regras): o que o pedido ainda precisa produzir (pecasParaProduzir: a peça escrita sem ordem, a do catálogo que falta no estoque e as ordens dele não cobrem) e como está a produção dele (na fila, imprimindo, em acabamento, pronta)'], async () => {
+    const pe = put('produtos', pecaEscrita('v27-pp', 'Placa 27', null, null));
+    const v = registrarVenda({ data: hoje(), canalId: 'direta', itens: [{ produtoId: 'v27-pp', qtd: 2, precoUnit: 30, custoUnit: 0 }, { produtoId: 'v27-chav', qtd: 3, precoUnit: 12 }, { produtoId: 'v27-vaso', qtd: 1, precoUnit: 40 }] });
+    const antes = pecasParaProduzir(v).map(x => x.p.id + ':' + x.qtd).join(), sem = situacaoProducao(v).estado;
+    const o1 = novaOrdem({ produtoId: 'v27-pp', qtd: 2, vendaId: v.id }), o2 = novaOrdem({ produtoId: 'v27-chav', qtd: 3, vendaId: v.id });
+    const depois = pecasParaProduzir(v).map(x => x.p.id + ':' + x.qtd).join(), fila = situacaoProducao(v).estado;
+    iniciarOrdem(o1); const imp = situacaoProducao(v).estado;
+    concluirOrdem(o1); iniciarOrdem(o2); concluirOrdem(o2); const pronta = situacaoProducao(v).estado, estoques = [byId('produtos', 'v27-pp').estoque, byId('produtos', 'v27-chav').estoque].join();
+    put('produtos', { ...byId('produtos', 'v27-pp'), acabamento: true }); const o3 = novaOrdem({ produtoId: 'v27-pp', qtd: 1, vendaId: v.id }); iniciarOrdem(o3); concluirOrdem(o3); const acab = situacaoProducao(v).estado;
+    await pausa(150); await assenta35();
+    ok('Pedido escrito (regras): o que o pedido ainda precisa produzir (pecasParaProduzir: a peça escrita sem ordem, a do catálogo que falta no estoque e as ordens dele não cobrem) e como está a produção dele (na fila, imprimindo, em acabamento, pronta)',
+      !!pe && antes === 'v27-pp:2,v27-chav:3' && sem === '' && depois === '' && fila === 'fila' && imp === 'imprimindo' && pronta === 'pronta' && estoques === '0,0' && acab === 'acabamento', { antes, sem, depois, fila, imp, pronta, estoques, acab });
+    await limpaTudo41();
+  });
+
+  await tenta(['Pedido escrito (regras): nos Relatórios, as peças escritas com o mesmo nome (cada pedido tem a sua) somam numa linha só, junto com o item escrito do mesmo nome; o produto do catálogo continua na linha dele',
+    'Pedido escrito (regras): pedido igual compara a peça escrita pelo nome e o cliente escrito pelo nome (a mesma encomenda pergunta; outro nome ou outro cliente, não); ordem igual compara a peça escrita pelo nome'], async () => {
+    const a = put('produtos', pecaEscrita('v27-ra', 'Troféu Ranking 27', null, null)), b = put('produtos', pecaEscrita('v27-rb', 'troféu  ranking 27', null, null));
+    const v1 = registrarVenda({ data: hoje(), canalId: 'direta', clienteNome: 'Elis 27', itens: [{ produtoId: a.id, qtd: 2, precoUnit: 50, custoUnit: 0 }] });
+    registrarVenda({ data: hoje(), canalId: 'direta', clienteNome: 'Mateus 27', itens: [{ produtoId: b.id, qtd: 3, precoUnit: 50, custoUnit: 0 }, { produtoId: 'v27-vaso', qtd: 1, precoUnit: 40 }] });
+    registrarVenda({ data: hoje(), canalId: 'direta', itens: [{ produtoId: '', produtoNome: 'TROFÉU RANKING 27', qtd: 1, precoUnit: 50, custoUnit: 0 }] });
+    const rk = rankingProdutos(mesAtual(), mesAtual()), linhaT = rk.filter(x => chaveNome(x.nome) === 'trofeu ranking 27'), linhaV = rk.filter(x => x.produtoId === 'v27-vaso');
+    ok('Pedido escrito (regras): nos Relatórios, as peças escritas com o mesmo nome (cada pedido tem a sua) somam numa linha só, junto com o item escrito do mesmo nome; o produto do catálogo continua na linha dele',
+      linhaT.length === 1 && linhaT[0].qtd === 6 && linhaT[0].fat === 300 && linhaV.length === 1 && linhaV[0].qtd === 1, { rk: rk.map(x => [x.nome, x.qtd, x.fat]) });
+    const igual = pedidoIgualRecente({ clienteId: '', clienteNome: 'elis  27', itens: [{ produtoId: '', produtoNome: 'TROFÉU RANKING 27', qtd: 2 }] });
+    const outroNome = pedidoIgualRecente({ clienteId: '', clienteNome: 'Elis 27', itens: [{ produtoId: '', produtoNome: 'Troféu do campeonato 27', qtd: 2 }] });
+    const outroCli = pedidoIgualRecente({ clienteId: '', clienteNome: 'Ana 27', itens: [{ produtoId: '', produtoNome: 'Troféu Ranking 27', qtd: 2 }] });
+    const cat = registrarVenda({ data: hoje(), canalId: 'direta', clienteId: 'v27-cli', itens: [{ produtoId: 'v27-gnomo', qtd: 1, precoUnit: 39 }] });
+    const igualCat = pedidoIgualRecente({ clienteId: 'v27-cli', itens: [{ produtoId: 'v27-gnomo', qtd: 1 }] });
+    const oa = novaOrdem({ produtoId: a.id, qtd: 2 });
+    const oIgual = ordemIgualRecente({ produtoId: '', nome: 'Troféu  RANKING 27', qtd: 2, clienteId: '' }), oIgual2 = ordemIgualRecente({ produtoId: b.id, qtd: 2, clienteId: '' });
+    const oOutra = ordemIgualRecente({ produtoId: '', nome: 'Placa 27', qtd: 2, clienteId: '' }), oCat = ordemIgualRecente({ produtoId: 'v27-vaso', qtd: 2, clienteId: '' });
+    ok('Pedido escrito (regras): pedido igual compara a peça escrita pelo nome e o cliente escrito pelo nome (a mesma encomenda pergunta; outro nome ou outro cliente, não); ordem igual compara a peça escrita pelo nome',
+      !!igual && igual.id === v1.id && !outroNome && !outroCli && !!igualCat && igualCat.id === cat.id && !!oIgual && oIgual.id === oa.id && !!oIgual2 && oIgual2.id === oa.id && !oOutra && !oCat,
+      { igual: igual && igual.id, outroNome: !!outroNome, outroCli: !!outroCli, igualCat: !!igualCat, oIgual: !!oIgual, oIgual2: !!oIgual2, oOutra: !!oOutra, oCat: !!oCat });
+    await pausa(150); await assenta35();
+    await limpaTudo41();
+  });
+
+  await tenta(['Pedido escrito (regras): o aviso "Estoque negativo" ignora a peça escrita (o estoque dela fica negativo até a ordem do pedido terminar) e desconta o que já está em produção (as ordens abertas do produto, de pedido ou não); o que elas não cobrem continua avisando'], async () => {
+    const pe = put('produtos', { ...pecaEscrita('v27-neg', 'Peça Negativa 27', null, null), estoque: -3 });
+    put('produtos', { ...byId('produtos', 'v27-chav'), estoque: -2 }); put('produtos', { ...byId('produtos', 'v27-gnomo'), estoque: -2 });
+    const v = registrarVenda({ data: hoje(), canalId: 'direta', itens: [{ produtoId: 'v27-chav', qtd: 1, precoUnit: 12 }] });
+    put('produtos', { ...byId('produtos', 'v27-chav'), estoque: -2 });
+    novaOrdem({ produtoId: 'v27-chav', qtd: 2, vendaId: v.id }); novaOrdem({ produtoId: 'v27-gnomo', qtd: 1 });
+    const neg = alertas().filter(a => a.k === 'negativo').map(a => a.id).sort().join();
+    ok('Pedido escrito (regras): o aviso "Estoque negativo" ignora a peça escrita (o estoque dela fica negativo até a ordem do pedido terminar) e desconta o que já está em produção (as ordens abertas do produto, de pedido ou não); o que elas não cobrem continua avisando',
+      !!pe && neg === 'v27-gnomo', neg);
+    await limpaTudo41();
+  });
+
+  await tenta(['Novo pedido: abre mesmo sem nenhum produto no catálogo (saiu a trava "cadastre um produto primeiro"), na ordem do dono: Cliente, Itens (Produto escrito, Qtd, Preço) e Entregar até com os atalhos Hoje, +3 dias, +7 dias e Sem data; o canal, a data, o frete, o pagamento e a observação continuam; o cursor começa no Cliente (com a peça pronta escolhida, na quantidade)'], async () => {
+    const guardados = S.produtos.filter(p => !ehPecaEscrita(p)).map(p => copia(p));
+    guardados.forEach(p => rm('produtos', p.id)); novoGrupo(); await pausa(100);
+    comNovaVenda();
+    const f = FORM && FORM.form, abriu = !!f && titulo35() === 'Novo pedido';
+    const rotulos = f ? $$('.grid > div > label, .grid > div > .rotulo', f).map(x => txt35(x)).filter(Boolean) : [];
+    const cols = f ? $$('[data-rows="itens"] .row:first-child > div > label', f).map(x => txt35(x)) : [];
+    const atalhos = f ? $$('#com-at-entrega .op-chip', f).map(b => txt35(b)).join('|') : '', foco = document.activeElement && (document.activeElement.name || document.activeElement.dataset.col);
+    const escondidos = f ? ['produtoId', 'conta', 'acab', 'etapas', 'fora'].every(k => { const el = $(`[data-rows="itens"] .row [data-col="${k}"]`, f); return !!el && el.type === 'hidden'; }) && campoDoForm(f, 'clienteId').type === 'hidden' : false;
+    fechar35();
+    guardados.forEach(p => put('produtos', p)); novoGrupo(); await pausa(150); await assenta35();
+    comNovaVenda('v27-gnomo');
+    const focoPronta = document.activeElement && document.activeElement.dataset.col;
+    fechar35();
+    ok('Novo pedido: abre mesmo sem nenhum produto no catálogo (saiu a trava "cadastre um produto primeiro"), na ordem do dono: Cliente, Itens (Produto escrito, Qtd, Preço) e Entregar até com os atalhos Hoje, +3 dias, +7 dias e Sem data; o canal, a data, o frete, o pagamento e a observação continuam; o cursor começa no Cliente (com a peça pronta escolhida, na quantidade)',
+      abriu && rotulos.slice(0, 3).join('|') === 'Cliente|Itens do pedido|Entregar até' && ['Canal de venda', 'Data', 'Pagamento', 'Observação'].every(r => rotulos.includes(r)) && rotulos.some(r => /^Frete/.test(r)) &&
+      cols.join('|') === 'Produto|Qtd|Preço un. (R$)' && atalhos === 'Hoje|+3 dias|+7 dias|Sem data' && escondidos && foco === 'clienteNome' && focoPronta === 'qtd', { abriu, rotulos, cols, atalhos, escondidos, foco, focoPronta });
+  });
+
+  await tenta(['Novo pedido: o produto escrito é reconhecido (o nome do catálogo, sem diferença de acento ou maiúsculas, usa o produto e o preço dele no canal; outro nome vira peça escrita e o preço que tinha vindo do produto sai); as sugestões ficam em botões embaixo da linha, com a mesma busca do Vender ("gnomos" acha o Gnomo), e tocar numa põe o produto, o nome e o preço',
+    'Novo pedido: o Cliente escrito liga o pedido ao cadastrado com o mesmo nome (sem diferença de acento ou maiúsculas) e mostra os cadastrados parecidos em botões; o nome novo diz que fica só no pedido'], async () => {
+    comNovaVenda();
+    const f = FORM.form;
+    nomeLinha41(0, 'váso GRANDE 27');
+    const rec = [col41(0, 'produtoId').value, col41(0, 'precoUnit').value, faixa41(0)];
+    nomeLinha41(0, 'Vaso Grande 27 azul');
+    const escrito = [col41(0, 'produtoId').value, col41(0, 'precoUnit').value, faixa41(0)];
+    nomeLinha41(0, 'gnomos');
+    const sug = $$('.com-pv-sug', linha41(0)).map(b => b.dataset.id);
+    $$('.com-pv-sug', linha41(0)).find(b => b.dataset.id === 'v27-gnomo').click();
+    const tocou = [col41(0, 'produtoNome').value, col41(0, 'produtoId').value, col41(0, 'precoUnit').value, !$('.row-extra', linha41(0))];
+    esc41(col41(0, 'precoUnit'), '45'); nomeLinha41(0, 'Gnomo de Natal 27 grande'); const digitado = col41(0, 'precoUnit').value;
+    ok('Novo pedido: o produto escrito é reconhecido (o nome do catálogo, sem diferença de acento ou maiúsculas, usa o produto e o preço dele no canal; outro nome vira peça escrita e o preço que tinha vindo do produto sai); as sugestões ficam em botões embaixo da linha, com a mesma busca do Vender ("gnomos" acha o Gnomo), e tocar numa põe o produto, o nome e o preço',
+      rec[0] === 'v27-vaso' && rec[1] === '40' && rec[2] === '' && escrito[0] === '' && escrito[1] === '' && /Peça escrita/.test(escrito[2]) && /Calcular/.test(escrito[2]) && /Acabamento/.test(escrito[2]) &&
+      /Não vai para a impressora/.test(escrito[2]) && sug.includes('v27-gnomo') && tocou.join('|') === 'Gnomo de Natal 27|v27-gnomo|39|true' && digitado === '45', { rec, escrito, sug, tocou, digitado });
+    const cn = campoDoForm(f, 'clienteNome'), cid = campoDoForm(f, 'clienteId');
+    esc41(cn, 'MATEUS ja cadastrado  27'); const ligou = [cid.value, txt35($('#com-pv-cli .op-chip.on', f))];
+    esc41(cn, 'Elis Nova 27'); const novo = [cid.value, txt35($('#com-pv-cli', f))];
+    esc41(cn, 'mate'); const parecidos = $$('#com-pv-cli .op-chip', f).map(b => b.dataset.id);
+    $$('#com-pv-cli .op-chip', f).find(b => b.dataset.id === 'v27-cli').click(); const tocouCli = [cn.value, cid.value];
+    fechar35();
+    ok('Novo pedido: o Cliente escrito liga o pedido ao cadastrado com o mesmo nome (sem diferença de acento ou maiúsculas) e mostra os cadastrados parecidos em botões; o nome novo diz que fica só no pedido',
+      ligou[0] === 'v27-cli' && ligou[1] === 'Mateus Já Cadastrado 27' && novo[0] === '' && novo[1] === 'Cliente novo: o nome fica só neste pedido.' && parecidos.includes('v27-cli') && tocouCli.join('|') === 'Mateus Já Cadastrado 27|v27-cli',
+      { ligou, novo, parecidos, tocouCli });
+  });
+
+  await tenta(['Novo pedido: a prévia diz de cada linha se é do catálogo (quantas há e quantas faltam, com as já na fila do produto) ou peça escrita ("custo a lançar"), ou se não vai para a impressora; "Vai para a fila" mostra o que vai, o lugar pela entrega e quando fica pronto (a previsão de sempre), com "passa da entrega" quando não dá tempo'], async () => {
+    novaOrdem({ id: 'v27-repor', produtoId: 'v27-chav', qtd: 2 });
+    novaOrdem({ id: 'v27-d1', produtoId: 'v27-vaso', qtd: 1, prazo: dia40(1) }); novaOrdem({ id: 'v27-d9', produtoId: 'v27-vaso', qtd: 1, prazo: dia40(9) });
+    await pausa(100); await assenta35();
+    comNovaVenda();
+    nomeLinha41(0, 'Troféu Prévia 27'); esc41(col41(0, 'precoUnit'), '80');
+    FORM.form.querySelector('[data-add-row]').click(); nomeLinha41(1, 'Chaveiro 27'); esc41(col41(1, 'qtd'), '3');
+    FORM.form.querySelector('[data-add-row]').click(); nomeLinha41(2, 'Modelagem 27'); esc41(col41(2, 'precoUnit'), '30');
+    $('.com-pv-esc [data-k="fora"]', linha41(2)).click();
+    campo37('entrega', dia40(3));
+    const p = previa41();
+    campo37('entrega', dia40(-5)); const passou = previa41();
+    fechar35();
+    ok('Novo pedido: a prévia diz de cada linha se é do catálogo (quantas há e quantas faltam, com as já na fila do produto) ou peça escrita ("custo a lançar"), ou se não vai para a impressora; "Vai para a fila" mostra o que vai, o lugar pela entrega e quando fica pronto (a previsão de sempre), com "passa da entrega" quando não dá tempo',
+      /1× Troféu Prévia 27 · R\$ 80,00 cadapeça escrita · custo a lançar/.test(p) && /3× Chaveiro 27 · R\$ 12,00 cadado catálogo · 0 em estoque · faltam 3 \(2 já na fila do produto\)/.test(p) &&
+      /1× Modelagem 27 · R\$ 30,00 cadanão vai para a impressora/.test(p) && /Custo das peças \(sem o da peça escrita, a lançar\)/.test(p) && /Vai para a fila 1× Troféu Prévia 27sem tempo3× Chaveiro 27 \(as que faltam\)1h30/.test(p) &&
+      /Lugar na fila2º lugar/.test(p) && /Ficam prontas/.test(p) && /passa da entrega/.test(passou) && !/passa da entrega/.test(p) && /A peça escrita sem tempo ainda não entra na conta/.test(p), { p, passou });
+    await limpaTudo41();
+  });
+
+  await tenta(['Novo pedido: salvar a peça escrita grava num grupo só a peça (o produto escondido, fora de Produtos e do Vender), o pedido (com a entrega e o cliente escrito) e a ordem com o código fixo "pv-<pedido>-0", ligada ao pedido e com o prazo = a entrega; o item escrito que não vai para a impressora fica só no pedido, sem ordem e sem produto; Acabamento vai para a peça',
+    'Novo pedido: o aviso diz o número do pedido e o lugar da ordem na fila, com Desfazer, que tira o pedido, a ordem (ainda na fila) e a peça escrita, e devolve o estoque'], async () => {
+    comNovaVenda();
+    const f = FORM.form, antes = idsVendas41();
+    esc41(campoDoForm(f, 'clienteNome'), 'Elis Nova 27');
+    nomeLinha41(0, 'Troféu do Time 27'); esc41(col41(0, 'qtd'), '2'); esc41(col41(0, 'precoUnit'), '80');
+    $('.com-pv-esc [data-k="acab"]', linha41(0)).click(); esc41($('.com-pv-etapas', linha41(0)), 'lixar e pintar');
+    f.querySelector('[data-add-row]').click(); nomeLinha41(1, 'Frete 27'); esc41(col41(1, 'precoUnit'), '15'); $('.com-pv-esc [data-k="fora"]', linha41(1)).click();
+    f.querySelector('[data-add-row]').click(); nomeLinha41(2, 'Gnomo de Natal 27');
+    $$('#com-at-entrega .op-chip', f).find(b => b.dataset.dias === '3').click();
+    const n0 = seqGrupo;
+    f.requestSubmit();
+    const grupos = FILA.filter(g => g.n > n0 && g.ops.size), chaves = grupos.length === 1 ? [...grupos[0].ops.keys()].map(k => k.replace(/\/.*/, '')).sort().join() : '';
+    await pausa(200); await assenta35();
+    const v = novaDe41(antes)[0] || {}, b = noBanco('vendas', v.id) || {}, it = (b.itens || [])[0] || {}, pe = noBanco('produtos', it.produtoId) || {};
+    const ord = noBanco('ordens', 'pv-' + v.id + '-0') || {}, outras = S.ordens.filter(o => o.vendaId === v.id).length;
+    const fora = (b.itens || [])[1] || {}, gn = (b.itens || [])[2] || {};
+    const naLista = { produtos: (() => { ir('produtos'); render(); return $('#main').innerHTML.includes('Troféu do Time 27'); })(), vender: (() => { comVender(); const t = txt35($('#modal .com-escolha')); fecharModal(); return t.includes('Troféu do Time 27'); })() };
+    const aviso = avisos32().find(t => /^Pedido nº \d+ registrado\./.test(t)) || '';
+    ok('Novo pedido: salvar a peça escrita grava num grupo só a peça (o produto escondido, fora de Produtos e do Vender), o pedido (com a entrega e o cliente escrito) e a ordem com o código fixo "pv-<pedido>-0", ligada ao pedido e com o prazo = a entrega; o item escrito que não vai para a impressora fica só no pedido, sem ordem e sem produto; Acabamento vai para a peça',
+      grupos.length === 1 && /ordens/.test(chaves) && /produtos/.test(chaves) && /vendas/.test(chaves) && b.entrega === dia40(3) && b.clienteNome === 'Elis Nova 27' && !b.clienteId &&
+      pe.encomenda === true && pe.nome === 'Troféu do Time 27' && pe.estoque === -2 && pe.acabamento === true && pe.etapasAcabamento === 'lixar e pintar' && it.produtoNome === 'Troféu do Time 27' && it.custoUnit === 0 &&
+      ord.produtoId === pe.id && ord.vendaId === v.id && ord.prazo === dia40(3) && ord.qtd === 2 && outras === 1 && fora.produtoId === '' && fora.produtoNome === 'Frete 27' && gn.produtoId === 'v27-gnomo' &&
+      !naLista.produtos && !naLista.vender, { grupos: grupos.length, chaves, b: { entrega: b.entrega, clienteNome: b.clienteNome }, pe, it, ord, outras, fora, gn, naLista });
+    const desfazer = botaoAviso37('Desfazer');
+    if (desfazer) desfazer.click();
+    await pausa(200); await assenta35();
+    ok('Novo pedido: o aviso diz o número do pedido e o lugar da ordem na fila, com Desfazer, que tira o pedido, a ordem (ainda na fila) e a peça escrita, e devolve o estoque',
+      /^Pedido nº \d+ registrado\. Ordem na fila: (é a próxima|no fim|\d+º lugar)\./.test(aviso) && !!desfazer && !noBanco('vendas', v.id) && !noBanco('ordens', 'pv-' + v.id + '-0') && !noBanco('produtos', pe.id) &&
+      noBanco('produtos', 'v27-gnomo').estoque === 9 && avisos32().some(t => /^Desfeito: o pedido nº \d+ saiu, e a ordem dele também\./.test(t)), { aviso, desfazer: !!desfazer, ainda: !!noBanco('vendas', v.id), gnomo: noBanco('produtos', 'v27-gnomo').estoque });
+    await limpaTudo41();
+  });
+
+  await tenta(['Novo pedido: o produto do catálogo sem peça pronta suficiente pergunta "Produzir as que faltam" / "Registrar sem produzir" (com as já na fila do produto): produzir cria a ordem do que falta (a quantidade − o estoque), ligada ao pedido, com a entrega; sem produzir, nenhuma ordem',
+    'Novo pedido: com peça para fazer e sem data, o salvar lembra uma vez que ela vai para o fim da fila ("Salvar sem data" grava; o atalho Sem data já responde; com a fila pela data desligada, não lembra)'], async () => {
+    put('produtos', { ...byId('produtos', 'v27-chav'), estoque: 1 }); novaOrdem({ id: 'v27-repor2', produtoId: 'v27-chav', qtd: 2 });
+    await pausa(100); await assenta35();
+    let antes = idsVendas41();
+    comNovaVenda('v27-chav', 4); campo37('entrega', dia40(2));
+    FORM.form.requestSubmit(); await pausa(80);
+    const q1 = pergunta41();
+    responde41('Produzir as que faltam'); await pausa(200); await assenta35();
+    const v1 = novaDe41(antes)[0] || {}, o1 = S.ordens.filter(o => o.vendaId === v1.id).map(o => [o.id === 'pv-' + v1.id + '-0', o.produtoId, o.qtd, o.prazo].join(':'));
+    put('produtos', { ...byId('produtos', 'v27-chav'), estoque: 0 }); await pausa(100);
+    antes = idsVendas41();
+    comNovaVenda('v27-chav', 2); FORM.form.requestSubmit(); await pausa(80);
+    responde41('Registrar sem produzir'); await pausa(200); await assenta35();
+    const v2 = novaDe41(antes)[0] || {}, o2 = S.ordens.filter(o => o.vendaId === v2.id).length;
+    ok('Novo pedido: o produto do catálogo sem peça pronta suficiente pergunta "Produzir as que faltam" / "Registrar sem produzir" (com as já na fila do produto): produzir cria a ordem do que falta (a quantidade − o estoque), ligada ao pedido, com a entrega; sem produzir, nenhuma ordem',
+      !!q1 && q1.titulo === 'Faltam peças prontas' && /Chaveiro 27: há 1 pronta e o pedido tem 4\. Faltam 3 \(2 já na fila do produto\)\./.test(q1.texto) && q1.botoes.join('|') === 'Registrar sem produzir|Produzir as que faltam' &&
+      o1.join() === `true:v27-chav:3:${dia40(2)}` && !!v2.id && o2 === 0, { q1, o1, v2: v2.id, o2 });
+    // o lembrete da data (uma vez)
+    antes = idsVendas41();
+    comNovaVenda(undefined, undefined, { nome: 'Troféu Sem Data 27' }); esc41(col41(0, 'precoUnit'), '50');
+    FORM.form.requestSubmit(); await pausa(80);
+    const lembrou = pergunta41();
+    responde41('Escolher a data'); await pausa(60);
+    const voltou = !!FORM && !FORM.form.hidden && !pergunta41();
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const gravou1 = novaDe41(antes).length === 1 && !pergunta41();
+    antes = idsVendas41();
+    comNovaVenda(undefined, undefined, { nome: 'Troféu Sem Data B 27' }); esc41(col41(0, 'precoUnit'), '50');
+    $$('#com-at-entrega .op-chip', FORM.form).find(b => b.dataset.dias === '-1').click();
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const semData = novaDe41(antes).length === 1 && !pergunta41();
+    await liga40(false);
+    antes = idsVendas41();
+    comNovaVenda(undefined, undefined, { nome: 'Troféu Sem Data C 27' }); esc41(col41(0, 'precoUnit'), '50');
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const desligada = novaDe41(antes).length === 1 && !pergunta41();
+    await liga40(true);
+    ok('Novo pedido: com peça para fazer e sem data, o salvar lembra uma vez que ela vai para o fim da fila ("Salvar sem data" grava; o atalho Sem data já responde; com a fila pela data desligada, não lembra)',
+      !!lembrou && lembrou.titulo === 'Sem data de entrega' && lembrou.botoes.join('|') === 'Escolher a data|Salvar sem data' && voltou && gravou1 && semData && desligada, { lembrou, voltou, gravou1, semData, desligada });
+    await limpaTudo41();
+  });
+
+  await tenta(['Novo pedido: o pedido igual com o cliente escrito (a mesma encomenda salva de novo) pergunta antes, e "Não registrar" não grava nada'], async () => {
+    const fazer = async () => { comNovaVenda(undefined, undefined, { nome: 'Troféu Igual 27' }); esc41(campoDoForm(FORM.form, 'clienteNome'), 'Mateus Igual 27'); esc41(col41(0, 'precoUnit'), '50'); campo37('entrega', dia40(4)); FORM.form.requestSubmit(); await pausa(200); await assenta35(); };
+    const antes = idsVendas41();
+    await fazer(); await fazer();
+    const p = pergunta41();
+    if (p) responde41('Não registrar');
+    await pausa(150); await assenta35();
+    ok('Novo pedido: o pedido igual com o cliente escrito (a mesma encomenda salva de novo) pergunta antes, e "Não registrar" não grava nada',
+      !!p && p.titulo === 'Pedido igual' && /para Mateus Igual 27/.test(p.texto) && novaDe41(antes).length === 1 && S.ordens.filter(o => (byId('produtos', o.produtoId) || {}).nome === 'Troféu Igual 27').length === 1, { p, n: novaDe41(antes).length });
+    await limpaTudo41();
+  });
+
+  await tenta(['Novo pedido: a calculadora da peça abre por cima do pedido na linha da peça escrita (com o nome e a quantidade dela), sugere o preço pelo canal do pedido (com as taxas dele: precoNoCanal) e "Usar no pedido" põe o preço e a conta naquela linha, com o acabamento; a checagem de nome igual ignora as peças escritas'], async () => {
+    put('produtos', pecaEscrita('v27-calc-esc', 'Troféu Calc 27', null, null)); await pausa(100);
+    comNovaVenda();
+    const f = FORM.form;
+    f.elements.canalId.value = 'shopee'; f.elements.canalId.dispatchEvent(new Event('input', { bubbles: true }));
+    nomeLinha41(0, 'Troféu Calc 27'); esc41(col41(0, 'qtd'), '3');
+    $('.com-pv-esc [data-k="calc"]', linha41(0)).click();
+    const C = FORM, sobre = !!C.baixo && C.o.saveLabel === 'Usar no pedido', nome0 = campoDoForm(C.form, 'nome').value, qtd0 = campoDoForm(C.form, 'qtd').value;
+    const pr = C.form.querySelector('[data-rows="materiais"] .row'); naLinha39(pr, 'filamentoId').value = 'v27-f'; digita39(naLinha39(pr, 'pesoG'), '50'); digita39(campoDoForm(C.form, 'horas'), '2');
+    const ac = campoDoForm(C.form, 'acabamento'); ac.checked = true; ac.dispatchEvent(new Event('input', { bubbles: true })); digita39(campoDoForm(C.form, 'etapasAcabamento'), 'pintar');
+    const peca = { materiais: [{ filamentoId: 'v27-f', pesoG: 50 }], horas: 2, maoObra: [{ etapa: 'Preparo e embalagem', pessoaId: '', minutos: 10 }], insumos: [], extras: 0 };
+    const esperado = arredCentavo(precoNoCanal(peca, byId('canais', 'shopee'), null, custoProduto(peca).custo).sugerido), sug = numTexto(campoDoForm(C.form, 'precoUnit').value);
+    const titulo = txt35($('.com-calc-preco h4', C.form)), temCad = !!campoDoForm(C.form, 'cadastrar');
+    const cad = campoDoForm(C.form, 'cadastrar'); cad.checked = true; cad.dispatchEvent(new Event('input', { bubbles: true }));
+    C.form.requestSubmit(); await pausa(100);
+    const semPergunta = !pergunta41(), voltou = FORM && FORM.o.pedido && !FORM.baixo;
+    const linha = { nome: col41(0, 'produtoNome').value, qtd: col41(0, 'qtd').value, preco: numTexto(col41(0, 'precoUnit').value), conta: contaDoItem(col41(0, 'conta').value), acab: col41(0, 'acab').value, etapas: col41(0, 'etapas').value, pid: col41(0, 'produtoId').value };
+    const cadastrado = produtosDoCatalogo().find(p => p.nome === 'Troféu Calc 27');
+    fechar35();
+    ok('Novo pedido: a calculadora da peça abre por cima do pedido na linha da peça escrita (com o nome e a quantidade dela), sugere o preço pelo canal do pedido (com as taxas dele: precoNoCanal) e "Usar no pedido" põe o preço e a conta naquela linha, com o acabamento; a checagem de nome igual ignora as peças escritas',
+      sobre && nome0 === 'Troféu Calc 27' && qtd0 === '3' && esperado > 0 && sug === esperado && titulo === 'Preço em Shopee' && temCad && semPergunta && voltou &&
+      linha.nome === 'Troféu Calc 27' && linha.qtd === '3' && linha.preco === esperado && !!linha.conta && linha.conta.horas === 2 && linha.acab === '1' && linha.etapas === 'pintar' &&
+      !!cadastrado && linha.pid === cadastrado.id && cadastrado.acabamento === true && num((cadastrado.precos || {}).shopee) === esperado, { sobre, nome0, qtd0, esperado, sug, titulo, temCad, semPergunta, voltou, linha, cadastrado: cadastrado && cadastrado.precos });
+    if (cadastrado) rm('produtos', cadastrado.id);
+    rm('produtos', 'v27-calc-esc'); novoGrupo(); await pausa(100); await assenta35();
+  });
+
+  await tenta(['Vender: a peça escrita que sobrou pronta aparece ("peça escrita") e a escondida sem estoque não; o nome escrito que não está na lista vira \'Vender “…”\', que abre a venda com o produto escrito; o mesmo nome de uma peça que sobrou usa essa peça (nenhuma peça nova)'], async () => {
+    put('produtos', { ...pecaEscrita('v27-sobra', 'Troféu Sobrou 27', null, null), estoque: 2 }); put('produtos', pecaEscrita('v27-oculta', 'Troféu Oculto 27', null, null));
+    await pausa(100); await assenta35();
+    comVender();
+    const lista = $$('#modal .com-item').map(b => b.dataset.id), sub = txt35($('#modal .com-item[data-id="v27-sobra"] small'));
+    const q = $('#comVq'); q.value = 'Medalha Escrita 27'; q.oninput();
+    const botao = $('#comVescrito'), mostra = !!botao && !botao.hidden, rot = txt35(botao);
+    q.value = 'troféu sobrou 27'; q.oninput(); const igualEsconde = $('#comVescrito').hidden;
+    q.value = 'Medalha Escrita 27'; q.oninput();
+    comVenderEscrito();
+    const abriu = FORM && FORM.o.pedido ? [col41(0, 'produtoNome').value, col41(0, 'produtoId').value, document.activeElement && document.activeElement.dataset.col] : null;
+    fechar35();
+    const antesP = S.produtos.length, antes = idsVendas41();
+    comNovaVenda(); nomeLinha41(0, 'TROFÉU sobrou 27'); esc41(col41(0, 'precoUnit'), '60');
+    const reconhece = col41(0, 'produtoId').value;
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const v = novaDe41(antes)[0] || {}, usou = ((v.itens || [])[0] || {}).produtoId;
+    ok('Vender: a peça escrita que sobrou pronta aparece ("peça escrita") e a escondida sem estoque não; o nome escrito que não está na lista vira \'Vender “…”\', que abre a venda com o produto escrito; o mesmo nome de uma peça que sobrou usa essa peça (nenhuma peça nova)',
+      lista.includes('v27-sobra') && !lista.includes('v27-oculta') && /peça escrita/.test(sub) && mostra && rot.startsWith('Vender “Medalha Escrita 27”') && igualEsconde &&
+      !!abriu && abriu[0] === 'Medalha Escrita 27' && abriu[1] === '' && abriu[2] === 'precoUnit' && reconhece === 'v27-sobra' && usou === 'v27-sobra' && S.produtos.length === antesP && byId('produtos', 'v27-sobra').estoque === 1,
+      { lista, sub, mostra, rot, igualEsconde, abriu, reconhece, usou, n: [S.produtos.length, antesP] });
+    await limpaTudo41(); rm('produtos', 'v27-sobra'); novoGrupo(); await pausa(100); await assenta35();
+  });
+
+  await tenta(['Pedidos: a coluna Situação mostra como está a ordem (Na fila, Imprimindo, Pronta) e a entrega ("Entrega" com o dia; passou do dia e não ficou pronta: "Entrega atrasada"); a coluna Cliente mostra o cliente escrito',
+    'Detalhes do pedido: a Entrega e a Produção (as ordens e como estão); "Mudar a entrega" muda o pedido e as ordens abertas de uma vez; "Produzir" cria as ordens do que falta (código fixo, ligadas ao pedido, com a entrega); "Guardar em Produtos" põe a peça escrita no catálogo'], async () => {
+    const pe = put('produtos', pecaEscrita('v27-det', 'Placa Detalhe 27', null, null));
+    const v = registrarVenda({ data: hoje(), canalId: 'direta', clienteNome: 'Elis Detalhe 27', entrega: dia40(-1), itens: [{ produtoId: pe.id, qtd: 1, precoUnit: 30, custoUnit: 0 }, { produtoId: 'v27-chav', qtd: 2, precoUnit: 12 }] });
+    const o = novaOrdem({ id: codigoDoPedido('pv-', v.id, 0), produtoId: pe.id, qtd: 1, vendaId: v.id, prazo: dia40(-1) });
+    await pausa(150); await assenta35();
+    comIrParaMes(hoje()); await tela35('vendas');
+    const tr = $$('#comPainelMes tbody tr').find(x => x.textContent.includes('Placa Detalhe 27')), sit = tr ? txt35(tr.children[10]) : '', cli = tr ? txt35(tr.children[4]) : '';
+    ok('Pedidos: a coluna Situação mostra como está a ordem (Na fila, Imprimindo, Pronta) e a entrega ("Entrega" com o dia; passou do dia e não ficou pronta: "Entrega atrasada"); a coluna Cliente mostra o cliente escrito',
+      /Na fila/.test(sit) && new RegExp('Entrega atrasada ' + opDia(dia40(-1))).test(sit) && cli === 'Elis Detalhe 27', { sit, cli });
+    comDetalhesVenda(v.id);
+    const det = txt35($('#modal .caixa')), temProduzir = /Falta produzir: 2× Chaveiro 27\./.test(det);
+    // Mudar a entrega: o pedido e a ordem aberta
+    $$('#modal .com-ent button').find(b => /Mudar a entrega/.test(b.textContent)).click();
+    const mudar = titulo35(), n0 = seqGrupo;
+    campo37('entrega', dia40(6)); FORM.form.requestSubmit();
+    const umGrupo = FILA.filter(g => g.n > n0 && g.ops.size).length === 1;
+    await pausa(200); await assenta35();
+    const ent = [(noBanco('vendas', v.id) || {}).entrega, (noBanco('ordens', o.id) || {}).prazo].join('|'), voltouDet = /Pedido nº/.test(titulo35());
+    // Produzir o que falta
+    const bp = $$('#modal .com-falta button').find(b => b.textContent === 'Produzir'); if (bp) bp.click();
+    await pausa(200); await assenta35();
+    const nova = noBanco('ordens', codigoDoPedido('pv-', v.id, 1)) || {};
+    // Guardar em Produtos
+    const bg = $$('#modal .com-guardar').find(b => b.dataset.p === pe.id); if (bg) bg.click();
+    await pausa(200); await assenta35();
+    const guardado = noBanco('produtos', pe.id) || {}, naLista = produtosDoCatalogo().some(p => p.id === pe.id);
+    fechar35();
+    ok('Detalhes do pedido: a Entrega e a Produção (as ordens e como estão); "Mudar a entrega" muda o pedido e as ordens abertas de uma vez; "Produzir" cria as ordens do que falta (código fixo, ligadas ao pedido, com a entrega); "Guardar em Produtos" põe a peça escrita no catálogo',
+      /Entregar até/.test(det) && /Produção1× Placa Detalhe 27/.test(det) && /Na fila/.test(det) && temProduzir && /^Mudar a entrega/.test(mudar) && umGrupo && ent === `${dia40(6)}|${dia40(6)}` && voltouDet &&
+      nova.produtoId === 'v27-chav' && nova.qtd === 2 && nova.vendaId === v.id && nova.prazo === dia40(6) && !('encomenda' in guardado) && naLista, { det: det.slice(0, 300), mudar, umGrupo, ent, voltouDet, nova, guardado: guardado.encomenda, naLista });
+    await limpaTudo41(); rm('produtos', pe.id); novoGrupo(); await pausa(100); await assenta35();
+  });
+
+  await tenta(['Excluir pedido: com ordens dele que ainda não começaram, pergunta se elas saem da fila; "Excluir e tirar da fila" tira as da fila e a peça escrita que só ele usava; a que já imprime fica; sem ordens, a pergunta de sempre'], async () => {
+    const pe = put('produtos', pecaEscrita('v27-exc', 'Placa Excluir 27', null, null)), pe2 = put('produtos', pecaEscrita('v27-exc2', 'Placa Imprime 27', null, null));
+    const v = registrarVenda({ data: hoje(), canalId: 'direta', itens: [{ produtoId: pe.id, qtd: 1, precoUnit: 30, custoUnit: 0 }, { produtoId: pe2.id, qtd: 1, precoUnit: 30, custoUnit: 0 }] });
+    const a = novaOrdem({ id: codigoDoPedido('pv-', v.id, 0), produtoId: pe.id, qtd: 1, vendaId: v.id }), b = novaOrdem({ id: codigoDoPedido('pv-', v.id, 1), produtoId: pe2.id, qtd: 1, vendaId: v.id }); iniciarOrdem(b);
+    await pausa(150); await assenta35(); limparAvisos();
+    comExcluirVenda(v.id);
+    const p = pergunta41();
+    responde41('Excluir e tirar da fila'); await pausa(200); await assenta35();
+    ok('Excluir pedido: com ordens dele que ainda não começaram, pergunta se elas saem da fila; "Excluir e tirar da fila" tira as da fila e a peça escrita que só ele usava; a que já imprime fica; sem ordens, a pergunta de sempre',
+      !!p && p.titulo === 'Excluir o pedido' && /A ordem dele que já começou continua na Produção\./.test(p.texto) && /A ordem dele que ainda não começou pode sair da fila junto\./.test(p.texto) &&
+      p.botoes.join('|') === 'Excluir e tirar da fila|Excluir e deixar na fila|Cancelar' && !noBanco('vendas', v.id) && !noBanco('ordens', a.id) && !!noBanco('ordens', b.id) && !noBanco('produtos', pe.id) && !!noBanco('produtos', pe2.id) &&
+      avisos32().some(t => /^Pedido excluído\..*A ordem saiu da fila\./.test(t)), { p, v: !!noBanco('vendas', v.id), a: !!noBanco('ordens', a.id), b: !!noBanco('ordens', b.id), pe: !!noBanco('produtos', pe.id), avisos: avisos32() });
+    await limpaTudo41(); rm('produtos', pe2.id); novoGrupo(); await pausa(100); await assenta35();
+  });
+
+  await tenta(['Orçamento: o Produzir cria também as ordens das peças calculadas (a peça escrita com a conta) e pergunta quais itens escritos sem conta vão para a impressora (nada vem marcado; o marcado vira peça escrita sem tempo); os códigos do catálogo são os de sempre; só itens escritos sem nenhum marcado: o orçamento fica marcado e o Painel para de lembrar',
+    'Orçamento: o lembrete do Painel "aprovado, sem ordens" conta as peças calculadas e os itens escritos, e continua depois do "Registrar venda" quando nenhuma ordem foi criada'], async () => {
+    const conta = contaDoItem({ materiais: [{ filamentoId: 'v27-f', pesoG: 40 }], horas: 3, maoObra: [], insumos: [], extras: 0, custo: 9.5, em: hoje() });
+    const orc = (id, numero, itens, extra = {}) => put('orcamentos', { id, numero, data: hoje(), validade: dia40(7), clienteId: '', clienteNome: 'Elis Orç 27', prazo: '', pagamento: '', status: 'aprovado', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false, itens, ...extra });
+    orc('v27-orc', 2701, [{ produtoId: 'v27-vaso', descricao: 'Vaso Grande 27', qtd: 2, precoUnit: 40 }, { produtoId: '', descricao: 'Troféu Calc Orç 27', qtd: 1, precoUnit: 90, conta }, { produtoId: '', descricao: 'Modelagem', qtd: 1, precoUnit: 50 }, { produtoId: '', descricao: 'Placa Escrita Orç 27', qtd: 3, precoUnit: 20 }]);
+    orc('v27-orc2', 2702, [{ produtoId: '', descricao: 'Frete Orç 27', qtd: 1, precoUnit: 25 }]);
+    orc('v27-orc3', 2703, [{ produtoId: '', descricao: 'Troféu Lembrete 27', qtd: 1, precoUnit: 40 }]);
+    await pausa(150); await assenta35(); await tela35('painel');
+    const lembra = opItensAtencao().filter(x => x.k === 'orcamento').map(x => x.b.id).sort().join();
+    comFaturarOrcamento('v27-orc3'); campo37('entrega', dia40(5)); FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const depoisVenda = opItensAtencao().some(x => x.k === 'orcamento' && x.b.id === 'v27-orc3');
+    ok('Orçamento: o lembrete do Painel "aprovado, sem ordens" conta as peças calculadas e os itens escritos, e continua depois do "Registrar venda" quando nenhuma ordem foi criada',
+      lembra === 'v27-orc,v27-orc2,v27-orc3' && depoisVenda, { lembra, depoisVenda });
+    await tela35('orcamentos'); limparAvisos();
+    comProduzirOrcamento('v27-orc');
+    const f = FORM.form, lista = txt35($('.com-prod-itens', f)), esc = $$('.com-prod-esc input[data-k]', f).map(c => [txt35(c.parentElement), c.checked]), salvar0 = txt35($('button[type=submit]', f));
+    const marcar = $$('.com-prod-esc input[data-k]', f).find(c => /Placa Escrita Orç 27/.test(c.parentElement.textContent)); marcar.checked = true; marcar.dispatchEvent(new Event('input', { bubbles: true }));
+    const salvar1 = txt35($('button[type=submit]', f));
+    $$('#com-prod-prazos .op-chip', f).find(b => b.dataset.dias === '7').click();
+    f.requestSubmit(); await pausa(200); await assenta35();
+    const cat = noBanco('ordens', 'orc-v27-orc-0') || {}, kCalc = 1, kEsc = 3;
+    const pCalc = noBanco('produtos', codigoDoPedido('pe-o', 'v27-orc', kCalc)) || {}, oCalc = noBanco('ordens', codigoDoPedido('orc-', 'v27-orc', 'e' + kCalc)) || {};
+    const pEsc = noBanco('produtos', codigoDoPedido('pe-o', 'v27-orc', kEsc)) || {}, oEsc = noBanco('ordens', codigoDoPedido('orc-', 'v27-orc', 'e' + kEsc)) || {};
+    const modelagem = S.produtos.some(p => p.nome === 'Modelagem'), marcado = (noBanco('orcamentos', 'v27-orc') || {}).ordensGeradas === true;
+    comProduzirOrcamento('v27-orc2');
+    const salvarNada = txt35($('#modal.open button[type=submit]'));
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const o2 = noBanco('orcamentos', 'v27-orc2') || {}, semLembrar = !opItensAtencao().some(x => x.k === 'orcamento' && x.b.id === 'v27-orc2'), ordens2 = S.ordens.filter(x => x.orcamentoId === 'v27-orc2').length;
+    ok('Orçamento: o Produzir cria também as ordens das peças calculadas (a peça escrita com a conta) e pergunta quais itens escritos sem conta vão para a impressora (nada vem marcado; o marcado vira peça escrita sem tempo); os códigos do catálogo são os de sempre; só itens escritos sem nenhum marcado: o orçamento fica marcado e o Painel para de lembrar',
+      /2× Vaso Grande 27/.test(lista) && /1× Troféu Calc Orç 27 \(peça calculada\)/.test(lista) && esc.map(x => x[0] + ':' + x[1]).join('|') === '1× Modelagem:false|3× Placa Escrita Orç 27:false' && salvar0 === 'Criar 2 ordens' && salvar1 === 'Criar 3 ordens' &&
+      cat.produtoId === 'v27-vaso' && cat.prazo === dia40(7) && pCalc.encomenda === true && JSON.stringify(pCalc.materiais) === JSON.stringify(conta.materiais) && pCalc.horas === 3 && oCalc.produtoId === pCalc.id && oCalc.orcamentoId === 'v27-orc' && oCalc.prazo === dia40(7) &&
+      pEsc.encomenda === true && pEsc.horas === 0 && pEsc.materiais.length === 0 && oEsc.produtoId === pEsc.id && oEsc.qtd === 3 && !modelagem && marcado &&
+      salvarNada === 'Nada vai para a impressora' && o2.ordensGeradas === true && o2.semProducao === true && semLembrar && ordens2 === 0,
+      { lista, esc, salvar0, salvar1, cat, pCalc, oCalc, pEsc, oEsc, modelagem, marcado, salvarNada, o2, semLembrar, ordens2 });
+    await limpaTudo41();
+  });
+
+  await tenta(['Orçamento: a venda leva o cliente escrito (vendas.clienteNome) e a entrega (o dia das ordens do orçamento; sem ordens, a janela pergunta "Entregar até"); o item que o Produzir mandou para a impressora sai do estoque da peça escrita dele; o Produzir depois da venda liga o item escrito da venda à peça nova'], async () => {
+    const orc = (id, numero, itens) => put('orcamentos', { id, numero, data: hoje(), validade: dia40(7), clienteId: '', clienteNome: 'Mateus Orç 27', prazo: '', pagamento: '', status: 'aprovado', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false, itens });
+    orc('v27-fat', 2711, [{ produtoId: '', descricao: 'Placa Fat 27', qtd: 2, precoUnit: 20 }]);
+    orc('v27-fat2', 2712, [{ produtoId: '', descricao: 'Placa Depois 27', qtd: 1, precoUnit: 20 }]);
+    await pausa(150); await assenta35(); await tela35('orcamentos');
+    comProduzirOrcamento('v27-fat'); const c = $('#modal.open .com-prod-esc input[data-k]'); c.checked = true; c.dispatchEvent(new Event('input', { bubbles: true }));
+    campo37('prazo', dia40(4)); FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    comFaturarOrcamento('v27-fat');
+    const semCampo = !campoDoForm(FORM.form, 'entrega'), previa = previa41();
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const v = S.vendas.find(x => x.orcamentoId === 'v27-fat') || {}, pe = byId('produtos', codigoDoPedido('pe-o', 'v27-fat', 0)) || {};
+    // sem ordens: a janela pergunta a entrega; o Produzir depois liga o item escrito à peça nova
+    comFaturarOrcamento('v27-fat2');
+    const temCampo = !!campoDoForm(FORM.form, 'entrega');
+    $$('#com-at-entrega .op-chip', FORM.form).find(b => b.dataset.dias === '3').click();
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const v2 = S.vendas.find(x => x.orcamentoId === 'v27-fat2') || {}, avulso = ((v2.itens || [])[0] || {}).produtoId;
+    comProduzirOrcamento('v27-fat2'); const c2 = $('#modal.open .com-prod-esc input[data-k]'); c2.checked = true; c2.dispatchEvent(new Event('input', { bubbles: true }));
+    FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const pe2 = byId('produtos', codigoDoPedido('pe-o', 'v27-fat2', 0)) || {}, ligado = ((noBanco('vendas', v2.id) || {}).itens || [])[0] || {};
+    ok('Orçamento: a venda leva o cliente escrito (vendas.clienteNome) e a entrega (o dia das ordens do orçamento; sem ordens, a janela pergunta "Entregar até"); o item que o Produzir mandou para a impressora sai do estoque da peça escrita dele; o Produzir depois da venda liga o item escrito da venda à peça nova',
+      semCampo && new RegExp('Entregar até \\(o dia das ordens\\)' + dataBR(dia40(4)).replace(/\//g, '\\/')).test(previa) && v.clienteNome === 'Mateus Orç 27' && !v.clienteId && v.entrega === dia40(4) &&
+      ((v.itens || [])[0] || {}).produtoId === pe.id && pe.estoque === -2 && temCampo && v2.entrega === dia40(3) && avulso === '' && ligado.produtoId === pe2.id && pe2.estoque === -1,
+      { semCampo, previa, v: { clienteNome: v.clienteNome, entrega: v.entrega, item: (v.itens || [])[0] }, pe: pe.estoque, temCampo, v2: v2.entrega, avulso, ligado, pe2: pe2.estoque });
+    await limpaTudo41();
+  });
+
+  await tenta(['Nova ordem: abre sem nenhum produto no catálogo, já em "Outra peça (escrever)", com o nome da peça e, recolhidos, o tempo, o filamento e o acabamento; salvar só com o nome cria a peça escrita (sem tempo) e a ordem na mesma gravação, com Desfazer; a mesma peça de novo pergunta (ordem igual pelo nome)',
+    'Nova ordem: com catálogo, "Outra peça (escrever)" mostra o nome e o custo recolhido, a prévia conta o tempo preenchido e o acabamento vai para a peça; editar a ordem de uma peça escrita mantém a peça na lista'], async () => {
+    const guardados = S.produtos.filter(p => !ehPecaEscrita(p)).map(p => copia(p));
+    guardados.forEach(p => rm('produtos', p.id)); novoGrupo(); await pausa(100); await assenta35(); await tela35('producao');
+    const vazio = txt35($('#main'));
+    opNovaOrdem();
+    const f = FORM.form, sel = campoDoForm(f, 'produtoId').value, nome = campoDoForm(f, 'nomePeca'), nomeVisivel = !!nome && !nome.closest('.grid > div').hidden, det = $('.op-outra-custo', f), foco = document.activeElement === nome;
+    const recolhido = !!det && !det.hidden && !det.open && !!det.querySelector('[data-rows="materiais"]') && !!det.querySelector('[name="horas"]') && !!det.querySelector('[name="acabamento"]');
+    esc41(nome, 'Chaveiro Escrito 27'); esc41(campoDoForm(f, 'qtd'), '5');
+    const n0 = seqGrupo;
+    f.requestSubmit();
+    const umGrupo = FILA.filter(g => g.n > n0 && g.ops.size).length === 1;
+    await pausa(200); await assenta35();
+    const o = S.ordens.find(x => (byId('produtos', x.produtoId) || {}).nome === 'Chaveiro Escrito 27') || {}, p = byId('produtos', o.produtoId) || {};
+    opNovaOrdem(); esc41(campoDoForm(FORM.form, 'nomePeca'), 'chaveiro  escrito 27'); esc41(campoDoForm(FORM.form, 'qtd'), '5'); FORM.form.requestSubmit(); await pausa(120);
+    const igual = pergunta41(); if (igual) responde41('Não criar'); await pausa(100);
+    guardados.forEach(x => put('produtos', x)); novoGrupo(); await pausa(150); await assenta35();
+    ok('Nova ordem: abre sem nenhum produto no catálogo, já em "Outra peça (escrever)", com o nome da peça e, recolhidos, o tempo, o filamento e o acabamento; salvar só com o nome cria a peça escrita (sem tempo) e a ordem na mesma gravação, com Desfazer; a mesma peça de novo pergunta (ordem igual pelo nome)',
+      /Nenhuma ordem na fila/.test(vazio) && !/cadastre primeiro um produto/.test(vazio) && sel === '__outra' && nomeVisivel && recolhido && foco && umGrupo && p.encomenda === true && p.horas === 0 && p.materiais.length === 0 &&
+      o.qtd === 5 && !!igual && igual.titulo === 'Ordem igual' && S.ordens.filter(x => (byId('produtos', x.produtoId) || {}).nome === 'Chaveiro Escrito 27').length === 1,
+      { vazio: vazio.slice(0, 120), sel, nomeVisivel, recolhido, foco, umGrupo, p, o: o.qtd, igual });
+    // com catálogo: Outra peça, a prévia com o tempo e o acabamento
+    opNovaOrdem();
+    const g = FORM.form, escondido = campoDoForm(g, 'nomePeca').closest('.grid > div').hidden && $('.op-outra-custo', g).hidden;
+    $('.op-outra-b', g).click();
+    const mostrou = !campoDoForm(g, 'nomePeca').closest('.grid > div').hidden && !$('.op-outra-custo', g).hidden;
+    esc41(campoDoForm(g, 'nomePeca'), 'Luminária Escrita 27');
+    const pr = g.querySelector('[data-rows="materiais"] .row'); naLinha39(pr, 'filamentoId').value = 'v27-f'; digita39(naLinha39(pr, 'pesoG'), '80'); digita39(campoDoForm(g, 'horas'), '3');
+    const ac = campoDoForm(g, 'acabamento'); ac.checked = true; ac.dispatchEvent(new Event('input', { bubbles: true })); digita39(campoDoForm(g, 'etapasAcabamento'), 'montar');
+    const prev = previa41();
+    g.requestSubmit(); await pausa(200); await assenta35();
+    const o2 = S.ordens.find(x => (byId('produtos', x.produtoId) || {}).nome === 'Luminária Escrita 27') || {}, p2 = byId('produtos', o2.produtoId) || {};
+    opEditarOrdem(o2.id);
+    const opcoes = [...campoDoForm(FORM.form, 'produtoId').options].map(x => x.value + ':' + x.textContent), valor = campoDoForm(FORM.form, 'produtoId').value;
+    fechar35();
+    ok('Nova ordem: com catálogo, "Outra peça (escrever)" mostra o nome e o custo recolhido, a prévia conta o tempo preenchido e o acabamento vai para a peça; editar a ordem de uma peça escrita mantém a peça na lista',
+      escondido && mostrou && /Tempo de impressão3h/.test(prev) && /Esta peça passa por acabamento \(montar\)/.test(prev) && p2.encomenda === true && p2.horas === 3 && JSON.stringify(p2.materiais) === JSON.stringify([{ filamentoId: 'v27-f', pesoG: 80 }]) &&
+      p2.acabamento === true && p2.etapasAcabamento === 'montar' && valor === p2.id && opcoes.some(x => x === p2.id + ':Luminária Escrita 27 (peça escrita)') && !opcoes.some(x => /Chaveiro Escrito 27/.test(x)),
+      { escondido, mostrou, prev: prev.slice(0, 300), p2, valor, opcoes: opcoes.slice(0, 4) });
+    await limpaTudo41();
+  });
+
+  await tenta(['Listas de escolher: Produtos, a lista de produtos do orçamento, o Buscar ou fazer, a falha avulsa e o Acertar estoque mostram só o catálogo (o Acertar e as Peças prontas, também a peça escrita que sobrou); a peça escrita escolhida numa janela continua na lista dela',
+    'Excluir: a contagem do filamento, do insumo, da pessoa e do canal separa as peças sob encomenda (só o catálogo barra o filamento e o insumo; a pergunta diz as peças sob encomenda); a ordem mostra o pedido e o cliente (pela ligação)'], async () => {
+    const pe = put('produtos', pecaEscrita('v27-lst', 'Peça Lista Oculta 27', { materiais: [{ filamentoId: 'v27-f2', pesoG: 10 }], maoObra: [{ etapa: 'x', pessoaId: 'v27-pe', minutos: 5 }], insumos: [{ insumoId: 'v27-i', qtd: 1 }] }, null));
+    const sobra = put('produtos', { ...pecaEscrita('v27-lst2', 'Peça Lista Sobra 27', null, null), estoque: 3 });
+    put('canais', { ...byId('canais', 'ml') }); put('produtos', { ...pe, precos: { ml: 10 } });
+    await pausa(150); await assenta35();
+    await tela35('produtos'); const produtos = $('#main').textContent;
+    comEditarOrcamento(); const orc = [...$('[data-rows="itens"] [data-col="produtoId"]', FORM.form).options].map(x => x.value); fechar35();
+    const busca = iniProcurar('peça lista').map(x => x.t);
+    opNovaFalha(); const falha = [...campoDoForm(FORM.form, 'produtoId').options].map(x => x.value); fechar35();
+    opNovaFalha(pe.id); const falhaDela = [...campoDoForm(FORM.form, 'produtoId').options].map(x => x.value); fechar35();
+    cadAcertarEscolher(); cadAcertarFiltro('prod'); const acertar = $$('#cadAl button').map(b => b.dataset.id); fechar35();
+    comIrParaMes(hoje()); await tela35('vendas'); const prontas = $$('#cad-tab-prod tbody tr').map(tr => tr.textContent).join(' ');
+    ok('Listas de escolher: Produtos, a lista de produtos do orçamento, o Buscar ou fazer, a falha avulsa e o Acertar estoque mostram só o catálogo (o Acertar e as Peças prontas, também a peça escrita que sobrou); a peça escrita escolhida numa janela continua na lista dela',
+      !produtos.includes('Peça Lista Oculta 27') && !produtos.includes('Peça Lista Sobra 27') && !orc.includes(pe.id) && !orc.includes(sobra.id) && orc.includes('v27-vaso') && !busca.some(t => /Peça Lista/.test(t)) &&
+      !falha.includes(pe.id) && falha.includes('v27-vaso') && falhaDela.includes(pe.id) && !acertar.includes(pe.id) && acertar.includes(sobra.id) && prontas.includes('Peça Lista Sobra 27') && !prontas.includes('Peça Lista Oculta 27'),
+      { produtos: produtos.includes('Peça Lista'), orc, busca, falha: falha.includes(pe.id), falhaDela: falhaDela.includes(pe.id), acertar, prontas: prontas.includes('Sobra'), oculta: prontas.includes('Oculta') });
+    // as contagens ao excluir
+    const msgs = [];
+    window.confirm = m => { msgs.push(m); return false; };
+    cadExcluirFilamento('v27-f2'); cadExcluirInsumo('v27-i'); gesExcluirPessoa('v27-pe'); gesExcluirCanal('ml');
+    window.confirm = () => true;
+    put('produtos', { ...byId('produtos', 'v27-gnomo'), materiais: [{ filamentoId: 'v27-f2', pesoG: 5 }] }); await pausa(80); limparAvisos();
+    cadExcluirFilamento('v27-f2');
+    const barrou = avisos32().find(t => /^Não dá para excluir: PLA Só da Encomenda 27 é usado em 1 produto\./.test(t)) || '';
+    put('produtos', { ...byId('produtos', 'v27-gnomo'), materiais: [{ filamentoId: 'v27-f', pesoG: 20 }] });
+    const v = registrarVenda({ data: hoje(), canalId: 'direta', clienteNome: 'Elis Sub 27', itens: [{ produtoId: pe.id, qtd: 1, precoUnit: 10, custoUnit: 0 }] });
+    const o = novaOrdem({ produtoId: pe.id, qtd: 1, vendaId: v.id });
+    const sub = opSubOrdem(o);
+    ok('Excluir: a contagem do filamento, do insumo, da pessoa e do canal separa as peças sob encomenda (só o catálogo barra o filamento e o insumo; a pergunta diz as peças sob encomenda); a ordem mostra o pedido e o cliente (pela ligação)',
+      msgs.length === 4 && /Uma peça sob encomenda \(de um pedido\) usa este filamento: ela fica sem ele no custo\./.test(msgs[0]) && /Uma peça sob encomenda \(de um pedido\) usa este insumo/.test(msgs[1]) &&
+      /aparece na mão de obra de 1 peça sob encomenda\./.test(msgs[2]) && !/produto têm preço/.test(msgs[3]) && !!barrou && sub === `pedido nº ${v.numero} · Elis Sub 27`, { msgs, barrou, sub });
+    await pausa(150); await assenta35();
+    await limpaTudo41(); rm('produtos', sobra.id); novoGrupo(); await pausa(100); await assenta35();
+  });
+
+  // 41d. versão 27 (parte 2): a peça escrita na produção. A peça escrita sem o tempo e o filamento (a ordem mostra "sem tempo"), o "Tempo e
+  // filamento da peça" no Editar ordem (até ela ser impressa), o Concluir que pede o tempo e as gramas de uma peça (também o "Concluir e iniciar a
+  // próxima" e o "Uma parte"), o custo da peça escrita acertado no pedido numa gravação à parte da conclusão (o Desfazer volta; recusado porque o
+  // pedido mudou no outro aparelho, "Usar o custo da produção" nos detalhes), o aviso "Pronta: …" e o produto do catálogo com o custo do dia da
+  // venda. O "outro aparelho" grava direto no banco local. Banco da seção 41.
+  fechar35(); limparAvisos();
+  await limpaTudo41();
+  // as gravações que saem para o banco (os registros de cada grupo), para conferir o que vai junto e o que vai à parte
+  const espia41d = () => { const orig = DB.gravarLote, lotes = []; DB.gravarLote = function (gs) { gs.forEach(g => lotes.push(g.ops.map(op => op.c + '/' + op.i).sort())); return orig.apply(this, arguments); };
+    return { lotes, fim: () => { DB.gravarLote = orig; } }; };
+  const contaNaJanela41d = (horas, pesoG) => { const f = FORM.form, row = f.querySelector('[data-rows="materiais"] .row'); naLinha39(row, 'filamentoId').value = 'v27-f'; digita39(naLinha39(row, 'pesoG'), String(pesoG)); digita39(campoDoForm(f, 'horas'), String(horas)); };
+  const pedidoEscrito41d = (id, nome, qtd, outros = []) => {
+    const pe = put('produtos', pecaEscrita(codigoDoPedido('pe-', id, 0), nome, null, null));
+    const v = registrarVenda({ id, data: hoje(), canalId: 'direta', clienteNome: 'Elis Conta 27', entrega: dia40(2), itens: [{ produtoId: pe.id, qtd, precoUnit: 50, custoUnit: 0 }, ...outros] });
+    const o = novaOrdem({ id: codigoDoPedido('pv-', v.id, 0), produtoId: pe.id, qtd, prazo: dia40(2), vendaId: v.id });
+    return { pe, v, o };
+  };
+  const desfazer41d = re => { const t = $$('#toasts .toast').find(x => re.test(x.textContent)), b = t && $$('button', t).find(x => txt35(x) === 'Desfazer'); if (b) b.click(); return !!b; };
+
+  await tenta(['Peça escrita sem tempo: a ordem mostra "sem tempo" na fila (também na linha do celular), no cartão da impressora livre (o Iniciar diz que o Concluir pede), na Próxima e na impressora (o Concluir diz que pede o tempo e o filamento); os detalhes do pedido também; a prévia do Editar ordem diz que dá para deixar para depois'], async () => {
+    const { v, o } = pedidoEscrito41d('v27d-v1', 'Troféu Sem Tempo 27', 2);
+    put('ordens', { id: 'v27d-cat', produtoId: 'v27-vaso', qtd: 1, status: 'fila', data: hoje(), prazo: dia40(5), clienteId: '', obs: '', criadoEm: ha(5), ordem: Date.now() + 99 });
+    await pausa(150); await assenta35(); await tela35('producao');
+    const fila = [txt35($(`#op-fila tr[data-ordem="${o.id}"] .op-c-tempo`)), txt35($(`#op-fila tr[data-ordem="${o.id}"] .op-fim-cel`))].join('|'), livre = txt35($('#op-imp'));
+    iniciarOrdem(byId('ordens', 'v27d-cat')); novoGrupo(); await pausa(100); await assenta35(); await tela35('producao');
+    const prox = txt35($('#op-prox'));
+    reabrirOrdem(byId('ordens', 'v27d-cat'), 'fila'); iniciarOrdem(byId('ordens', o.id)); novoGrupo(); await pausa(100); await assenta35(); await tela35('producao');
+    const imp = txt35($('#op-imp'));
+    reabrirOrdem(byId('ordens', o.id), 'fila'); novoGrupo(); await pausa(100); await assenta35();
+    comDetalhesVenda(v.id); const det = txt35($('#modal .caixa')); fechar35();
+    opEditarOrdem(o.id); const previa = txt35($('#modal.open #preview')); fechar35();
+    ok('Peça escrita sem tempo: a ordem mostra "sem tempo" na fila (também na linha do celular), no cartão da impressora livre (o Iniciar diz que o Concluir pede), na Próxima e na impressora (o Concluir diz que pede o tempo e o filamento); os detalhes do pedido também; a prévia do Editar ordem diz que dá para deixar para depois',
+      fila === 'sem tempo|sem tempo' && /Troféu Sem Tempo 27.* sem tempo.*Iniciarsem tempo: o Concluir pede/.test(livre) &&
+      /2× Troféu Sem Tempo 27sem tempo · prazo/.test(prox) && /Concluir e iniciar a próximapede o tempo e o filamento · inicia 1× Vaso Grande 27/.test(imp) && /iniciou .* · sem tempo/.test(imp) &&
+      /2× Troféu Sem Tempo 27\dº na fila · sem tempo/.test(det) && /Tempo total de impressãosem tempo/.test(previa) && /dá para deixar para depois, o Concluir pede os dois/.test(previa),
+      { fila, livre: livre.slice(0, 200), prox: prox.slice(0, 200), imp: imp.slice(0, 260), det: det.slice(0, 400), previa: previa.slice(0, 300) });
+    await limpaTudo41();
+  });
+
+  await tenta(['Editar ordem: a peça escrita que ainda não foi impressa tem "Tempo e filamento da peça" recolhido no fim (com "sem tempo" no título): o arquivo do fatiador, o filamento e o tempo de uma peça e o acabamento; a prévia conta o que foi digitado; salvar grava na peça na mesma gravação da ordem',
+    'Editar ordem: só o que a pessoa mudou em "Tempo e filamento da peça" vai para a peça (o que o outro aparelho mudou nela com a janela aberta fica); a ordem do catálogo e a ordem já impressa não têm o quadro'], async () => {
+    const { pe, o } = pedidoEscrito41d('v27d-v2', 'Placa Editar 27', 2);
+    put('ordens', { id: 'v27d-cat2', produtoId: 'v27-vaso', qtd: 1, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(5), ordem: Date.now() + 99 });
+    await pausa(150); await assenta35();
+    opEditarOrdem(o.id);
+    const f = FORM.form, det = $('.op-conta', f), titulo = det ? txt35($('summary', det)) : '';
+    const tem = !!det && !det.open && !!det.querySelector('[data-rows="materiais"]') && !!det.querySelector('[name="horas"]') && !!det.querySelector('[name="acabamento"]') && !!det.querySelector('[name="etapasAcabamento"]') && !!det.querySelector('#cadFatiadoArq');
+    contaNaJanela41d('1,5', 25); digita39(campoDoForm(f, 'obs'), 'junto com a peça');
+    const ac = campoDoForm(f, 'acabamento'); ac.checked = true; ac.dispatchEvent(new Event('input', { bubbles: true })); digita39(campoDoForm(f, 'etapasAcabamento'), 'pintar');
+    const previa = txt35($('#preview', f));
+    const esp = espia41d();
+    try { f.requestSubmit(); await pausa(200); await assenta35(); } finally { esp.fim(); }
+    const p1 = noBanco('produtos', pe.id) || {}, junto = esp.lotes.some(ks => ks.includes('ordens/' + o.id) && ks.includes('produtos/' + pe.id));
+    ok('Editar ordem: a peça escrita que ainda não foi impressa tem "Tempo e filamento da peça" recolhido no fim (com "sem tempo" no título): o arquivo do fatiador, o filamento e o tempo de uma peça e o acabamento; a prévia conta o que foi digitado; salvar grava na peça na mesma gravação da ordem',
+      titulo === 'Tempo e filamento da peça (sem tempo)' && tem && /Tempo total de impressão3h/.test(previa) && /Esta peça passa por acabamento \(pintar\)/.test(previa) && junto &&
+      JSON.stringify(p1.materiais) === JSON.stringify([{ filamentoId: 'v27-f', pesoG: 25 }]) && p1.horas === 1.5 && p1.acabamento === true && p1.etapasAcabamento === 'pintar' && p1.encomenda === true,
+      { titulo, tem, previa: previa.slice(0, 300), lotes: esp.lotes, p1 });
+    // só o que mudou: o outro aparelho põe 4 h na peça com a janela aberta; aqui muda só a observação
+    opEditarOrdem(o.id);
+    const titulo2 = txt35($('.op-conta summary', FORM.form));
+    doOutro40b([{ c: 'produtos', i: pe.id, t: 'mudar', p: [{ s: { horas: 4 } }] }]); await pausa(100);
+    digita39(campoDoForm(FORM.form, 'obs'), 'cor azul');
+    const esp2 = espia41d();
+    try { FORM.form.requestSubmit(); await pausa(200); await assenta35(); } finally { esp2.fim(); }
+    const p2 = noBanco('produtos', pe.id) || {}, so = esp2.lotes.flat();
+    opEditarOrdem('v27d-cat2'); const cat = !$('.op-conta', FORM.form); fechar35();
+    const oi = byId('ordens', o.id); iniciarOrdem(oi); novoGrupo(); concluirOrdem(byId('ordens', o.id)); novoGrupo(); await pausa(150); await assenta35();
+    opEditarOrdem(o.id); const impressa = !$('.op-conta', FORM.form); fechar35();
+    ok('Editar ordem: só o que a pessoa mudou em "Tempo e filamento da peça" vai para a peça (o que o outro aparelho mudou nela com a janela aberta fica); a ordem do catálogo e a ordem já impressa não têm o quadro',
+      titulo2 === 'Tempo e filamento da peça (1h30 · 25 g)' && p2.horas === 4 && (noBanco('ordens', o.id) || {}).obs === 'cor azul' && !so.includes('produtos/' + pe.id) && cat && impressa,
+      { titulo2, horas: p2.horas, so, cat, impressa });
+    await limpaTudo41();
+  });
+
+  await tenta(['Concluir: a peça escrita sem o tempo e o filamento abre antes a janela que pede o tempo e as gramas de uma peça (com o arquivo do fatiador, o pedido no texto e a prévia da ordem e do lucro do pedido); sem eles não conclui; Cancelar não muda nada',
+    'Concluir: com o tempo e as gramas, a peça fica com eles (numa gravação), a ordem é concluída com o custo da peça pelos valores da Configuração (outra gravação), o aviso diz "Pronta: 2× … para … (pedido nº …)" e o custo da peça escrita no pedido passa a ser o da produção numa terceira gravação (o lucro muda; o Financeiro não)',
+    'Concluir: o Desfazer volta a ordem a imprimir e o custo do pedido ao de antes (a peça continua com o tempo e o filamento, para o próximo Concluir)',
+    'Concluir: o pedido mudado no outro aparelho recusa só a gravação do acerto (a conclusão entra): o aviso manda usar "Usar o custo da produção", que aparece nos detalhes do pedido com o custo pela produção e acerta, com Desfazer'], async () => {
+    const { pe, v, o } = pedidoEscrito41d('v27d-v3', 'Troféu Conta 27', 2);
+    iniciarOrdem(byId('ordens', o.id)); novoGrupo(); await pausa(150); await assenta35(); await tela35('producao'); limparAvisos();
+    opConcluir(o.id);
+    const f = FORM.form, titulo = txt35($('h3', f)), botao = txt35($('button[type=submit]', f)), texto = txt35($('.op-conta-txt', f));
+    const campos = !!f.querySelector('#cadFatiadoArq') && !!f.querySelector('[data-rows="materiais"]') && !!f.querySelector('[name="horas"]');
+    f.requestSubmit(); await pausa(150);
+    const barrou = !!$('#modal.open form') && avisos32().some(t => /^Informe o tempo de impressão e o filamento de uma peça/.test(t)) && byId('ordens', o.id).status === 'imprimindo';
+    fechar35(); await pausa(100);
+    const cancelou = byId('ordens', o.id).status === 'imprimindo' && !(noBanco('produtos', pe.id) || {}).horas;
+    ok('Concluir: a peça escrita sem o tempo e o filamento abre antes a janela que pede o tempo e as gramas de uma peça (com o arquivo do fatiador, o pedido no texto e a prévia da ordem e do lucro do pedido); sem eles não conclui; Cancelar não muda nada',
+      titulo === 'Concluir: 2× Troféu Conta 27' && botao === 'Concluir' && texto === `Esta peça foi escrita no pedido nº ${v.numero} e ainda não tem o tempo e o filamento. Eles viram o custo dela.` && campos && barrou && cancelou,
+      { titulo, botao, texto, campos, barrou, cancelou });
+    // com o tempo e as gramas
+    const caixa41d = () => { const c = caixaDoMes(mesAtual()); return JSON.stringify([c.bruto, c.liquido, c.resultado, c.saldo, c.imposto, c.gastos, c.compras]); }, caixa0 = caixa41d();   // o caixa (o resumo das vendas dentro dele tem o lucro)
+    opConcluir(o.id); limparAvisos();
+    contaNaJanela41d('2', 30);
+    const previa = txt35($('#preview', FORM.form));
+    const esp = espia41d();
+    try { FORM.form.requestSubmit(); await pausa(300); await assenta35(); } finally { esp.fim(); }
+    const oB = noBanco('ordens', o.id) || {}, pB = noBanco('produtos', pe.id) || {}, vB = noBanco('vendas', v.id) || {}, it = (vB.itens || [])[0] || {}, cEsp = custoProduto(byId('produtos', pe.id)).custo;
+    const lotesTxt = esp.lotes.map(ks => ks.join('+')), iConta = esp.lotes.findIndex(ks => ks.join() === 'produtos/' + pe.id), iConc = esp.lotes.findIndex(ks => ks.includes('ordens/' + o.id)), iAcerto = esp.lotes.findIndex(ks => ks.join() === 'vendas/' + v.id);
+    const pronta = avisos32().find(t => /^Pronta:/.test(t)) || '';
+    ok('Concluir: com o tempo e as gramas, a peça fica com eles (numa gravação), a ordem é concluída com o custo da peça pelos valores da Configuração (outra gravação), o aviso diz "Pronta: 2× … para … (pedido nº …)" e o custo da peça escrita no pedido passa a ser o da produção numa terceira gravação (o lucro muda; o Financeiro não)',
+      /Tempo de impressão4h/.test(previa) && /Filamento60 g/.test(previa) && new RegExp(`Lucro do pedido nº ${v.numero}`).test(previa) &&
+      JSON.stringify(pB.materiais) === JSON.stringify([{ filamentoId: 'v27-f', pesoG: 30 }]) && pB.horas === 2 && oB.status === 'concluido' && cEsp > 0 && Math.abs(oB.custoUnit - cEsp) < 1e-9 &&
+      iConta >= 0 && iConc > iConta && iAcerto > iConc && !esp.lotes[iConc].includes('vendas/' + v.id) &&
+      Math.abs(it.custoUnit - cEsp) < 1e-9 && Math.abs(it.custo - 2 * cEsp) < 1e-9 && Math.abs(vB.lucro - (100 - 2 * cEsp - num(vB.imposto) - num(vB.taxa) - num(vB.frete))) < 1e-6 &&
+      caixa41d() === caixa0 && pronta.startsWith(`Pronta: 2× Troféu Conta 27 para Elis Conta 27 (pedido nº ${v.numero}).`),
+      { previa: previa.slice(0, 300), pB, oB: [oB.status, oB.custoUnit], cEsp, lotesTxt, it: [it.custoUnit, it.custo], lucro: vB.lucro, pronta });
+    // o Desfazer
+    const clicou = desfazer41d(/^Pronta:/); await pausa(200); await assenta35();
+    const oD = noBanco('ordens', o.id) || {}, itD = ((noBanco('vendas', v.id) || {}).itens || [])[0] || {}, pD = noBanco('produtos', pe.id) || {};
+    ok('Concluir: o Desfazer volta a ordem a imprimir e o custo do pedido ao de antes (a peça continua com o tempo e o filamento, para o próximo Concluir)',
+      clicou && oD.status === 'imprimindo' && !oD.custoUnit && itD.custoUnit === 0 && itD.custo === 0 && pD.horas === 2 && avisos32().some(t => /^Desfeito: a ordem voltou a imprimir/.test(t)),
+      { clicou, oD: [oD.status, oD.custoUnit], itD: [itD.custoUnit, itD.custo], pD: pD.horas, avisos: avisos32() });
+    // o pedido muda no outro aparelho (e ainda não chegou aqui): a conclusão entra e o acerto, não
+    limparAvisos();
+    const l = DBDemo._ler().linhas['vendas/' + v.id];
+    doOutro40b([{ c: 'vendas', i: v.id, t: 'mudar', se: l.v, p: [{ s: { obs: 'Mudado no outro 27' } }] }], false);
+    opConcluir(o.id, true); await pausa(300); await assenta35();
+    const oR = noBanco('ordens', o.id) || {}, vR = noBanco('vendas', v.id) || {}, aviso = avisos32().find(t => /não foi acertado/.test(t)) || '';
+    comDetalhesVenda(v.id);
+    const det = txt35($('#modal .caixa')), b = $('#modal .com-acerto button');
+    if (b) b.click();
+    await pausa(200); await assenta35();
+    const vU = noBanco('vendas', v.id) || {}, itU = (vU.itens || [])[0] || {}, cU = custoProduto(byId('produtos', pe.id)).custo, avU = avisos32().find(t => /^Custo da produção no pedido/.test(t)) || '';
+    const desfez = desfazer41d(/^Custo da produção no pedido/); await pausa(200); await assenta35();
+    const itV = ((noBanco('vendas', v.id) || {}).itens || [])[0] || {};
+    ok('Concluir: o pedido mudado no outro aparelho recusa só a gravação do acerto (a conclusão entra): o aviso manda usar "Usar o custo da produção", que aparece nos detalhes do pedido com o custo pela produção e acerta, com Desfazer',
+      oR.status === 'concluido' && vR.obs === 'Mudado no outro 27' && ((vR.itens || [])[0] || {}).custoUnit === 0 &&
+      aviso.startsWith(`O custo do pedido nº ${v.numero} não foi acertado: ele mudou no outro aparelho. Nos detalhes do pedido, use “Usar o custo da produção”.`) &&
+      det.includes(`Custo pela produção: Troféu Conta 27, ${brl(cU)} por peça (no pedido: ${brl(0)}).`.replace(/\s+/g, ' ')) && !!b &&
+      Math.abs(itU.custoUnit - cU) < 1e-9 && vU.obs === 'Mudado no outro 27' && avU.startsWith(`Custo da produção no pedido nº ${v.numero}: lucro de`) && desfez && itV.custoUnit === 0,
+      { oR: oR.status, vR: [vR.obs, ((vR.itens || [])[0] || {}).custoUnit], aviso, det: det.slice(0, 500), b: !!b, itU: itU.custoUnit, cU, avU, desfez, itV: itV.custoUnit });
+    await limpaTudo41();
+  });
+
+  await tenta(['Concluir e iniciar a próxima e Uma parte: a peça escrita sem o tempo e o filamento também pede os dois antes (Cancelar não muda nada; no "Uma parte", "Continuar" e depois a janela de sempre); as boas acertam o custo da peça escrita no pedido, e o produto do catálogo do mesmo pedido continua com o custo do dia da venda'], async () => {
+    const { pe, v, o } = pedidoEscrito41d('v27d-v4', 'Medalha Parte 27', 3, [{ produtoId: 'v27-vaso', qtd: 1, precoUnit: 40 }]);
+    put('ordens', { id: 'v27d-prox', produtoId: 'v27-vaso', qtd: 1, status: 'fila', data: hoje(), prazo: dia40(6), clienteId: '', obs: '', criadoEm: ha(5), ordem: Date.now() + 99 });
+    iniciarOrdem(byId('ordens', o.id)); novoGrupo(); await pausa(150); await assenta35();
+    const custoVaso = ((noBanco('vendas', v.id) || {}).itens || [])[1].custoUnit;
+    put('produtos', { ...byId('produtos', 'v27-vaso'), horas: 5 }); novoGrupo(); await pausa(100); await assenta35();   // o custo do vaso muda depois da venda
+    opConcluirEIniciar(o.id, 'v27d-prox', true);
+    const t1 = txt35($('#modal.open form h3')); fechar35(); await pausa(80);
+    const nada = byId('ordens', o.id).status === 'imprimindo' && byId('ordens', 'v27d-prox').status === 'fila';
+    opUmaParte(o.id);
+    const t2 = txt35($('#modal.open form h3')), b2 = txt35($('#modal.open form button[type=submit]'));
+    contaNaJanela41d('1', 10); FORM.form.requestSubmit(); await pausa(250);
+    const t3 = txt35($('#modal.open form h3')), b3 = txt35($('#modal.open form button[type=submit]'));
+    const boas = campoDoForm(FORM.form, 'boas'); boas.value = '1'; boas.dispatchEvent(new Event('input', { bubbles: true }));
+    FORM.form.requestSubmit(); await pausa(300); await assenta35();
+    const vB = noBanco('vendas', v.id) || {}, cPe = custoProduto(byId('produtos', pe.id)).custo, nova = S.ordens.find(x => x.produtoId === pe.id && x.id !== o.id) || {};
+    ok('Concluir e iniciar a próxima e Uma parte: a peça escrita sem o tempo e o filamento também pede os dois antes (Cancelar não muda nada; no "Uma parte", "Continuar" e depois a janela de sempre); as boas acertam o custo da peça escrita no pedido, e o produto do catálogo do mesmo pedido continua com o custo do dia da venda',
+      t1 === 'Concluir: 3× Medalha Parte 27' && nada && t2 === 'Uma parte: 3× Medalha Parte 27' && b2 === 'Continuar' && t3 === 'Uma parte: 3× Medalha Parte 27' && b3 === 'Registrar' &&
+      nova.status === 'concluido' && nova.qtd === 1 && nova.vendaId === v.id && byId('ordens', o.id).qtd === 2 && Math.abs(vB.itens[0].custoUnit - cPe) < 1e-9 && cPe > 0 && vB.itens[1].custoUnit === custoVaso,
+      { t1, nada, t2, b2, t3, b3, nova: [nova.status, nova.qtd, nova.vendaId], itens: (vB.itens || []).map(i => i.custoUnit), cPe, custoVaso });
+    put('produtos', { ...byId('produtos', 'v27-vaso'), horas: 2 }); novoGrupo();
+    await limpaTudo41();
+  });
+
+  // 41e. versão 27 (parte 2): os avisos do Painel. "Estoque negativo" desconta o que já está em produção (as ordens abertas do produto) e tem Produzir
+  // (as ordens ligadas aos pedidos que esperam a peça; sem pedido, a Nova ordem); "Pedido nº X sem ordem" (a peça escrita sem ordem nem peça pronta)
+  // com Produzir; a venda do orçamento cuja peça escrita já imprimiu nasce com o custo da produção; o Em acabamento mostra o pedido e o cliente.
+  await tenta(['Painel: "Estoque negativo" desconta o que já está em produção (as ordens abertas do produto, de pedido ou não) e tem Produzir: as ordens do que falta, ligadas aos pedidos que esperam a peça (com a entrega deles e o código "pv-"), numa gravação só e com Desfazer; sem pedido esperando, a Nova ordem com o produto e o que falta'], async () => {
+    const v = registrarVenda({ id: 'v27e-v1', data: hoje(), canalId: 'direta', clienteNome: 'Mateus Neg 27', entrega: dia40(4), itens: [{ produtoId: 'v27-chav', qtd: 3, precoUnit: 12 }] });
+    put('ordens', { id: 'v27e-solta', produtoId: 'v27-chav', qtd: 1, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(5), ordem: Date.now() + 99 });
+    put('produtos', { ...byId('produtos', 'v27-gnomo'), estoque: -2 }); put('ordens', { id: 'v27e-gn', produtoId: 'v27-gnomo', qtd: 2, status: 'fila', data: hoje(), prazo: '', clienteId: '', obs: '', criadoEm: ha(5), ordem: Date.now() + 98 });
+    await pausa(150); await assenta35(); await tela35('painel'); limparAvisos();
+    const negs = alertas().filter(a => a.k === 'negativo').map(a => a.id).join(), linha = opItensAtencao().find(x => x.k === 'negativo') || {};
+    const btn = $$('#main .op-lista li').map(li => $$('button', li).find(b => txt35(b) === 'Produzir' && b.dataset.id === 'v27-chav')).find(Boolean);
+    const esp = espia41d();
+    try { if (btn) btn.click(); await pausa(200); await assenta35(); } finally { esp.fim(); }
+    const nova = S.ordens.find(o => o.vendaId === v.id) || {}, aviso = avisos32().find(t => /^Ordem criada para o pedido/.test(t)) || '', sumiu = !alertas().some(a => a.k === 'negativo' && a.id === 'v27-chav');
+    const desfez = desfazer41d(/^Ordem criada para o pedido/); await pausa(200); await assenta35();
+    const voltou = !S.ordens.some(o => o.vendaId === v.id) && alertas().some(a => a.k === 'negativo' && a.id === 'v27-chav');
+    put('ordens', { ...byId('ordens', 'v27e-gn'), qtd: 1 }); put('produtos', { ...byId('produtos', 'v27-chav'), estoque: 0 }); novoGrupo(); await pausa(150); await assenta35();
+    opProduzirFalta('v27-gnomo');
+    const janela = FORM && FORM.form ? [txt35($('h3', FORM.form)), campoDoForm(FORM.form, 'produtoId').value, campoDoForm(FORM.form, 'qtd').value].join('|') : '';
+    fechar35();
+    ok('Painel: "Estoque negativo" desconta o que já está em produção (as ordens abertas do produto, de pedido ou não) e tem Produzir: as ordens do que falta, ligadas aos pedidos que esperam a peça (com a entrega deles e o código "pv-"), numa gravação só e com Desfazer; sem pedido esperando, a Nova ordem com o produto e o que falta',
+      negs === 'v27-chav' && linha.sub === 'estoque negativo (-3) · 1 na produção' && !!btn && nova.qtd === 2 && nova.prazo === dia40(4) && nova.id.startsWith('pv-' + v.id + '-') && nova.produtoId === 'v27-chav' &&
+      esp.lotes.length === 1 && sumiu && new RegExp(`^Ordem criada para o pedido nº ${v.numero}: `).test(aviso) && desfez && voltou && janela === 'Nova ordem de produção|v27-gnomo|1',
+      { negs, linha, btn: !!btn, nova: [nova.id, nova.qtd, nova.prazo], lotes: esp.lotes, sumiu, aviso, desfez, voltou, janela });
+    await limpaTudo41();
+  });
+
+  await tenta(['Painel: "Pedido nº X sem ordem" quando a peça escrita do pedido não tem ordem nem peça pronta (a ordem foi excluída); Produzir cria a ordem ligada ao pedido, sem abrir os detalhes, com Desfazer; com a ordem, nenhum aviso (nem o de estoque negativo da peça escrita)'], async () => {
+    const { pe, v, o } = pedidoEscrito41d('v27e-v2', 'Placa Sem Ordem 27', 1);
+    await pausa(150); await assenta35();
+    const comOrdem = !alertas().some(a => (a.k === 'semordem' && a.id === v.id) || (a.k === 'negativo' && a.id === pe.id));
+    excluirOrdem(byId('ordens', o.id)); novoGrupo(); await pausa(150); await assenta35(); await tela35('painel'); limparAvisos();
+    const al = alertas().find(a => a.k === 'semordem') || {}, linha = opItensAtencao().find(x => x.k === 'semordem') || {};
+    const btn = $$('#main .op-lista li').map(li => $$('button', li).find(b => txt35(b) === 'Produzir' && b.dataset.id === v.id)).find(Boolean);
+    if (btn) btn.click(); await pausa(200); await assenta35();
+    const nova = S.ordens.find(x => x.vendaId === v.id) || {}, semModal = !$('#modal.open'), sumiu = !alertas().some(a => a.k === 'semordem');
+    ok('Painel: "Pedido nº X sem ordem" quando a peça escrita do pedido não tem ordem nem peça pronta (a ordem foi excluída); Produzir cria a ordem ligada ao pedido, sem abrir os detalhes, com Desfazer; com a ordem, nenhum aviso (nem o de estoque negativo da peça escrita)',
+      comOrdem && al.texto === `Pedido nº ${v.numero} sem ordem: 1× Placa Sem Ordem 27` && al.tipo === 'bad' && linha.titulo === esc(`Pedido nº ${v.numero} · Elis Conta 27`) && linha.sub === 'sem ordem: 1× Placa Sem Ordem 27' &&
+      !!btn && nova.produtoId === pe.id && nova.qtd === 1 && nova.prazo === dia40(2) && semModal && sumiu && avisos32().some(t => /^Ordem criada: /.test(t) && /Desfazer/.test(t)),
+      { comOrdem, al, linha, btn: !!btn, nova: [nova.produtoId, nova.qtd, nova.prazo], semModal, sumiu, avisos: avisos32() });
+    await limpaTudo41();
+  });
+
+  await tenta(['Orçamento e acabamento: a venda do orçamento cuja peça escrita já imprimiu nasce com o custo da produção (na mesma gravação); a ordem do pedido em acabamento mostra o pedido e o cliente, e o Pronto dela avisa "Pronta: … (pedido nº …)"'], async () => {
+    const pe = put('produtos', pecaEscrita(codigoDoPedido('pe-o', 'v27e-orc', 0), 'Troféu Orç Pronto 27', { materiais: [{ filamentoId: 'v27-f', pesoG: 50 }], horas: 3 }, null));
+    put('orcamentos', { id: 'v27e-orc', numero: 2771, data: hoje(), validade: dia40(7), clienteId: '', clienteNome: 'Mateus Orç 27', prazo: '', pagamento: '', status: 'aprovado', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: true,
+      itens: [{ produtoId: '', descricao: 'Troféu Orç Pronto 27', qtd: 1, precoUnit: 90 }] });
+    const oo = novaOrdem({ id: codigoDoPedido('orc-', 'v27e-orc', 'e0'), produtoId: pe.id, qtd: 1, prazo: dia40(3), orcamentoId: 'v27e-orc' });
+    iniciarOrdem(oo); concluirOrdem(byId('ordens', oo.id)); novoGrupo(); await pausa(150); await assenta35();
+    const custoO = (noBanco('ordens', oo.id) || {}).custoUnit;
+    comFaturarOrcamento('v27e-orc'); FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const vf = S.vendas.find(x => x.orcamentoId === 'v27e-orc') || {}, vB = noBanco('vendas', vf.id) || {}, it = (vB.itens || [])[0] || {};
+    // a ordem de um pedido em acabamento
+    const { v, o } = pedidoEscrito41d('v27e-v3', 'Brasão Acabamento 27', 1);
+    put('produtos', { ...byId('produtos', codigoDoPedido('pe-', 'v27e-v3', 0)), materiais: [{ filamentoId: 'v27-f', pesoG: 20 }], horas: 1, acabamento: true, etapasAcabamento: 'pintar' });
+    iniciarOrdem(byId('ordens', o.id)); novoGrupo(); await pausa(100); limparAvisos();
+    opConcluir(o.id, true); await pausa(200); await assenta35(); await tela35('producao');
+    const acab = txt35($('#op-emacab'));
+    opAcabamentoPronto(o.id); await pausa(200); await assenta35();
+    const pronta = avisos32().find(t => /^Pronta:/.test(t)) || '';
+    ok('Orçamento e acabamento: a venda do orçamento cuja peça escrita já imprimiu nasce com o custo da produção (na mesma gravação); a ordem do pedido em acabamento mostra o pedido e o cliente, e o Pronto dela avisa "Pronta: … (pedido nº …)"',
+      custoO > 0 && it.produtoId === pe.id && Math.abs(it.custoUnit - custoO) < 1e-9 && Math.abs(num(vB.custo) - custoO) < 1e-9 &&
+      new RegExp(`1× Brasão Acabamento 27.*pedido nº ${v.numero} · Elis Conta 27`).test(acab) && pronta.startsWith(`Pronta: 1× Brasão Acabamento 27 para Elis Conta 27 (pedido nº ${v.numero}).`),
+      { custoO, it: [it.produtoId, it.custoUnit], custo: vB.custo, acab: acab.slice(0, 300), pronta });
+    await limpaTudo41();
+  });
+
+  // 41f. versão 27 (revisão): quem precisa de produção quando o estoque fica negativo (as vendas mais novas, não o pedido antigo que saiu do estoque) e
+  // a entrega passada de uma venda do estoque; o Produzir do orçamento com a venda já registrada e dois itens escritos com o mesmo nome.
+  await tenta(['Revisão: o pedido antigo, que saiu do estoque, não fica "precisando de produção" por causa de uma venda nova (o estoque negativo é das vendas mais novas): o Produzir do estoque negativo liga a ordem ao pedido novo, com a entrega dele; a venda do estoque com a entrega já passada não aparece como "Entrega atrasada"'], async () => {
+    const velho = registrarVenda({ id: 'v27r-velho', data: dia40(-12), canalId: 'direta', clienteNome: 'Elis Antiga 27', entrega: dia40(-10), itens: [{ produtoId: 'v27-gnomo', qtd: 3, precoUnit: 39 }] });
+    put('vendas', { ...byId('vendas', velho.id), criadoEm: new Date(Date.now() - 12 * 864e5).toISOString() }); novoGrupo();
+    const novo = registrarVenda({ id: 'v27r-novo', data: hoje(), canalId: 'direta', clienteNome: 'Mateus Novo 27', entrega: dia40(5), itens: [{ produtoId: 'v27-gnomo', qtd: 8, precoUnit: 39 }] });
+    novoGrupo(); await pausa(150); await assenta35();
+    const est = byId('produtos', 'v27-gnomo').estoque, faltaVelho = pecasParaProduzir(byId('vendas', velho.id)).length, faltaNovo = pecasParaProduzir(byId('vendas', novo.id)).map(x => x.qtd).join();
+    const selo = comSelosPedido(byId('vendas', velho.id)).join(' ');
+    opProduzirFalta('v27-gnomo'); await pausa(200); await assenta35();
+    const ords = S.ordens.filter(o => o.produtoId === 'v27-gnomo' && o.vendaId).map(o => [o.vendaId, o.qtd, o.prazo].join('|')).join();
+    ok('Revisão: o pedido antigo, que saiu do estoque, não fica "precisando de produção" por causa de uma venda nova (o estoque negativo é das vendas mais novas): o Produzir do estoque negativo liga a ordem ao pedido novo, com a entrega dele; a venda do estoque com a entrega já passada não aparece como "Entrega atrasada"',
+      est === -2 && faltaVelho === 0 && faltaNovo === '2' && /Entrega /.test(selo) && !/atrasada/.test(selo) && ords === `${novo.id}|2|${dia40(5)}`, { est, faltaVelho, faltaNovo, selo, ords });
+    await limpaTudo41();
+  });
+
+  await tenta(['Revisão: o Produzir do orçamento com a venda já registrada liga cada linha do pedido à peça do item de onde ela veio (dois itens escritos com o mesmo nome são duas peças): depois das ordens, nenhuma peça sobra e nenhum aviso de "sem ordem"'], async () => {
+    put('orcamentos', { id: 'v27r-orc', numero: 2781, data: hoje(), validade: dia40(7), clienteId: '', clienteNome: 'Mateus Dois 27', prazo: '', pagamento: '', status: 'aprovado', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false,
+      itens: [{ produtoId: '', descricao: 'Chaveiro do Time 27', qtd: 2, precoUnit: 15 }, { produtoId: '', descricao: 'Chaveiro do Time 27', qtd: 3, precoUnit: 15 }] });
+    novoGrupo(); await pausa(150); await assenta35();
+    comFaturarOrcamento('v27r-orc'); campo37('entrega', dia40(4)); FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    comProduzirOrcamento('v27r-orc');
+    $$('#modal.open .com-prod-esc input[data-k]').forEach(c => { c.checked = true; c.dispatchEvent(new Event('input', { bubbles: true })); });
+    campo37('prazo', dia40(4)); FORM.form.requestSubmit(); await pausa(200); await assenta35();
+    const v = S.vendas.find(x => x.orcamentoId === 'v27r-orc') || {}, p0 = codigoDoPedido('pe-o', 'v27r-orc', 0), p1 = codigoDoPedido('pe-o', 'v27r-orc', 1);
+    const ligadas = ((noBanco('vendas', v.id) || {}).itens || []).map(i => i.produtoId).join(), est = [p0, p1].map(id => (noBanco('produtos', id) || {}).estoque).join();
+    S.ordens.filter(o => o.orcamentoId === 'v27r-orc').forEach(o => { iniciarOrdem(byId('ordens', o.id)); novoGrupo(); concluirOrdem(byId('ordens', o.id)); novoGrupo(); });
+    await pausa(200); await assenta35();
+    const depois = [p0, p1].map(id => (noBanco('produtos', id) || {}).estoque).join(), semOrdem = alertas().some(a => a.k === 'semordem' && a.id === v.id), sobra = pecasEscritasProntas().some(p => p.id === p0 || p.id === p1);
+    ok('Revisão: o Produzir do orçamento com a venda já registrada liga cada linha do pedido à peça do item de onde ela veio (dois itens escritos com o mesmo nome são duas peças): depois das ordens, nenhuma peça sobra e nenhum aviso de "sem ordem"',
+      !!v.id && ligadas === `${p0},${p1}` && est === '-2,-3' && depois === '0,0' && !semOrdem && !sobra, { ligadas, est, depois, semOrdem, sobra });
+    await limpaTudo41();
+  });
+
+  fechar35(); limparAvisos();
+  await limpaTudo41();
+  window.confirm = confirma41;
   await carregarTudo();
 
   // 42. versão 28: a página "Otimizador de arquivos" (parte 1). O menu (grupo Operação, logo depois de Produção) e o Buscar ou fazer, as regras

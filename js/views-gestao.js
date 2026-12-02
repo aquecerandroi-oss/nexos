@@ -687,8 +687,9 @@ function gesEscolherBarra(k) {
 }
 
 /* ---------- Pessoas da mão de obra ---------- */
-/* Produtos que têm a pessoa em alguma etapa da mão de obra. */
-const gesProdutosDaPessoa = id => S.produtos.filter(p => linhasMaoObra(p).some(l => l.pessoaId === id));
+/* Produtos do catálogo que têm a pessoa em alguma etapa da mão de obra (e, à parte, as peças sob encomenda dos pedidos). */
+const gesProdutosDaPessoa = id => produtosDoCatalogo().filter(p => linhasMaoObra(p).some(l => l.pessoaId === id));
+const gesEscritasDaPessoa = id => S.produtos.filter(p => ehPecaEscrita(p) && linhasMaoObra(p).some(l => l.pessoaId === id));
 
 function gesPainelPessoas() {
   const geral = brl(S.config.maoObraHora);
@@ -745,9 +746,10 @@ function gesEditarPessoa(id) {
 function gesExcluirPessoa(id) {
   const p = byId('pessoas', id);
   if (!p) return;
-  const n = gesProdutosDaPessoa(id).length;
+  const n = gesProdutosDaPessoa(id).length, ne = gesEscritasDaPessoa(id).length;
   let msg = `Excluir “${p.nome}” da lista de pessoas?`;
-  if (n) msg += `\n\nEssa pessoa aparece na mão de obra de ${gesPlural(n, 'produto', 'produtos')}. Essas etapas passam a usar o valor geral da hora (${brl(S.config.maoObraHora)}).`;
+  const onde = [n ? gesPlural(n, 'produto', 'produtos') : '', ne ? gesPlural(ne, 'peça sob encomenda', 'peças sob encomenda') : ''].filter(Boolean).join(' e ');
+  if (onde) msg += `\n\nEssa pessoa aparece na mão de obra de ${onde}. Essas etapas passam a usar o valor geral da hora (${brl(S.config.maoObraHora)}).`;
   if (!confirmar(msg)) return;
   rm('pessoas', id); render(); toast('Pessoa excluída.');
 }
@@ -817,7 +819,7 @@ function gesEditarCanal(id) {
 function gesExcluirCanal(id) {
   const c = byId('canais', id);
   if (!c) return;
-  const nProd = S.produtos.filter(p => num((p.precos || {})[id]) > 0).length;
+  const nProd = produtosDoCatalogo().filter(p => num((p.precos || {})[id]) > 0).length;
   const nVend = S.vendas.filter(v => v.canalId === id).length;
   let msg = `Excluir o canal “${c.nome}”?`;
   if (nProd) msg += '\n\n' + gesPlural(nProd, 'produto tem', 'produtos têm') + ' preço neste canal. Esses preços deixam de aparecer.';

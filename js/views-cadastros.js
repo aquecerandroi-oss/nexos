@@ -33,20 +33,22 @@ const cadValorAtual = (d, k, aoAbrir, atual) => (aoAbrir && atual && d[k] === nu
    só então troca de tela (sairPara, em base.js). */
 function cadSairPara(pg) { sairPara(pg); }
 
-/* ---------- Produtos ---------- */
+/* ---------- Produtos ----------
+   Os produtos do catálogo (produtosDoCatalogo): a peça escrita de um pedido (o produto escondido, produtos.encomenda) fica fora, até alguém apertar
+   "Guardar em Produtos" nos detalhes do pedido. */
 VIEWS.produtos = function () {
   const novo = '<button class="btn" onclick="cadEditarProduto()">+ Novo produto</button>';
-  const topo = head('Produtos', 'Custo de cada peça e lucro em cada canal de venda', novo);
-  if (!S.produtos.length) {
+  const topo = head('Produtos', 'Custo de cada peça e lucro em cada canal de venda', novo), catalogo = produtosDoCatalogo();
+  if (!catalogo.length) {
     return topo + '<div class="panel">' + (S.filamentos.length
       ? vazio('Nenhum produto cadastrado. Cadastre o primeiro para ver quanto ele custa e quanto sobra em cada canal de venda.', novo)
       : vazio('Antes do primeiro produto, cadastre o filamento que ele usa: o custo da peça sai do preço por kg do filamento.', '<a class="btn" href="#filamentos">Cadastrar filamento</a>')) + '</div>';
   }
   const podeProduzir = typeof opNovaOrdem === 'function', podeVender = typeof comNovaVenda === 'function', podeOtimizar = typeof otmAbrirComProduto === 'function';
-  const temFotos = S.produtos.some(p => p.foto && p.foto.path);
+  const temFotos = catalogo.some(p => p.foto && p.foto.path);
   const termo = cadPalavras(cadBusca);
   let visiveis = 0;
-  const linhas = cadPorNome(S.produtos).map(p => {
+  const linhas = cadPorNome(catalogo).map(p => {
     const c = custoProduto(p), est = num(p.estoque), minimo = num(p.estoqueMinimo);
     const canais = canaisDoProduto(p).filter(x => x.vende);
     const busca = cadNorm((p.nome || '') + ' ' + (p.categoria || '') + ' ' + (p.sku || ''));
@@ -338,7 +340,7 @@ function cadFormProduto(orig, base) {
     },
   });
   /* Sugere as categorias que já existem, para não criar duas com nomes parecidos. */
-  const categorias = [...new Set(S.produtos.map(p => String(p.categoria || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const categorias = [...new Set(produtosDoCatalogo().map(p => String(p.categoria || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   const elCategoria = categorias.length ? $('#modal form [name="categoria"]') : null;
   if (elCategoria) {
     elCategoria.setAttribute('list', 'cadCategorias');
@@ -768,12 +770,15 @@ function cadFilNovoSalvar(form) {
   toast(comprei ? `${nome} cadastrado com a primeira compra (${gramas(q)} por ${brl(valor)}).` : `${nome} cadastrado.`);
   cadFilNovo = null;
 }
+/* Excluir filamento: os produtos do catálogo que usam o filamento barram (troque antes); as peças escritas de pedidos (fora de Produtos) não barram:
+   ficam sem ele, como as ordens antigas, e a pergunta diz quantas são. */
 function cadExcluirFilamento(id) {
   const f = byId('filamentos', id);
   if (!f) return;
-  const usos = S.produtos.filter(p => (p.materiais || []).some(m => m.filamentoId === id)).length;
+  const usa = p => (p.materiais || []).some(m => m.filamentoId === id), usos = produtosDoCatalogo().filter(usa).length, escritas = S.produtos.filter(p => ehPecaEscrita(p) && usa(p)).length;
   if (usos) return toast(`Não dá para excluir: ${f.nome} é usado em ${cadPlural(usos, 'produto', 'produtos')}. Troque o filamento desses produtos antes.`, 'bad');
-  if (!confirmar(`Excluir o filamento "${f.nome}"?\n\nAs compras e as falhas já registradas continuam no histórico.`)) return;
+  const doPedido = escritas ? `\n\n${escritas === 1 ? 'Uma peça sob encomenda (de um pedido) usa este filamento: ela fica sem ele no custo.' : `${nf(escritas)} peças sob encomenda (de pedidos) usam este filamento: elas ficam sem ele no custo.`}` : '';
+  if (!confirmar(`Excluir o filamento "${f.nome}"?\n\nAs compras e as falhas já registradas continuam no histórico.${doPedido}`)) return;
   rm('filamentos', id);
   render();
   toast('Filamento excluído.');
@@ -1258,11 +1263,11 @@ VIEWS.insumos = function () {
   if (!S.insumos.length) {
     return topo + `<div class="panel">${vazio('Nenhum insumo cadastrado. Cadastre embalagens, ímãs, parafusos e outros itens para eles entrarem no custo das peças.', novo)}</div>`;
   }
-  const usos = new Map();   // insumo -> em quantos produtos aparece
-  S.produtos.forEach(p => { new Set((p.insumos || []).map(x => x.insumoId)).forEach(id => usos.set(id, (usos.get(id) || 0) + 1)); });
+  const usos = new Map(), escritas = new Map();   // insumo -> em quantos produtos do catálogo aparece (e em quantas peças sob encomenda)
+  S.produtos.forEach(p => { const m = ehPecaEscrita(p) ? escritas : usos; new Set((p.insumos || []).map(x => x.insumoId)).forEach(id => m.set(id, (m.get(id) || 0) + 1)); });
   const todos = S.insumos.map(i => situacaoMaterial('ins', i)), lista = cadVerEstoque('ins', todos);
   const linhas = lista.map((m, k) => {
-    const i = m.r, est = num(i.estoque), n = usos.get(i.id) || 0, un = esc(i.unidade || 'un');
+    const i = m.r, est = num(i.estoque), n = usos.get(i.id) || 0, ne = escritas.get(i.id) || 0, un = esc(i.unidade || 'un');
     return `<tr ${cadTrCartao(m)} ${cadLinhaBusca('ins', i.nome)}>
       <td class="cad-c-nome" style="min-width:150px"><b>${esc(i.nome)}</b><small class="cad-so-cel">${cadCusto(i.custo)} por ${un}</small>${m.pedido ? `<small class="cad-pedido">${cadPedidoTxt(m.pedido)}</small>` : ''}</td>
       <td class="cad-c-est right num${est < 0 || NIVEL_MATERIAL[m.nivel] < 3 ? ' neg' : ''}">${cadNumEstoque('ins', i, nf(est, 2) + ' ' + un)}${cadNivelMat(m)}</td>
@@ -1270,7 +1275,7 @@ VIEWS.insumos = function () {
       <td class="cad-c-sobra">${cadSobraMat(m)}</td>
       <td class="cad-c-x right num" data-l="Mínimo">${m.minimo > 0 ? nf(m.minimo, 2) : '—'}</td>
       <td class="cad-c-x right num" data-l="Custo por unidade">${cadCusto(i.custo)}</td>
-      <td class="cad-c-x" data-l="Usado em">${n ? cadPlural(n, 'produto', 'produtos') : '<span class="muted">Nenhum produto</span>'}</td>
+      <td class="cad-c-x" data-l="Usado em">${n ? cadPlural(n, 'produto', 'produtos') : '<span class="muted">Nenhum produto</span>'}${ne ? `<small>e ${cadPlural(ne, 'peça sob encomenda', 'peças sob encomenda')}</small>` : ''}</td>
       ${cadAcoesMat(m, k === 0 && NIVEL_MATERIAL[m.nivel] < 2 && !m.pedido)}</tr>`;
   }).join('');
   return '<div class="cad-ordem">' + topo + `<div class="panel cad-tab cad-1" id="cad-tab-ins" data-lista="ins">${cadFiltroHTML('ins', todos, 'Buscar insumo')}${linhas
@@ -1398,12 +1403,14 @@ function cadReporInsumo(id, opc = {}) {
   marcar(FORM.form);
   tocarSeleciona(FORM.form);
 }
+/* Excluir insumo: como o filamento, só os produtos do catálogo barram; as peças sob encomenda ficam sem ele no custo, e a pergunta diz isso. */
 function cadExcluirInsumo(id) {
   const i = byId('insumos', id);
   if (!i) return;
-  const usos = S.produtos.filter(p => (p.insumos || []).some(x => x.insumoId === id)).length;
+  const usa = p => (p.insumos || []).some(x => x.insumoId === id), usos = produtosDoCatalogo().filter(usa).length, escritas = S.produtos.filter(p => ehPecaEscrita(p) && usa(p)).length;
   if (usos) return toast(`Não dá para excluir: ${i.nome} é usado em ${cadPlural(usos, 'produto', 'produtos')}. Tire o insumo desses produtos antes.`, 'bad');
-  if (!confirmar(`Excluir o insumo "${i.nome}"?`)) return;
+  const doPedido = escritas ? `\n\n${escritas === 1 ? 'Uma peça sob encomenda (de um pedido) usa este insumo: ela fica sem ele no custo.' : `${nf(escritas)} peças sob encomenda (de pedidos) usam este insumo: elas ficam sem ele no custo.`}` : '';
+  if (!confirmar(`Excluir o insumo "${i.nome}"?${doPedido}`)) return;
   rm('insumos', id);
   render();
   toast('Insumo excluído.');
@@ -2229,7 +2236,7 @@ function cadAcertarLista() {
   const termos = cadPalavras(q.value), bate = n => termos.every(p => cadNorm(n).includes(p)), mats = materiaisParaComprar().todos;
   const deMat = m => ({ t: m.t, id: m.id, nome: m.nome, q: cadQtdTxt(m, m.tem), i: cadPontoMat(m), ruim: m.nivel === 'falta' || m.nivel === 'acabou' });
   const deProd = p => ({ t: 'prod', id: p.id, nome: p.nome, q: cadPlural(p.estoque, 'pronta', 'prontas'), i: `<span class="cad-ico">${icone('produtos')}</span>`, ruim: num(p.estoque) < 0 });
-  const t = cadAcertarTipo, prods = cadPorNome(S.produtos).map(deProd);
+  const t = cadAcertarTipo, prods = cadPorNome([...produtosDoCatalogo(), ...pecasEscritasProntas()]).map(deProd);
   const itens = (t === 'fil' || t === 'ins' ? mats.filter(m => m.t === t).map(deMat) : t === 'prod' ? prods : [...mats.map(deMat), ...prods]).filter(x => bate(x.nome));
   cx.innerHTML = itens.map(x => `<button type="button" class="cad-escolha-item" data-t="${x.t}" data-id="${esc(x.id)}" onclick="cadAcertarAbrir(this.dataset.t, this.dataset.id)">${x.i}<span class="espaco">${esc(x.nome)}</span><b class="num${x.ruim ? ' neg' : ''}">${esc(x.q)}</b></button>`).join('') || vazio('Nada com esse nome.');
 }

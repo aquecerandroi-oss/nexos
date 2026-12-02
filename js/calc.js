@@ -124,6 +124,8 @@ function novaOrdem(d) {
     ordem: filaPelaEntrega() ? ordemNoLugar(d.prazo) : S.ordens.reduce((m, x) => Math.max(m, num(x.ordem) + 1), Date.now()),
   };
   if (d.orcamentoId) o.orcamentoId = String(d.orcamentoId);
+  // a ordem que nasce de um pedido guarda a ligação com ele (o número aparece pela ligação: o banco pode trocar o número do pedido)
+  if (d.vendaId) o.vendaId = String(d.vendaId);
   return put('ordens', o);
 }
 /* Inicia a ordem (com a marca de quem iniciou). Com mais de uma impressora, ela guarda em qual (imp, ou a primeira livre: ver
@@ -286,7 +288,7 @@ function concluirParte(o, d) {
   else {
     const imp = o.impressora;                                         // o resto continua na mesma impressora
     if (b > 0) {
-      nova = novaOrdem({ produtoId: o.produtoId, qtd: b, data: o.data, prazo: o.prazo, clienteId: o.clienteId, obs: o.obs, orcamentoId: o.orcamentoId });
+      nova = novaOrdem({ produtoId: o.produtoId, qtd: b, data: o.data, prazo: o.prazo, clienteId: o.clienteId, obs: o.obs, orcamentoId: o.orcamentoId, vendaId: o.vendaId });
       nova.inicio = o.inicio || '';
       if (o.inicioPor && nova.inicio) nova.inicioPor = o.inicioPor;   // as boas foram iniciadas junto com a ordem
       if (imp !== undefined) nova.impressora = imp;
@@ -644,8 +646,10 @@ function simularVenda(d) {
   };
 }
 const proximoNumeroPedido = () => S.vendas.reduce((m, v) => Math.max(m, num(v.numero)), 0) + 1;
-/* Registra o pedido: as peças do catálogo saem do estoque de prontas. Guarda as contas do dia da venda,
-   para os relatórios não mudarem quando a configuração mudar. Devolve o registro gravado. */
+/* Registra o pedido: as peças do catálogo saem do estoque de prontas (a peça escrita também: o estoque dela fica negativo até a ordem dela
+   terminar). Guarda as contas do dia da venda, para os relatórios não mudarem quando a configuração mudar. Desde a versão 27 o pedido guarda
+   também o dia de entrega (vendas.entrega, AAAA-MM-DD, só quando é um dia de verdade: o prazo das ordens dele) e o nome do cliente que não
+   está em Clientes (vendas.clienteNome: o cliente novo fica só no pedido). Devolve o registro gravado. */
 function registrarVenda(d) {
   const s = simularVenda(d);
   s.itens.forEach(i => { if (i.p) { i.p.estoque = num(i.p.estoque) - i.qtd; put('produtos', i.p); } });
@@ -660,6 +664,9 @@ function registrarVenda(d) {
     })),
     devolucoes: [], criadoEm: agoraISO(),
   };
+  const entrega = prazoDaFila({ prazo: d.entrega }), nomeCli = v.clienteId ? '' : String(d.clienteNome ?? '').trim().slice(0, 120);
+  if (entrega) v.entrega = entrega;
+  if (nomeCli) v.clienteNome = nomeCli;
   if (d.shopeeOrderSn) v.shopeeOrderSn = String(d.shopeeOrderSn);
   poeMarca(v, 'criadoPor', v.criadoEm);                              // quem registrou o pedido
   recalcularVenda(v);
@@ -763,6 +770,157 @@ function excluirVenda(v) {
   rm('vendas', v.id);
 }
 
+/* ---------- O pedido com o produto escrito (versão 27) ----------
+   No pedido o produto é escrito, e o sistema reconhece: o nome igual ao de um produto do catálogo (sem diferença de acento, maiúsculas ou
+   espaços: chaveNome) usa esse produto, com o estoque, o preço e o custo dele; o nome novo vira uma peça sob encomenda só daquele pedido. A peça
+   escrita que vai para a impressora é guardada como um produto escondido (produtos.encomenda = true): fora da lista de Produtos e das listas de
+   escolher (produtosDoCatalogo), mas a produção a lê como lê qualquer produto (a fila, o material, o Concluir, o Falhou, Uma parte, o Repetir, o
+   custo e as horas da impressora), também numa aba antiga, que a vê como um produto comum até recarregar. A peça escrita que sobrou pronta
+   (o pedido saiu, ou a ordem de "Outra peça") aparece nas Peças prontas e no Vender, e o mesmo nome escrito de novo usa essa peça, sem criar
+   outra. A ordem que nasce do pedido guarda a ligação com ele (ordens.vendaId; a do orçamento, ordens.orcamentoId). Nada muda no banco. */
+/* O nome para comparar: sem acento, em minúsculas e com os espaços juntos ("Troféu  azul" = "trofeu azul"). */
+const chaveNome = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const ehPecaEscrita = p => !!p && p.encomenda === true;
+/* Os produtos de Produtos (sem as peças escritas). As listas de escolher usam estes; a peça já escolhida numa janela continua na lista dela. */
+const produtosDoCatalogo = () => S.produtos.filter(p => !ehPecaEscrita(p));
+/* As peças escritas que sobraram prontas (estoque maior que zero): entram nas Peças prontas, no Vender e no reconhecimento pelo nome. */
+const pecasEscritasProntas = () => S.produtos.filter(p => ehPecaEscrita(p) && num(p.estoque) > 0);
+/* O produto que o nome escrito reconhece: o do catálogo com o mesmo nome ou a peça escrita que sobrou pronta com o mesmo nome; null quando o
+   nome é novo (peça escrita). preferido: o código que a linha já tinha (o produto escolhido nas sugestões): vale enquanto o nome continua o dele
+   (dois produtos com o mesmo nome no catálogo: fica o escolhido). */
+function produtoPeloNome(nome, preferido) {
+  const k = chaveNome(nome);
+  if (!k) return null;
+  const p = preferido ? byId('produtos', preferido) : null;
+  if (p && chaveNome(p.nome) === k && (!ehPecaEscrita(p) || num(p.estoque) > 0)) return p;
+  return produtosDoCatalogo().find(x => chaveNome(x.nome) === k) || pecasEscritasProntas().find(x => chaveNome(x.nome) === k) || null;
+}
+/* O cliente de Clientes com o nome escrito (sem diferença de acento, maiúsculas ou espaços), ou null: o nome escrito de um cliente cadastrado
+   liga o pedido a ele. */
+const clientePeloNome = nome => { const k = chaveNome(nome); return k ? S.clientes.find(c => chaveNome(c.nome) === k) || null : null; };
+/* O nome do cliente do pedido: o de Clientes ou o escrito no pedido; '' sem cliente. */
+const nomeClienteVenda = v => (v ? (byId('clientes', v.clienteId) || {}).nome || String(v.clienteNome || '') : '');
+/* A peça escrita que vai para a impressora, como produto escondido: o nome, o filamento e o tempo de UMA peça (vazios na peça sem tempo e
+   filamento: dá para salvar assim), a mão de obra, os insumos, os outros custos e o acabamento; estoque 0, sem mínimo e sem preço de canal.
+   base: a conta da calculadora ({ materiais, horas, maoObra, insumos, extras }) ou os campos de uma janela, limpos como em contaDoItem (aqui
+   sem exigir filamento); acab: { acabamento, etapas }. */
+function pecaEscrita(id, nome, base, acab) {
+  const b = base && typeof base === 'object' && !Array.isArray(base) ? base : {};
+  const lista = (v, f) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object' && !Array.isArray(x)).map(f);
+  const cod = v => (ID_OK.test(String(v ?? '')) ? String(v) : ''), pos = v => Math.max(0, num(v));
+  const materiais = lista(b.materiais, m => ({ filamentoId: cod(m.filamentoId), pesoG: pos(m.pesoG) })).filter(m => m.filamentoId && m.pesoG > 0);
+  const maoObra = lista(b.maoObra, l => ({ etapa: String(l.etapa ?? '').slice(0, 80), pessoaId: cod(l.pessoaId), minutos: pos(l.minutos) })).filter(l => l.minutos > 0);
+  const insumos = lista(b.insumos, x => ({ insumoId: cod(x.insumoId), qtd: pos(x.qtd) })).filter(x => x.insumoId && x.qtd > 0);
+  const comAcab = !!(acab && acab.acabamento);
+  return { id, nome: String(nome ?? '').trim().slice(0, 120), categoria: '', foto: null, arquivo: null, materiais, horas: pos(b.horas), maoObra, maoObraMin: soma(maoObra, 'minutos'),
+    insumos, extras: pos(b.extras), acabamento: comAcab, etapasAcabamento: comAcab ? String(acab.etapas ?? '').trim().slice(0, 120) : '', estoque: 0, estoqueMinimo: 0, sku: '',
+    precos: {}, encomenda: true };
+}
+/* Os códigos fixos do que nasce de um pedido: 'pe-<pedido>-<n>' (a peça escrita) e 'pv-<pedido>-<n>' (a ordem), cortados para caber em 64
+   letras (como o 'orc-' do orçamento: o pedido da Shopee tem código de até 64 letras). Os dois aparelhos que criam a mesma ordem de um pedido
+   chegam ao mesmo código, e o banco grava uma só. */
+const codigoDoPedido = (prefixo, vendaId, n) => (prefixo + String(vendaId || '')).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 58) + '-' + n;
+/* As ordens do pedido: as ligadas a ele (vendaId) e, no pedido que veio de um orçamento, as do orçamento (orcamentoId). */
+const ordensDoPedido = v => (v ? S.ordens.filter(o => (!!o.vendaId && o.vendaId === v.id) || (!!v.orcamentoId && o.orcamentoId === v.orcamentoId)) : []);
+/* Quantas peças do produto faltam de verdade: o estoque negativo (vendeu mais do que tinha) que as ordens abertas dele ainda não cobrem. */
+const faltaNoEstoque = p => Math.max(0, -num(p && p.estoque) - soma(S.ordens.filter(o => o.produtoId === (p && p.id) && ORDEM_ABERTA(o)), 'qtd'));
+/* As peças de cada pedido que saíram sem estoque: o estoque negativo do produto, repartido dos pedidos mais novos para os mais velhos (quem deixou
+   o estoque negativo foi a venda mais nova; o pedido antigo, que saiu do estoque, não fica "precisando de produção" por causa dela, nem recebe a
+   ordem com a entrega dele, já passada). Map código do pedido -> quantidade. */
+function semEstoquePorPedido(p) {
+  const cache = memo('sem-estoque', () => new Map());
+  if (cache.has(p.id)) return cache.get(p.id);
+  const m = new Map(), qtdDe = v => soma(itensVenda(v).filter(i => i.produtoId === p.id), 'qtd');
+  let falta = -num(p.estoque);
+  if (falta > 0) {
+    S.vendas.filter(v => qtdDe(v) > 0)
+      .sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')) || String(b.data || '').localeCompare(String(a.data || '')) || num(b.numero) - num(a.numero))
+      .forEach(v => { if (!(falta > 0)) return; const x = Math.min(qtdDe(v), falta); m.set(v.id, x); falta -= x; });
+  }
+  cache.set(p.id, m);
+  return m;
+}
+/* O que o pedido ainda precisa produzir: as peças (do catálogo ou escritas) que saíram dele sem estoque (semEstoquePorPedido) e que as ordens
+   abertas dele (e as outras ordens abertas do produto: faltaNoEstoque) ainda não cobrem (o mesmo produto em duas linhas soma). [{ p, qtd, k (a
+   primeira linha dele) }]. O botão Produzir dos detalhes do pedido cria essas ordens. */
+function pecasParaProduzir(v) {
+  if (!v) return [];
+  const m = new Map(), ords = ordensDoPedido(v);
+  itensVenda(v).forEach((i, k) => {
+    const p = byId('produtos', i.produtoId);
+    if (!p || !(i.qtd > 0) || m.has(p.id)) return;
+    m.set(p.id, { p, k });
+  });
+  return [...m.values()].map(x => {
+    const abertas = soma(ords.filter(o => o.produtoId === x.p.id && ORDEM_ABERTA(o)), 'qtd');
+    const falta = Math.min((semEstoquePorPedido(x.p).get(v.id) || 0) - abertas, faltaNoEstoque(x.p));
+    return falta > 0 ? { p: x.p, qtd: Math.ceil(falta - 1e-9), k: x.k } : null;
+  }).filter(Boolean);
+}
+/* Como está a produção do pedido: estado '' (sem ordem), 'fila', 'imprimindo', 'acabamento' ou 'pronta' (todas concluídas), e as ordens. Com
+   ordens em situações diferentes, a que mais diz o que falta: imprimindo, depois na fila, depois em acabamento. */
+function situacaoProducao(v) {
+  const ordens = ordensDoPedido(v);
+  if (!ordens.length) return { ordens, estado: '' };
+  const tem = st => ordens.some(o => o.status === st);
+  return { ordens, estado: ordens.every(o => o.status === 'concluido') ? 'pronta' : tem('imprimindo') ? 'imprimindo' : tem('fila') ? 'fila' : 'acabamento' };
+}
+
+/* ---------- A peça escrita na produção e o custo dela no pedido (versão 27, parte 2) ----------
+   A peça escrita pode ir para a fila sem o tempo e sem o filamento (a ordem mostra "sem tempo"); o Concluir (e o "Concluir e iniciar a próxima" e o
+   "Uma parte") pede os dois antes de concluir, e eles viram o custo da peça pelos valores da Configuração (custoProduto, que não muda). No pedido,
+   só a peça escrita tem o custo acertado pela produção (o produto do catálogo continua com o custo do dia da venda): quando a ordem dela termina a
+   impressão, o custo de cada peça escrita do pedido passa a ser o das ordens dele que já imprimiram (acertarCustoDoPedido), numa gravação à parte
+   da conclusão (se ela não entrar, porque o pedido mudou no outro aparelho, os detalhes do pedido mostram "Usar o custo da produção"). O
+   Financeiro não muda (caixaDoMes não usa o custo das peças: nada é contado duas vezes). */
+/* A peça escrita ainda sem o tempo ou sem o filamento (o Concluir pede os dois). */
+const pecaSemConta = p => ehPecaEscrita(p) && (!(num(p.horas) > 0) || !(Array.isArray(p.materiais) ? p.materiais : []).some(m => m && num(m.pesoG) > 0));
+/* O pedido de uma ordem: o ligado a ela (vendaId) ou, na ordem de um orçamento, o pedido que veio dele; null sem pedido. */
+const vendaDaOrdem = o => (!o ? null : o.vendaId ? byId('vendas', o.vendaId) || null : o.orcamentoId ? S.vendas.find(v => v.orcamentoId === o.orcamentoId) || null : null);
+/* O custo de UMA peça do produto pela produção do pedido: a média, pelo número de peças, do custo das ordens dele que já imprimiram (o custo que a
+   conclusão guardou em cada ordem); null quando nenhuma imprimiu. */
+function custoDaProducao(v, produtoId) {
+  const os = ordensDoPedido(v).filter(o => o.produtoId === produtoId && ORDEM_IMPRESSA(o)), q = soma(os, 'qtd');
+  return q > 0 ? soma(os, o => num(o.custoUnit) * num(o.qtd)) / q : null;
+}
+/* O que o acerto mudaria no pedido: [{ k (a linha), de, para (o custo de uma peça) }], só nas linhas de peça escrita com ordem já impressa e com o
+   custo diferente do da produção (meio centavo ou mais). Vazio: nada a acertar. */
+function acertoDoPedido(v) {
+  if (!v || !Array.isArray(v.itens)) return [];
+  return v.itens.map((i, k) => {
+    const p = i && byId('produtos', i.produtoId), c = ehPecaEscrita(p) ? custoDaProducao(v, p.id) : null;
+    return c !== null && Math.abs(num(i.custoUnit) - c) >= 0.005 ? { k, de: num(i.custoUnit), para: c } : null;
+  }).filter(Boolean);
+}
+/* Põe nas linhas o custo de uma peça (lista: [{ k, para }]) e refaz as contas do pedido (o custo de todas as peças feitas, o lucro). */
+function custoNasLinhas(v, lista) {
+  lista.forEach(x => {
+    const i = v.itens[x.k];
+    if (!i) return;
+    i.custoUnit = x.para; i.custo = x.para * num(i.qtd); i.lucro = num(i.bruto) - i.custo - num(i.taxa) - num(i.frete) - num(i.imposto);
+  });
+  recalcularVenda(v);
+}
+/* Acerta o custo das peças escritas do pedido pela produção (acertoDoPedido) e grava. Quem chama abre a gravação à parte (novoGrupo). Devolve o que
+   mudou (para o Desfazer), ou [] quando nada precisava mudar. */
+function acertarCustoDoPedido(v) {
+  const a = acertoDoPedido(v);
+  if (!a.length) return [];
+  custoNasLinhas(v, a);
+  put('vendas', v);
+  return a;
+}
+/* Volta o custo de antes do acerto (o Desfazer), só nas linhas que continuam com o custo que o acerto pôs. Devolve true quando mudou algo. */
+function desfazerAcertoDoPedido(v, a) {
+  const volta = (a || []).filter(x => v && Array.isArray(v.itens) && v.itens[x.k] && Math.abs(num(v.itens[x.k].custoUnit) - x.para) < 0.005).map(x => ({ k: x.k, para: x.de }));
+  if (!volta.length) return false;
+  custoNasLinhas(v, volta);
+  put('vendas', v);
+  return true;
+}
+/* O pedido com peça escrita que ainda não tem ordem nem peça pronta (a ordem dele foi excluída, ou ficou com menos peças): [{ p, qtd }]. */
+const pecasEscritasSemOrdem = v => pecasParaProduzir(v).filter(x => ehPecaEscrita(x.p));
+
 /* ---------- Nada em dobro nos dois aparelhos ----------
    Sugestão, falha, compra e reposição ganham código fixo (como as cópias de gastos fixos): os dois aparelhos que fazem a mesma
    coisa quase juntos chegam ao mesmo código, o banco grava o primeiro e recusa o segundo inteiro (com o aviso de que o outro
@@ -835,15 +993,25 @@ function codigoFalha(o, filamentoId, n, vistos) {
 const IGUAL_MINUTOS = 5;
 const criadoHaPouco = r => { const t = Date.parse(r.criadoEm || ''); return isFinite(t) && Math.abs(Date.now() - t) < IGUAL_MINUTOS * 60000; };
 const maisNovo = lista => lista.sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))[0] || null;
-function ordemIgualRecente(d) {
-  const q = Math.max(1, Math.round(num(d.qtd)));
-  return maisNovo(S.ordens.filter(o => o.produtoId === d.produtoId && num(o.qtd) === q && (o.clienteId || '') === (d.clienteId || '') && criadoHaPouco(o)));
+/* A peça de uma ordem ou de um item para comparar: o produto do catálogo pelo código; a peça escrita (cada pedido tem a sua) e o item escrito,
+   pelo nome normalizado (duas encomendas diferentes não parecem iguais, e a mesma encomenda salva duas vezes não passa sem aviso). O produto
+   que não existe mais continua pelo código, como sempre. */
+function chavePeca(i) {
+  const p = byId('produtos', i.produtoId);
+  if (p) return ehPecaEscrita(p) ? 'n:' + chaveNome(p.nome) : 'p:' + p.id;
+  return i.produtoId ? 'p:' + i.produtoId : 'n:' + chaveNome(i.produtoNome || i.descricao || i.nome || '');
 }
-/* d: { clienteId, itens: [{ produtoId, qtd }] } — os mesmos produtos com as mesmas quantidades, em qualquer ordem. */
+/* d: { produtoId, qtd, clienteId, nome (a peça escrita que ainda não existe: "Outra peça" da Nova ordem) } */
+function ordemIgualRecente(d) {
+  const q = Math.max(1, Math.round(num(d.qtd))), k = chavePeca({ produtoId: d.produtoId, nome: d.nome });
+  return maisNovo(S.ordens.filter(o => chavePeca(o) === k && num(o.qtd) === q && (o.clienteId || '') === (d.clienteId || '') && criadoHaPouco(o)));
+}
+/* d: { clienteId, clienteNome, itens: [{ produtoId, produtoNome, qtd }] } — os mesmos produtos com as mesmas quantidades, em qualquer ordem, e o
+   mesmo cliente (o cadastrado, ou o nome escrito no pedido). */
 function pedidoIgualRecente(d) {
-  const chave = itens => itens.map(i => i.produtoId + '×' + Math.max(1, Math.round(num(i.qtdOriginal ?? i.qtd)))).sort().join();
-  const meus = chave(d.itens || []);
-  return maisNovo(S.vendas.filter(v => (v.clienteId || '') === (d.clienteId || '') && criadoHaPouco(v) && chave(itensVenda(v)) === meus));
+  const chave = itens => itens.map(i => chavePeca(i) + '×' + Math.max(1, Math.round(num(i.qtdOriginal ?? i.qtd)))).sort().join();
+  const meus = chave(d.itens || []), cli = d.clienteId || '', nome = cli ? '' : chaveNome(d.clienteNome);
+  return maisNovo(S.vendas.filter(v => (v.clienteId || '') === cli && (!!cli || chaveNome(v.clienteNome) === nome) && criadoHaPouco(v) && chave(itensVenda(v)) === meus));
 }
 
 /* ---------- Compras de filamento e insumos ---------- */
@@ -1346,11 +1514,14 @@ function serieMensal(n) {
     return { mes, rotulo: nomeMes(mes), fat: v.bruto, custos: v.bruto - v.lucro, lucro: v.lucro, margem: v.margem, qtd: v.qtd, n: v.n, consumoG };
   });
 }
+/* Os produtos mais vendidos no período. As peças escritas (cada pedido tem a sua) e os itens escritos com o mesmo nome somam numa linha só e
+   não contam como produtos diferentes a mais. */
 function rankingProdutos(ini, fim) {
   const m = new Map();
   S.vendas.filter(v => noPeriodo(v.data, ini, fim)).forEach(v => itensVenda(v).forEach(i => {
-    const k = i.produtoId || i.produtoNome || '?';
-    const r = m.get(k) || { produtoId: i.produtoId, nome: (byId('produtos', i.produtoId) || {}).nome || i.produtoNome || 'Produto excluído', qtd: 0, fat: 0, lucro: 0, devolvidas: 0 };
+    const p = byId('produtos', i.produtoId), nome = (p || {}).nome || i.produtoNome || '';
+    const k = (ehPecaEscrita(p) || (!p && !i.produtoId)) && chaveNome(nome) ? 'n:' + chaveNome(nome) : i.produtoId || i.produtoNome || '?';
+    const r = m.get(k) || { produtoId: i.produtoId, nome: nome || 'Produto excluído', qtd: 0, fat: 0, lucro: 0, devolvidas: 0 };
     r.qtd += num(i.qtd); r.fat += num(i.bruto); r.lucro += num(i.lucro); r.devolvidas += num(i.devolvido);
     m.set(k, r);
   }));
@@ -1475,8 +1646,8 @@ function diasDeImpressao() {
 /* ---------- Avisos ---------- */
 /* Lista do que precisa de atenção: [{ tipo: 'bad' | 'warn', texto, pg, k, id }]. k: o tipo do aviso e id: o registro dele (o
    Painel põe em cada linha o botão que resolve): 'atrasada', 'hoje', 'estoura' (ordens), 'manut-vencida', 'manut-proxima'
-   (itens de manutenção), 'filamento', 'insumo', 'negativo' e 'minimo' (produtos), 'conta-vencida', 'conta-hoje', 'receber'
-   (contas), 'aliquota' e 'custo' (os valores do custo ainda não conferidos). */
+   (itens de manutenção), 'filamento', 'insumo', 'negativo' e 'minimo' (produtos), 'semordem' (o pedido com peça escrita sem ordem),
+   'conta-vencida', 'conta-hoje', 'receber' (contas), 'aliquota' e 'custo' (os valores do custo ainda não conferidos). */
 function alertas() {
   return memo('alertas' + new Date().toISOString().slice(0, 13), () => {   // refaz a cada hora, pois depende do relógio
     const a = [], c = S.config;
@@ -1493,7 +1664,16 @@ function alertas() {
     });
     S.filamentos.forEach(f => { if (num(f.estoqueG) <= num(c.alertaEstoque)) a.push({ tipo: num(f.estoqueG) <= 0 ? 'bad' : 'warn', texto: `Filamento acabando: ${f.nome} (${gramas(f.estoqueG)})`, pg: 'filamentos', k: 'filamento', id: f.id }); });
     S.insumos.forEach(i => { if (num(i.minimo) > 0 && num(i.estoque) <= num(i.minimo)) a.push({ tipo: num(i.estoque) <= 0 ? 'bad' : 'warn', texto: `Insumo acabando: ${i.nome} (${nf(i.estoque, 2)} ${i.unidade || 'un'})`, pg: 'insumos', k: 'insumo', id: i.id }); });
-    S.produtos.forEach(p => { if (num(p.estoque) < 0) a.push({ tipo: 'bad', texto: `Estoque negativo: ${p.nome} (${num(p.estoque)})`, pg: 'vendas', k: 'negativo', id: p.id }); });
+    // estoque negativo: menos a peça escrita (o estoque dela fica negativo até a ordem do pedido terminar: o aviso dela é o "sem ordem", abaixo) e
+    // menos o que já está em produção (as ordens abertas do produto, as de um pedido e as outras, cobrem as peças vendidas sem ter: faltaNoEstoque).
+    // O Painel põe o botão Produzir (a Nova ordem com o que falta)
+    S.produtos.forEach(p => { if (!ehPecaEscrita(p) && num(p.estoque) < 0 && faltaNoEstoque(p) > 0) a.push({ tipo: 'bad', texto: `Estoque negativo: ${p.nome} (${num(p.estoque)})`, pg: 'vendas', k: 'negativo', id: p.id }); });
+    // pedido com peça escrita sem ordem e sem peça pronta (a ordem foi excluída, ou ficou com menos peças): o Painel põe o botão Produzir
+    S.vendas.forEach(v => {
+      if (!(v.itens || []).some(i => i && ehPecaEscrita(byId('produtos', i.produtoId)))) return;
+      const falta = pecasEscritasSemOrdem(v);
+      if (falta.length) a.push({ tipo: 'bad', texto: `Pedido nº ${v.numero} sem ordem: ${falta.map(x => nf(x.qtd) + '× ' + x.p.nome).join(', ')}`, pg: 'vendas', k: 'semordem', id: v.id });
+    });
     sugestoesProducao().forEach(s => a.push({ tipo: 'warn', texto: `Abaixo do mínimo: ${s.p.nome} (${nf(s.estoque)} de ${nf(s.minimo)}) — produzir ${nf(s.falta)}`, pg: 'producao', k: 'minimo', id: s.p.id }));
     S.contas.forEach(x => {
       if (x.pagoEm) return;
