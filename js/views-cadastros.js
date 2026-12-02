@@ -4,7 +4,8 @@
    janelas já preenchidas com a última compra; cadNovaCompra() sem filamento abre a de vários itens, cadNota), cadEditarFilamento(id)
    (sem id = o filamento novo, já com a primeira compra), cadListaComprar('painel' | 'compras'), cadAcertar('fil' | 'ins' | 'prod', id),
    cadAcertarEscolher() (escolher o item e acertar) e, nas Peças prontas, cadFiltroHTML, cadVerEstoque e cadNivel (a ordem do que acaba
-   primeiro, o filtro e a barra).
+   primeiro, o filtro e a barra). A calculadora da peça sob encomenda do orçamento (views-comercial.js) usa os mesmos campos, a mesma conta
+   e o mesmo quadro do custo do produto (cadCamposCusto, cadPecaDaJanela e cadQuadroCusto) e o mesmo leitor do arquivo do fatiador.
    Tudo que é global neste arquivo começa com "cad". A matemática de custo, estoque e preço médio fica em calc.js.
    O peso e o tempo do arquivo do fatiador vêm de lerArquivoFatiado(file), de fatiador.js, quando ele está carregado. */
 
@@ -27,11 +28,9 @@ const cadBtn = (rotulo, fn, id, cls = 'ghost', dica = '') =>
 /* Campos que também mudam sozinhos (estoque, preço médio): se a pessoa não mexeu no campo, vale o valor mais novo
    do registro — ele pode ter mudado em outro aparelho (uma venda, uma compra) enquanto a janela estava aberta. */
 const cadValorAtual = (d, k, aoAbrir, atual) => (aoAbrir && atual && d[k] === num(aoAbrir[k]) ? num(atual[k]) : d[k]);
-/* Link dentro de um formulário: fecha a janela (perguntando se pode descartar) e só então troca de tela. */
-function cadSairPara(pg) {
-  fecharForm();
-  if (!$('#modal.open')) ir(pg);
-}
+/* Link dentro de um formulário: fecha a janela (perguntando se pode descartar; com a calculadora da peça por cima do orçamento, as duas) e
+   só então troca de tela (sairPara, em base.js). */
+function cadSairPara(pg) { sairPara(pg); }
 
 /* ---------- Produtos ---------- */
 VIEWS.produtos = function () {
@@ -146,7 +145,10 @@ function cadTaxasCanal(c) {
   if (num(c.frete) > 0) t.push('frete de ' + brl(c.frete) + ' por pedido');
   return t.length ? 'Descontos: ' + t.join(' + ') : 'Canal sem taxas';
 }
-function cadCamposProduto(base, temInsumos) {
+/* Os campos do custo de UMA peça, os mesmos no produto e na peça sob encomenda do orçamento (a calculadora, em views-comercial.js): o quadro
+   do arquivo do fatiador, o filamento, o tempo, os outros custos, os insumos e a mão de obra. base: os valores de agora (o filamento, o
+   insumo ou a pessoa que foi excluído continua na lista, para nada ser trocado sem a pessoa ver). */
+function cadCamposCusto(base, temInsumos) {
   const b = base || {};
   const filOpts = cadPorNome(S.filamentos).map(f => [f.id, `${f.nome} — ${brl(f.precoKg)}/kg`]);
   const insOpts = cadPorNome(S.insumos).map(i => [i.id, `${i.nome} (${cadCusto(i.custo)} / ${i.unidade || 'un'})`]);
@@ -159,7 +161,7 @@ function cadCamposProduto(base, temInsumos) {
   (b.insumos || []).forEach(x => { if (x.insumoId && !insOpts.some(o => o[0] === x.insumoId)) insOpts.push([x.insumoId, 'Insumo excluído — escolha outro']); });
   linhasMaoObra(b).forEach(l => { if (l.pessoaId && !pesOpts.some(o => o[0] === l.pessoaId)) pesOpts.push([l.pessoaId, 'Pessoa excluída (vale o valor geral)']); });
   const leFatiado = typeof lerArquivoFatiado === 'function';
-  const campoInsumos = temInsumos
+  const insumos = temInsumos
     ? { k: 'insumos', type: 'rows', label: 'Insumos usados em uma peça', add: '+ Insumo',
         cols: [
           { k: 'insumoId', label: 'Insumo', type: 'select', options: insOpts, w: '2fr' },
@@ -169,6 +171,30 @@ function cadCamposProduto(base, temInsumos) {
     : { type: 'html', html: `<label>Insumos usados em uma peça</label>
         <div class="hint" style="margin-top:0">Nenhum insumo cadastrado. Embalagens, ímãs e parafusos entram no custo da peça depois de cadastrados em
         <a href="#insumos" onclick="cadSairPara('insumos'); return false">Insumos</a>.</div>` };
+  return {
+    leFatiado,
+    fatiado: leFatiado ? [{ type: 'html', html: cadBlocoFatiado() }] : [],
+    materiais: { k: 'materiais', type: 'rows', label: 'Filamento usado em uma peça', min: 1, add: '+ Outra cor ou material',
+      cols: [
+        { k: 'filamentoId', label: 'Filamento', type: 'select', options: filOpts, w: '2fr' },
+        { k: 'pesoG', label: 'Peso (g)', type: 'number' },
+      ],
+      novo: () => ({ filamentoId: filOpts[0] ? filOpts[0][0] : '' }) },
+    horas: { k: 'horas', type: 'number', tempo: 'h', label: 'Tempo de impressão', hint: 'Em horas. Pode digitar 2,5 ou 2h30' },
+    extras: { k: 'extras', type: 'number', label: 'Outros custos por peça (R$)' },
+    insumos,
+    maoObra: { k: 'maoObra', type: 'rows', label: 'Mão de obra em uma peça', add: '+ Etapa',
+      cols: [
+        { k: 'etapa', label: 'Etapa', ph: 'Ex.: Acabamento', w: '1.3fr' },
+        { k: 'pessoaId', label: 'Quem faz', type: 'select', options: pesOpts, w: '1.5fr' },
+        { k: 'minutos', label: 'Minutos', type: 'number', tempo: 'min' },
+      ],
+      novo: () => ({ etapa: '', pessoaId: '', minutos: '' }),
+      hint: 'Cada etapa usa o valor da hora de quem faz. As pessoas ficam na Configuração. Pode digitar 15 ou 1h30' },
+  };
+}
+function cadCamposProduto(base, temInsumos) {
+  const cc = cadCamposCusto(base, temInsumos);
   const camposPreco = S.canais.length
     ? S.canais.map(c => ({ k: 'preco_' + c.id, type: 'number', label: (c.nome || 'Canal') + ' (R$)', hint: cadTaxasCanal(c), ph: 'Vazio = não vende aqui' }))
     : [{ type: 'html', html: `<div class="hint" style="margin-top:0">Nenhum canal de venda cadastrado. Cadastre os canais em
@@ -179,27 +205,15 @@ function cadCamposProduto(base, temInsumos) {
     { k: 'foto', type: 'file', label: 'Foto do produto', imagem: true, pasta: 'produtos', accept: 'image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp' },
     { k: 'arquivo', type: 'file', label: 'Modelo 3D (STL, 3MF…)', pasta: 'modelos', accept: '.stl,.3mf,.obj,.step,.stp,.gcode,.gco,.zip',
       /* arquivo do fatiador (.3mf, .gcode): o peso e o tempo são lidos enquanto ele é enviado */
-      ...(leFatiado ? { hint: 'Com o arquivo .3mf ou .gcode do fatiador, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
+      ...(cc.leFatiado ? { hint: 'Com o arquivo .3mf ou .gcode do fatiador, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
     { type: 'titulo', label: 'Impressão' },
-    ...(leFatiado ? [{ type: 'html', html: cadBlocoFatiado() }] : []),
-    { k: 'materiais', type: 'rows', label: 'Filamento usado em uma peça', min: 1, add: '+ Outra cor ou material',
-      cols: [
-        { k: 'filamentoId', label: 'Filamento', type: 'select', options: filOpts, w: '2fr' },
-        { k: 'pesoG', label: 'Peso (g)', type: 'number' },
-      ],
-      novo: () => ({ filamentoId: filOpts[0] ? filOpts[0][0] : '' }) },
-    { k: 'horas', type: 'number', tempo: 'h', label: 'Tempo de impressão', hint: 'Em horas. Pode digitar 2,5 ou 2h30' },
-    { k: 'extras', type: 'number', label: 'Outros custos por peça (R$)' },
-    campoInsumos,
+    ...cc.fatiado,
+    cc.materiais,
+    cc.horas,
+    cc.extras,
+    cc.insumos,
     { type: 'titulo', label: 'Mão de obra e acabamento' },
-    { k: 'maoObra', type: 'rows', label: 'Mão de obra em uma peça', add: '+ Etapa',
-      cols: [
-        { k: 'etapa', label: 'Etapa', ph: 'Ex.: Acabamento', w: '1.3fr' },
-        { k: 'pessoaId', label: 'Quem faz', type: 'select', options: pesOpts, w: '1.5fr' },
-        { k: 'minutos', label: 'Minutos', type: 'number', tempo: 'min' },
-      ],
-      novo: () => ({ etapa: '', pessoaId: '', minutos: '' }),
-      hint: 'Cada etapa usa o valor da hora de quem faz. As pessoas ficam na Configuração. Pode digitar 15 ou 1h30' },
+    cc.maoObra,
     { k: 'acabamento', type: 'check', label: 'Passa por acabamento depois de imprimir: lixar, pintar, montar…' },
     { k: 'etapasAcabamento', label: 'Etapas do acabamento', ph: 'Ex.: lixar, pintar e montar',
       hint: 'A ordem vai para "Em acabamento" quando a impressão termina e só entra no estoque quando o acabamento fica pronto' },
@@ -211,23 +225,28 @@ function cadCamposProduto(base, temInsumos) {
     ...camposPreco,
   ];
 }
-/* Prévia do formulário de produto: custo de uma peça e o resultado em cada canal, com o preço sugerido. */
-function cadPreviaProduto(d, insumosFixos) {
-  const tmp = {
+/* A peça da janela para a conta do custo: só as linhas preenchidas (insumosFixos: os insumos de antes, quando o campo de insumos não aparece
+   porque não há insumo cadastrado). A mesma no produto e na peça sob encomenda do orçamento. */
+function cadPecaDaJanela(d, insumosFixos) {
+  return {
     materiais: (d.materiais || []).filter(m => m.pesoG > 0),
     horas: d.horas,
     maoObra: (d.maoObra || []).filter(l => l.minutos > 0),
     insumos: d.insumos ? d.insumos.filter(x => x.qtd > 0) : insumosFixos,
     extras: d.extras,
   };
-  const c = custoProduto(tmp);
+}
+/* O quadro "Custo de uma peça" (c: o custoProduto da peça), o mesmo no produto e na peça sob encomenda: filamento, energia, máquina, gastos
+   fixos, reserva para falhas, a mão de obra etapa por etapa, insumos e outros; embaixo, enquanto ninguém conferiu os valores da
+   Configuração, a linha discreta que leva até lá. */
+function cadQuadroCusto(c) {
   const linha = (rotulo, valor, cls) => `<div${cls ? ` class="${cls}"` : ''}><span>${rotulo}</span><b>${brl(valor)}</b></div>`;
   /* uma linha por etapa: minutos × valor da hora de quem faz */
   const maoObra = c.mo.length
     ? c.mo.map(l => linha('Mão de obra' + (l.etapa ? ': ' + esc(l.etapa) : '') + (l.pessoa ? ' · ' + esc(l.pessoa.nome) : '') +
         ' (' + nf(l.minutos, 1) + ' min × ' + brl(l.valorHora) + '/h)', l.custo)).join('')
     : linha('Mão de obra (nenhuma etapa)', 0);
-  let html = `<div class="calc"><h4>Custo de uma peça</h4>
+  return `<div class="calc"><h4>Custo de uma peça</h4>
     ${linha('Filamento (' + gramas(c.pesoG) + ')', c.filamento)}
     ${linha('Energia (' + horasFmt(c.horas) + ' de impressão)', c.energia)}
     ${linha('Desgaste e manutenção da máquina', c.maquina)}
@@ -237,7 +256,12 @@ function cadPreviaProduto(d, insumosFixos) {
     ${linha('Insumos', c.insumos)}
     ${linha('Outros custos', c.extras)}
     ${linha('Custo de produção', c.custo, 'tot')}
-  </div>`;
+  </div>${avisoConferirCusto()}`;
+}
+/* Prévia do formulário de produto: custo de uma peça e o resultado em cada canal, com o preço sugerido. */
+function cadPreviaProduto(d, insumosFixos) {
+  const tmp = cadPecaDaJanela(d, insumosFixos), c = custoProduto(tmp);
+  let html = cadQuadroCusto(c);
   if (!tmp.materiais.length) return html + '<p class="hint" style="margin-top:10px">Informe o peso de pelo menos um filamento para ver o lucro e o preço sugerido em cada canal.</p>';
   if (c.semFilamento) html += '<p class="aviso txt-sm" style="margin-top:10px">Um dos filamentos foi excluído. Escolha outro para o custo ficar certo.</p>';
   if (!S.canais.length) return html;
@@ -245,8 +269,8 @@ function cadPreviaProduto(d, insumosFixos) {
     const x = precoNoCanal(tmp, canal, d['preco_' + canal.id], c.custo), cls = x.lucro < 0 ? 'neg' : 'pos';
     /* cada canal tem a sua margem desejada (sem margem própria, vale a geral da Configuração) */
     const sugerido = x.sugerido > 0
-      ? `<div class="rowbtns" style="align-items:center"><div class="num">${brl(x.sugerido)}<small>margem de ${pct(x.margemAlvo)}</small></div>
-          <button type="button" class="btn ghost sm" data-campo="preco_${esc(canal.id)}" data-valor="${x.sugerido.toFixed(2)}" onclick="setCampo(this.dataset.campo, this.dataset.valor)">Usar</button></div>`
+      ? `<div class="rowbtns" style="align-items:center"><div class="num">${brl(arredCentavo(x.sugerido))}<small>margem de ${pct(x.margemAlvo)}</small></div>
+          <button type="button" class="btn ghost sm" data-campo="preco_${esc(canal.id)}" data-valor="${arredCentavo(x.sugerido)}" onclick="setCampo(this.dataset.campo, this.dataset.valor)">Usar</button></div>`
       : `<span class="muted txt-sm">As taxas e a margem de ${pct(x.margemAlvo)} passam de 100%</span>`;
     return `<tr><td class="nowrap">${esc(canal.nome)}</td>${x.vende
       ? `<td class="right num">${brl(x.preco)}</td><td class="right num">${brl(x.taxa)}</td><td class="right num">${brl(x.frete)}</td>
@@ -325,6 +349,10 @@ let cadFatiadoAtual = null;   // { form, nome, origem, placas, avisos, escolhida
 let cadFatiadoSeq = 0;        // cada leitura nova invalida a anterior que ainda não terminou
 const cadCorParecida = 100;   // distância de cor (vai de 0 a 441) até onde duas cores contam como parecidas
 const cadSemMovimento = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+/* O quadro serve ao produto e à peça sob encomenda do orçamento (a calculadora, por cima do orçamento): as partes dele são procuradas dentro
+   da janela aberta, e o texto diz o que está sendo calculado (FORM.o.fatiadoDe: "desta peça"; sem ela, "deste produto"). */
+const cadNaJanela = sel => $(sel, (FORM && FORM.form) || document);
+const cadFatiadoDe = () => (FORM && FORM.o && FORM.o.fatiadoDe) || 'deste produto';
 /* Botão, campo de arquivo escondido e quadro informativo, dentro do formulário de produto. */
 function cadBlocoFatiado() {
   return `<div class="inline">
@@ -334,7 +362,7 @@ function cadBlocoFatiado() {
     </div>
     <div id="cadFatiado" class="calc cad-fatiado" hidden aria-live="polite"></div>`;
 }
-function cadEscolherFatiado() { const el = $('#cadFatiadoArq'); if (el) el.click(); }
+function cadEscolherFatiado() { const el = cadNaJanela('#cadFatiadoArq'); if (el) el.click(); }
 function cadArquivoFatiado(el) {
   const file = el.files && el.files[0];
   el.value = '';                                   // deixa escolher o mesmo arquivo de novo
@@ -374,8 +402,8 @@ async function cadLerFatiado(file, manual) {
     avisos: (Array.isArray(r.avisos) ? r.avisos : []).map(a => String(a ?? '')).filter(Boolean), escolhida: -1, pecas: 1, lig: [],
   };
   if (placas.length === 1) cadUsarPlaca(0);
-  else { cadFatiadoRepintar(); toast(`O arquivo tem ${placas.length} placas. Escolha a deste produto no formulário.`); }
-  const box = $('#cadFatiado');
+  else { cadFatiadoRepintar(); toast(`O arquivo tem ${placas.length} placas. Escolha a ${cadFatiadoDe()} no formulário.`); }
+  const box = cadNaJanela('#cadFatiado');
   if (box && box.scrollIntoView) box.scrollIntoView({ block: 'nearest', behavior: cadSemMovimento() ? 'auto' : 'smooth' });
 }
 /* Filamentos da placa que têm peso. Sem a divisão por filamento, o peso total da placa vale como um filamento só. */
@@ -439,7 +467,7 @@ function cadMudarPecas(v) {
   if (!L || !FORM || L.form !== FORM || !L.placas[L.escolhida]) return;
   L.pecas = Math.max(1, Math.round(num(v)) || 1);
   cadAplicarPlaca(true);
-  const campoPecas = $('#cadFatiado [data-pecas]');
+  const campoPecas = cadNaJanela('#cadFatiado [data-pecas]');
   if (campoPecas) campoPecas.focus();              // o quadro foi redesenhado: o foco continua no campo de peças
 }
 /* Volta para a lista de placas do arquivo (o formulário fica como está até escolher outra). */
@@ -470,7 +498,7 @@ function cadAplicarPlaca(manter) {
 const cadOrigens = { 'bambu-3mf': 'arquivo fatiado do Bambu Studio / OrcaSlicer', 'gcode-bambu': 'G-code do Bambu Studio', 'gcode-orca': 'G-code do OrcaSlicer',
   'gcode-prusa': 'G-code do PrusaSlicer', 'gcode-cura': 'G-code do Cura', gcode: 'G-code' };
 function cadFatiadoPintar(html) {
-  const box = $('#cadFatiado');
+  const box = cadNaJanela('#cadFatiado');
   if (!box) return;
   box.innerHTML = html || '';
   box.hidden = !html;
@@ -492,7 +520,7 @@ function cadFatiadoRepintar() {
       return `<li><div style="flex:1;min-width:0"><b>${nomePlaca(pl, i)}</b>${resumo ? `<div class="muted txt-sm">${resumo}</div>` : ''}</div>
         <button type="button" class="btn ghost sm" data-i="${i}" onclick="cadUsarPlaca(this.dataset.i)">Usar esta</button></li>`;
     }).join('');
-    return cadFatiadoPintar(`${titulo}<p class="hint" style="margin:0">O arquivo tem ${L.placas.length} placas. Escolha a deste produto:</p>
+    return cadFatiadoPintar(`${titulo}<p class="hint" style="margin:0">O arquivo tem ${L.placas.length} placas. Escolha a ${cadFatiadoDe()}:</p>
       <ul class="lista">${itens}</ul>${avisos}`);
   }
   const pl = L.placas[L.escolhida], n = L.pecas, porPeca = n > 1 ? ' por peça' : '';

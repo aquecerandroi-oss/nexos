@@ -478,7 +478,10 @@ const comCopiaComDevolucao = (v, dev) => ({ ...v, devolucoes: [...(Array.isArray
 function comNovaDevolucao(id) {
   const v = byId('vendas', id);
   if (!v) { toast('Este pedido não existe mais.', 'bad'); return; }
-  const opcoes = itensVenda(v).map((i, k) => (i.qtd > 0 ? [String(k), `${comNomeItem(i)} (${comPlural(i.qtd, 'vendida', 'vendidas')})`] : null)).filter(Boolean);
+  // a mesma peça em mais de uma linha (o pedido de um orçamento com desconto separa as unidades que ficam com 1 centavo a mais): cada opção diz
+  // o valor un. da linha, para saber qual é qual
+  const its0 = itensVenda(v), nomeIt = i => comChaveNome(comNomeItem(i)), repetido = i => its0.filter(x => x.qtd > 0 && nomeIt(x) === nomeIt(i)).length > 1;
+  const opcoes = its0.map((i, k) => (i.qtd > 0 ? [String(k), `${comNomeItem(i)} (${comPlural(i.qtd, 'vendida', 'vendidas')}${repetido(i) ? ' a ' + brl(i.precoUnit) : ''})`] : null)).filter(Boolean);
   if (!opcoes.length) { toast('Todas as peças deste pedido já foram devolvidas.'); return; }
   const mes = /^\d{4}-(0[1-9]|1[0-2])/.test(String(v.data || '')) ? nomeMesLongo(String(v.data).slice(0, 7)) : '';
   const posicao = valor => (valor === '' ? -1 : Math.round(num(valor)));      // posição do item no pedido (-1: nenhum)
@@ -504,7 +507,9 @@ function comNovaDevolucao(id) {
       const atual = byId('vendas', id) || v, antes = itensVenda(atual), k = posicao(d.itemDevolvido), it = antes[k];
       if (!it || !(it.qtd > 0)) return '<div class="calc"><div><span>Escolha o item devolvido.</span></div></div>';
       if (!Number.isInteger(d.qtd) || d.qtd < 1 || d.qtd > it.qtd) {
-        return `<div class="calc"><div><span>Informe quantas peças voltaram: de 1 a ${nf(it.qtd)}.</span></div></div>`;
+        // mais peças do que esta linha tem, e a mesma peça está em outra linha do pedido: cada linha tem a sua devolução, e o aviso diz isso
+        const outras = d.qtd > it.qtd ? soma(antes.filter((x, j) => j !== k && x.qtd > 0 && nomeIt(x) === nomeIt(it)), 'qtd') : 0;
+        return `<div class="calc"><div><span>Informe quantas peças voltaram: de 1 a ${nf(it.qtd)}.${outras > 0 ? ` As outras ${nf(outras)} de ${esc(comNomeItem(it))} estão em outra linha do pedido: depois desta, registre a devolução delas escolhendo essa linha.` : ''}</span></div></div>`;
       }
       // itensVenda é pura: a conta de "depois" sai de uma cópia do pedido com esta devolução a mais
       const extra = Math.max(0, num(d.custoExtra));
@@ -605,11 +610,14 @@ VIEWS.orcamentos = function () {
   }).join('');
   return topo + `<div class="panel">${tabela(['Nº', 'Data', 'Cliente', 'Itens', { t: 'Total', r: 1 }, 'Validade', 'Situação', ''], linhas, 'cartoes')}</div>`;
 };
-/* Itens que valem no orçamento: só os que têm descrição ou produto do catálogo. Sem quantidade vale 1. */
+/* Itens que valem no orçamento: só os que têm descrição ou produto do catálogo. Sem quantidade vale 1; o valor un. vale com 2 casas (centavos
+   exatos). A peça sob encomenda calculada leva a conta dela (conta: contaDoItem, em calc.js); o item sem conta (ou com uma conta que se
+   perdeu, como a de um orçamento salvo por uma aba ainda na versão 24) é item avulso comum. */
 function comItensOrc(itens) {
   return (itens || []).map(i => {
-    const p = byId('produtos', i.produtoId);
-    return { produtoId: p ? p.id : '', descricao: i.descricao || (p ? p.nome : ''), qtd: num(i.qtd) > 0 ? num(i.qtd) : 1, precoUnit: num(i.precoUnit) };
+    const p = byId('produtos', i.produtoId), conta = contaDoItem(i.conta);
+    return { produtoId: p ? p.id : '', descricao: i.descricao || (p ? p.nome : ''), qtd: num(i.qtd) > 0 ? num(i.qtd) : 1, precoUnit: arredCentavo(i.precoUnit),
+      ...(conta ? { conta } : {}) };
   }).filter(i => i.descricao);
 }
 /* Preço que entra no orçamento ao escolher um produto: o da venda direta; sem ele, o primeiro preço
@@ -633,7 +641,7 @@ function comLancarSinal(o) {
     }
     return false;
   }
-  if (!confirmar(`Lançar o sinal de ${brl(t.sinal)} (${pct(t.sinalPct)} do total) em Contas a receber?\n\nA conta vence hoje. Quando o cliente pagar, marque como recebida.`)) return false;
+  if (!confirmar(`Lançar o sinal de ${brl(t.sinal)} (${comPctTxt(t.sinalPct)} do total) em Contas a receber?\n\nA conta vence hoje. Quando o cliente pagar, marque como recebida.`)) return false;
   // código fixo: aprovar o mesmo orçamento em dois aparelhos não lança o sinal duas vezes
   criarConta({ id: 'sinal-' + o.id, tipo: 'receber', descricao: comDescSinal(o), valor: t.sinal, vencimento: hoje(),
     clienteId: byId('clientes', o.clienteId) ? o.clienteId : '', origem: 'orcamento', origemId: o.id, parte: 'sinal' });
@@ -662,7 +670,16 @@ function comEditarOrcamento(id) {
   const o = byId('orcamentos', id);
   const cliente = o ? byId('clientes', o.clienteId) : null;
   const vals = o
-    ? { ...o, clienteId: cliente ? cliente.id : '', clienteNome: cliente ? '' : (o.clienteNome || ''), status: comStatusOrc(o), sinalPct: num(o.sinalPct) > 0 ? o.sinalPct : '' }
+    ? { ...o, clienteId: cliente ? cliente.id : '', clienteNome: cliente ? '' : (o.clienteNome || ''), status: comStatusOrc(o), sinalPct: num(o.sinalPct) > 0 ? o.sinalPct : '',
+      // o valor un. aparece já em centavos (o orçamento antigo guardado com mais casas mostra o mesmo que soma), e a conta da peça calculada vai
+      // para a coluna escondida sempre com as chaves na mesma ordem (contaDoItem): o banco de verdade (jsonb) devolve as chaves em outra ordem,
+      // e o texto diferente fazia a janela que volta achar que o outro aparelho tinha mudado os itens (e descartar o que foi digitado neles)
+      itens: (Array.isArray(o.itens) ? o.itens : []).map(i => {
+        if (!i || typeof i !== 'object') return i;
+        const x = num(i.precoUnit) > 0 ? { ...i, precoUnit: arredCentavo(i.precoUnit) } : { ...i };
+        if ('conta' in x) x.conta = contaDoItem(x.conta) || '';
+        return x;
+      }) }
     : { clienteId: '', clienteNome: '', data: hoje(), validade: addDias(hoje(), 7), prazo: '', pagamento: '', itens: [], desconto: '', sinalPct: '', status: 'aberto', obs: '' };
   // o sinal acompanha o padrão do cliente escolhido até a pessoa digitar um valor (orçamento já salvo com sinal: vale o dele)
   let sinalDigitado = !!o && num(o.sinalPct) > 0;
@@ -671,6 +688,13 @@ function comEditarOrcamento(id) {
     registro: o ? ['orcamentos', o.id] : null,
     reabrir: o ? () => comEditarOrcamento(o.id) : null,         // gravação recusada (o outro aparelho mudou o orçamento): volta com o digitado
     wide: true,
+    orcamento: true,            // a calculadora da peça sob encomenda (comCalcularPeca) só abre por cima desta janela
+    // a lista de itens que os dois aparelhos mudaram volta como está agora (abrirDeNovo): as peças calculadas postas ou recalculadas aqui que
+    // ficaram de fora aparecem embaixo dela, para pôr de volta (ou trocar a linha da mesma peça) sem refazer a conta (comPecasDeFora)
+    listaDeFora: (k, linhas, form, iniciais) => (k === 'itens' ? comPecasDeFora(linhas, form, iniciais) : ''),
+    // os produtos que a calculadora já cadastrou por esta janela voltam com ela (o aviso do orçamento excluído no outro aparelho diz que eles
+    // continuam em Produtos, também depois de uma volta)
+    levar: ['produtosNovos'],
     foco: 'clienteId',          // o cursor começa no Cliente: digitar já escolhe o cliente cadastrado (o nome avulso é só para quem não é)
     fields: [
       { k: 'clienteId', label: 'Cliente', type: 'select', options: [['', '— não cadastrado —'], ...comPorNome(S.clientes).map(c => [c.id, c.nome])] },
@@ -680,13 +704,16 @@ function comEditarOrcamento(id) {
       { k: 'prazo', label: 'Prazo de entrega', ph: 'Ex.: 5 dias úteis após a aprovação' },
       { k: 'pagamento', label: 'Forma de pagamento', ph: 'Pix, cartão…' },
       { k: 'itens', label: 'Itens', type: 'rows', min: 1, add: '+ Item', novo: () => ({ qtd: 1 }),
-        hint: 'Escolha um produto do catálogo ou escreva um item avulso.',
+        hint: 'Escolha um produto do catálogo, escreva um item avulso ou calcule uma peça sob encomenda.',
+        botoes: '<button type="button" class="btn ghost sm com-calc-abre" onclick="comCalcularPeca()">Calcular peça sob encomenda</button>',
         cols: [
           { k: 'produtoId', label: 'Produto', type: 'select', w: '1.2fr', options: [['', '— item avulso —'], ...comPorNome(S.produtos).map(p => [p.id, p.nome])] },
           { k: 'descricao', label: 'Descrição', w: '1.6fr' },
           { k: 'qtd', label: 'Qtd', type: 'number', w: '.6fr' },
           { k: 'precoUnit', label: 'Valor un. (R$)', type: 'number', w: '.8fr' },
-        ] },
+          { k: 'conta', type: 'hidden' },                       // a conta da peça sob encomenda (texto JSON; vazio no item sem conta)
+        ],
+        extra: comExtraConta },
       { k: 'desconto', label: 'Desconto (R$)', type: 'number' },
       { k: 'sinalPct', label: 'Sinal para começar (%)', type: 'number', hint: 'Parte do total que o cliente paga antes de você começar. 0 = sem sinal.' },
       { k: 'status', label: 'Situação', type: 'select', options: [['aberto', 'Aberto'], ['aprovado', 'Aprovado'], ['recusado', 'Recusado']] },
@@ -703,26 +730,41 @@ function comEditarOrcamento(id) {
         return;
       }
       if (el.dataset.col !== 'produtoId') return;                 // só quando troca o produto de uma linha de item
-      const linha = el.closest('.row'), p = byId('produtos', el.value);
+      const linha = el.closest('.row'), p = byId('produtos', el.value), contaEl = linha && $('[data-col="conta"]', linha);
+      if (contaEl && contaEl.value) { contaEl.value = ''; comPintarLinhaConta(linha); }   // trocou o produto: a linha deixa de ser a peça calculada
       if (!linha || !p) return;
       const preco = comPrecoOrcamento(p), qtd = $('[data-col="qtd"]', linha);
       $('[data-col="descricao"]', linha).value = p.nome;
-      $('[data-col="precoUnit"]', linha).value = preco > 0 ? paraCampo(preco) : '';
+      // o preço do catálogo entra como vale no orçamento, em centavos (um preço cadastrado com 3 casas, 1,255, aparecia assim e somava 1,26)
+      $('[data-col="precoUnit"]', linha).value = preco > 0 ? paraCampo(arredCentavo(preco)) : '';
       if (!(num(qtd.value) > 0)) qtd.value = 1;
     },
     preview(d) {
       const itens = comItensOrc(d.itens), t = totalOrcamento({ itens, desconto: d.desconto, sinalPct: d.sinalPct });
-      let horas = 0, pesoG = 0, custo = 0, catalogo = 0;
+      let horas = 0, pesoG = 0, custo = 0, catalogo = 0, calculadas = 0;
       itens.forEach(i => {
+        if (i.conta) {                                            // peça sob encomenda: a conta guardada no item (o custo de uma peça no dia)
+          calculadas++; horas += i.conta.horas * i.qtd; pesoG += soma(i.conta.materiais, 'pesoG') * i.qtd; custo += i.conta.custo * i.qtd;
+          return;
+        }
         const p = byId('produtos', i.produtoId);
         if (!p) return;
         const c = custoProduto(p);
         catalogo++; horas += c.horas * i.qtd; pesoG += c.pesoG * i.qtd; custo += c.custo * i.qtd;
       });
-      const imposto = t.total * num(S.config.imposto) / 100, lucro = t.total - custo - imposto;
+      const comCusto = catalogo + calculadas;
+      // o lucro sai das linhas como aparecem (total − custo − imposto, cada um nos centavos mostrados): a conta exata dava 1 centavo de
+      // diferença em 1 de cada 4 prévias (54,57 − 29,47 − 3,27 mostrava 21,82). O custo estimado continua o exato (o mesmo do pedido)
+      const imposto = t.total * num(S.config.imposto) / 100, lucro = (comCentTela(t.total) - comCentTela(custo) - comCentTela(imposto)) / 100;
       const avisos = [];
       if (d.itens.some(i => !i.descricao && !byId('produtos', i.produtoId) && num(i.precoUnit) > 0)) avisos.push('Item sem descrição não entra no orçamento.');
-      if (catalogo && catalogo < itens.length) avisos.push('Itens avulsos entram no total, mas não têm custo calculado.');
+      // o valor un. com fração de centavo entra na conta em centavos (0,035 vale R$ 0,04): a prévia diz isso enquanto a pessoa digita, e o
+      // campo fica com o valor em centavos quando o cursor sai dele (o PDF e o WhatsApp mostram R$ 0,04)
+      const quebrados = d.itens.filter(i => (i.descricao || byId('produtos', i.produtoId)) && num(i.precoUnit) > 0 && Math.abs(num(i.precoUnit) * 100 - centavos(i.precoUnit)) > 1e-6);
+      if (quebrados.length) avisos.push(`O valor un. vale só com centavos: ${quebrados.map(i => `${esc(i.descricao || (byId('produtos', i.produtoId) || {}).nome)} fica em ${brl(arredCentavo(i.precoUnit))}`).join('; ')}.`);
+      if (comCusto && comCusto < itens.length) avisos.push('Itens avulsos entram no total, mas não têm custo calculado.');
+      // o desconto vale no máximo o subtotal (totalOrcamento): o PDF, a impressão e o WhatsApp mostram o que vale
+      if (itens.length && centavos(d.desconto) > centavos(t.subtotal)) avisos.push(`O desconto passa do subtotal. No orçamento ele fica em ${brl(t.desconto)}.`);
       if (num(d.sinalPct) > 100) avisos.push('O sinal vai de 0 a 100% do total.');
       // sinal já lançado em Contas a receber: avisa o que acontece com ele ao salvar
       const salvo = o ? byId('orcamentos', o.id) || o : null, cs = salvo ? comContaSinal(salvo) : null;
@@ -737,16 +779,26 @@ function comEditarOrcamento(id) {
         ${comLinha('Subtotal', brl(t.subtotal))}
         ${comLinha('Desconto', comMenos(t.desconto))}
         ${comLinha('Total do orçamento', brl(t.total), '', true)}
-        ${t.sinal > 0 ? comLinha(`Sinal para começar (${pct(t.sinalPct)})`, brl(t.sinal)) + comLinha('Restante na entrega', brl(t.restante)) : ''}
-        ${catalogo ? `${comH4('Para produzir os itens do catálogo')}
+        ${t.sinal > 0 ? comLinha(`Sinal para começar (${comPctTxt(t.sinalPct)})`, brl(t.sinal)) + comLinha('Restante na entrega', brl(t.restante)) : ''}
+        ${comCusto ? `${comH4(!calculadas ? 'Para produzir os itens do catálogo' : !catalogo ? 'Para produzir as peças calculadas' : 'Para produzir os itens do catálogo e as peças calculadas')}
         ${comLinha('Tempo total de impressão', horasFmt(horas))}
         ${comLinha('Filamento necessário', gramas(pesoG))}
         ${comLinha('Custo estimado', brl(custo))}
         ${comLinha(`Imposto (${pct(S.config.imposto)})`, brl(imposto))}
         ${comLinha('Lucro estimado (total − custo − imposto)', brl(lucro), comSinal(lucro), true)}` : ''}
-      </div>${avisos.map(a => `<p class="hint">${a}</p>`).join('')}`;
+      </div>${comCusto ? avisoConferirCusto() : ''}${avisos.map(a => `<p class="hint">${a}</p>`).join('')}`;
     },
     save(d) {
+      // o outro aparelho excluiu este orçamento com a janela aberta, e a calculadora daqui já tinha cadastrado um produto: nada do orçamento é
+      // gravado, e o aviso diz que o produto continua em Produtos (o aviso de sempre dizia "Nada foi gravado")
+      const novos = (FORM && FORM.produtosNovos) || [];
+      if (o && novos.length && !vistaDe('orcamentos/' + o.id)) {
+        const msg = `Outro aparelho excluiu o orçamento nº ${o.numero} enquanto ele estava aberto aqui. O orçamento não foi gravado, mas ${novos.length === 1
+          ? `o produto “${novos[0]}” já tinha entrado em Produtos e continua lá` : `os produtos ${novos.map(n => '“' + n + '”').join(', ')} já tinham entrado em Produtos e continuam lá`}.`;
+        toast(msg, 'bad');
+        const e = new Error(msg); e.jaAvisado = true;
+        throw e;
+      }
       const itens = comItensOrc(d.itens);
       if (!itens.length) { toast('Inclua pelo menos um item com descrição ou produto.', 'bad'); return false; }
       if (d.sinalPct > 100) { toast('O sinal vai de 0 a 100% do total.', 'bad'); return false; }
@@ -766,6 +818,267 @@ function comEditarOrcamento(id) {
       toast(`Orçamento nº ${numero} ${o ? 'atualizado' : 'criado'}.` + extra.filter(Boolean).map(x => ' ' + x).join(''));
     },
   });
+  // o valor un. com fração de centavo fica no campo como entra na conta quando o cursor sai dele (0,035 → 0,04): o que se vê é o que vai para
+  // o cliente (2.000 × 0,035 dava R$ 80,00 sem nada dizer). Só o campo muda: a prévia já soma em centavos (redesenhá-la aqui trocaria um link
+  // dela no meio do clique)
+  const F = FORM;
+  if (F && F.form && F.o.orcamento) F.form.addEventListener('focusout', e => {
+    const el = e.target;
+    if (!el || !el.dataset || el.dataset.col !== 'precoUnit' || !el.closest('[data-rows="itens"]')) return;
+    const v = numTexto(el.value);
+    if (isFinite(v) && v > 0 && Math.abs(v * 100 - centavos(v)) > 1e-6) { el.value = paraCampo(arredCentavo(v)); validarNumero(el); }
+  });
+}
+/* ---------- Peça sob encomenda: a calculadora do orçamento ----------
+   Abre por cima do orçamento (openForm com sobre: o orçamento fica inteiro, escondido, e volta como estava, com tudo o que foi digitado e o
+   registro que ele edita; o salvar dele continua gravando só o que a pessoa mexeu). Pede o mesmo que o custo de um produto, com os mesmos
+   campos, a mesma conta e o mesmo quadro (cadCamposCusto, custoProduto e cadQuadroCusto, em views-cadastros.js e calc.js) e lê o arquivo do
+   fatiador do mesmo jeito do cadastro de produto. Mostra ao vivo o custo de uma peça, o preço por peça da venda direta pela fórmula de
+   sempre (precoVendaDireta: o canal "direta", com as taxas e a margem dele ou a geral; sem esse canal, a margem geral e nenhuma taxa), em
+   centavos exatos, o imposto, o lucro e o total da quantidade. O valor por peça acompanha o preço sugerido até a pessoa digitar outro (o
+   lucro acompanha o valor). Apagar o campo para digitar outro valor deixa o campo vazio enquanto o cursor está nele (a prévia segue a
+   sugestão); só ao sair dele vazio ele volta a seguir a sugestão (antes, o sugerido voltava na hora e o que se digitava grudava nele:
+   "32,4745"). "Usar no orçamento" põe o item novo (ou recalcula o item) com a descrição, a quantidade, o valor un. e a conta da peça (a coluna
+   escondida da linha: contaDoItem); "Cancelar" volta sem mudar nada. "Mudar a conta" de uma linha com quantidade quebrada (1,5) abre com
+   ela, e o Usar sem mexer não muda a quantidade nem o total. "Cadastrar também como produto" cria o produto com o código sorteado quando a
+   calculadora abriu (o mesmo se o salvar vier duas vezes) e o item passa a apontar para ele (com um produto de mesmo nome já no catálogo,
+   pergunta antes); o item que já aponta para o produto não oferece cadastrar de novo. */
+let comCalc = null;              // a calculadora aberta: { linha (a linha do item recalculado), precoDigitado, idProduto, produtoId }
+/* A linha de item do orçamento como está na tela: produto, descrição, quantidade, valor un. e a conta (o texto da coluna escondida). */
+const comLerLinha = linha => {
+  const v = k => { const el = $(`[data-col="${k}"]`, linha); return el ? el.value.trim() : ''; };
+  return { produtoId: v('produtoId'), descricao: v('descricao'), qtd: numTexto(v('qtd')) || 0, precoUnit: numTexto(v('precoUnit')) || 0, conta: v('conta') };
+};
+const comLinhaVazia = linha => { const r = comLerLinha(linha); return !r.produtoId && !r.descricao && !r.conta && !(r.precoUnit > 0); };
+/* A faixa embaixo da linha de uma peça calculada: o custo de uma peça e o botão que abre a calculadora de novo com a conta dela. Sem conta: nada. */
+function comExtraConta(r) {
+  const c = contaDoItem(r && r.conta);
+  return c ? `<div class="row-extra com-conta"><span>Peça calculada · custo de ${brl(c.custo)} por peça</span><button type="button" class="btn ghost sm" onclick="comCalcularPeca(this)">Mudar a conta</button></div>` : '';
+}
+function comPintarLinhaConta(linha) {
+  const el = $('[data-col="conta"]', linha), velha = $('.row-extra', linha), html = comExtraConta({ conta: el ? el.value : '' });
+  if (velha) velha.remove();
+  if (html) linha.insertAdjacentHTML('beforeend', html);
+}
+/* el: o botão "Mudar a conta" de uma linha (recalcula aquele item) ou nada (peça nova). */
+function comCalcularPeca(el) {
+  if (!FORM || !FORM.form || !FORM.o.orcamento || FORM.form.hidden) return;
+  if (!S.filamentos.length) { toast('Cadastre um filamento antes: o custo da peça sai do preço por kg do filamento.', 'bad'); return; }
+  const linha = el && el.closest ? el.closest('.row') : null, r = linha ? comLerLinha(linha) : null;
+  const conta = r ? contaDoItem(r.conta) : null, produto = conta ? byId('produtos', r.produtoId) : null;
+  const insumosFixos = ((conta || {}).insumos || []).map(x => ({ ...x }));      // valem quando o campo de insumos não aparece
+  const cc = cadCamposCusto(conta, S.insumos.length > 0);
+  // a quantidade da linha como está (1,5 continua 1,5: arredondar mudava o total do orçamento num Usar sem mexer); peça nova, 1, inteira
+  const qtdLinha = conta && r.qtd > 0 ? r.qtd : 1, inteira = Number.isInteger(qtdLinha);
+  const vals = conta
+    ? { nome: r.descricao, qtd: qtdLinha, materiais: conta.materiais, horas: conta.horas || '', extras: conta.extras || '',
+      insumos: conta.insumos, maoObra: conta.maoObra, precoUnit: r.precoUnit > 0 ? r.precoUnit : '' }
+    : { nome: '', qtd: 1, materiais: [], horas: '', extras: '', insumos: [], maoObra: [{ etapa: 'Preparo e embalagem', pessoaId: '', minutos: 10 }], precoUnit: '' };
+  // reaberta: o valor por peça segue a sugestão só se ainda é ela (senão é um valor que a pessoa escolheu, e fica)
+  const precoDigitado = !!conta && r.precoUnit > 0 && centavos(r.precoUnit) !== centavos(precoVendaDireta(conta, custoProduto(conta).custo).sugeridoCentavo);
+  comCalc = { linha, precoDigitado, idProduto: uid(), produtoId: produto ? produto.id : '' };
+  cadFatiadoAtual = null; cadFatiadoSeq++;         // leitura do fatiador de uma janela anterior não vale para esta
+  openForm({
+    sobre: true,
+    title: conta ? 'Mudar a conta da peça' : 'Calcular peça sob encomenda',
+    wide: true,
+    saveLabel: 'Usar no orçamento',
+    descartar: 'Descartar esta conta? O orçamento continua como estava.',
+    // o link da linha discreta (Conferir, que abre a Configuração) fecha as duas janelas: uma pergunta só, que diz o que se perde (sairPara)
+    sair: baixoMexido => (baixoMexido ? 'O orçamento e esta conta ainda não foram salvos e vão ser descartados.'
+      : 'Esta conta ainda não foi usada no orçamento e vai ser descartada. O orçamento fecha como estava.'),
+    fatiadoDe: 'desta peça',
+    fields: [
+      { k: 'nome', label: 'Nome da peça', req: true, ph: 'Ex.: Troféu com o nome do time' },
+      { k: 'qtd', label: 'Quantidade', type: 'number', req: true, ...(inteira ? { step: 1, min: 1 } : {}) },
+      { type: 'titulo', label: 'Impressão' },
+      ...cc.fatiado,
+      cc.materiais,
+      cc.horas,
+      cc.extras,
+      cc.insumos,
+      { type: 'titulo', label: 'Mão de obra' },
+      cc.maoObra,
+      { type: 'titulo', label: 'Preço' },
+      { k: 'precoUnit', label: 'Valor por peça (R$)', type: 'number', hint: 'Vem com o preço sugerido da venda direta. Pode mudar.' },
+      produto ? { type: 'html', html: `<p class="hint" style="margin-top:0">Esta peça já está em Produtos (${esc(produto.nome)}). Mudar aqui muda só o orçamento.</p>` }
+        : { k: 'cadastrar', type: 'check', full: true, label: 'Cadastrar também como produto',
+          hint: 'Entra em Produtos com esta conta e este valor na venda direta. Aí o Produzir do orçamento cria a ordem dela.' },
+    ],
+    vals,
+    change(el) { if (el.name === 'precoUnit' && comCalc) comCalc.precoDigitado = el.value.trim() !== ''; },
+    preview: (d, form) => comCalcPrevia(d, form, insumosFixos),
+    save: d => comCalcUsar(d, insumosFixos),
+  });
+  if (!FORM || !FORM.baixo) return;
+  const F = FORM;
+  tocarSeleciona(F.form);
+  // o valor por peça apagado (vazio) volta a seguir a sugestão quando o cursor sai dele (comCalcPrevia não o reescreve enquanto está vazio
+  // com o cursor nele: o que a pessoa digita depois não gruda no sugerido). Só o campo recebe a sugestão: a prévia já mostra a conta com ela,
+  // e redesenhá-la aqui trocava o link "Conferir" no meio do clique (o 1º toque nele se perdia)
+  F.form.addEventListener('focusout', e => {
+    const el = e.target, C = comCalc;
+    if (!el || el.name !== 'precoUnit' || el.value.trim() || FORM !== F || !C || C.precoDigitado || !(C.sugerido > 0)) return;
+    el.value = paraCampo(C.sugerido); validarNumero(el);
+  });
+}
+/* A prévia da calculadora: o quadro do custo de uma peça (o mesmo do produto) e o preço da venda direta. */
+function comCalcPrevia(d, form, insumosFixos) {
+  const peca = cadPecaDaJanela(d, insumosFixos), c = custoProduto(peca);
+  let html = cadQuadroCusto(c);
+  if (comCalc) comCalc.sugerido = 0;               // a sugestão de agora (o campo vazio volta para ela quando o cursor sai dele)
+  if (!peca.materiais.length) return html + '<p class="hint" style="margin-top:10px">Informe o peso de pelo menos um filamento para ver o preço.</p>';
+  if (c.semFilamento) html += '<p class="aviso txt-sm" style="margin-top:10px">Um dos filamentos foi excluído. Escolha outro para o custo ficar certo.</p>';
+  const sug = precoVendaDireta(peca, c.custo).sugeridoCentavo, campo = campoDoForm(form, 'precoUnit');
+  if (comCalc) comCalc.sugerido = sug;
+  // o valor por peça acompanha a sugestão até a pessoa digitar outro; vazio com o cursor nele é a pessoa apagando para digitar outro valor:
+  // fica vazio (a prévia segue a sugestão) até ela digitar ou sair do campo
+  const apagando = !!campo && campo === document.activeElement && !campo.value.trim();
+  if (campo && comCalc && !comCalc.precoDigitado && !apagando && sug > 0 && centavos(numTexto(campo.value) || 0) !== centavos(sug)) { campo.value = paraCampo(sug); validarNumero(campo); }
+  const digitado = campo ? numTexto(campo.value) : NaN, preco = isFinite(digitado) && digitado > 0 ? arredCentavo(digitado) : sug;
+  const qtd = num(d.qtd) > 0 ? num(d.qtd) : 1, x = precoVendaDireta(peca, c.custo, preco), canal = canalDireto();
+  const usar = sug > 0 && centavos(preco) !== centavos(sug) ? ' <button type="button" class="btn ghost sm" onclick="comCalcUsarSugerido()">Usar</button>' : '';
+  // o lucro por peça sai das linhas como aparecem (valor − taxa − frete − imposto − custo, cada um nos centavos mostrados): a conta exata dava
+  // 1 centavo de diferença em 1 de cada 4 contas (18,19 − 1,09 − 9,82 mostrava 7,27). A fórmula do preço e o custo não mudam
+  const lucro = !x.vende ? 0 : (comCentTela(preco) - (x.taxa > 0 ? comCentTela(x.taxa) : 0) - (x.frete > 0 ? comCentTela(x.frete) : 0) - comCentTela(x.imposto) - comCentTela(c.custo)) / 100;
+  return html + `<div class="calc com-calc-preco"><h4>Preço na venda direta${canal.id ? ' (' + esc(canal.nome) + ')' : ''}</h4>
+    ${comLinha(`Preço sugerido (margem de ${pct(x.margemAlvo)})`, sug > 0 ? brl(sug) + usar : 'as taxas e a margem passam de 100%')}
+    ${comLinha('Valor por peça', preco > 0 ? brl(preco) : '—')}
+    ${x.taxa > 0 ? comLinha('Taxa do canal', comMenos(x.taxa)) : ''}
+    ${x.frete > 0 ? comLinha('Frete', comMenos(x.frete)) : ''}
+    ${comLinha(`Imposto (${pct(S.config.imposto)})`, comMenos(x.imposto))}
+    ${comLinha('Custo de uma peça', comMenos(c.custo))}
+    ${comLinha('Lucro por peça', `${brl(lucro)} · ${pct(x.margem)}`, comSinal(lucro))}
+    ${comLinha(`Total (${comQtdTxt(qtd)} ${qtd === 1 ? 'peça' : 'peças'})`, brl(redondo(qtd * centavos(preco)) / 100), '', true)}
+  </div>`;
+}
+/* "Usar" ao lado do preço sugerido: o valor por peça volta a ser a sugestão (e a acompanhar). */
+function comCalcUsarSugerido() {
+  if (!FORM || !FORM.baixo || !comCalc) return;
+  comCalc.precoDigitado = false;
+  const campo = campoDoForm(FORM.form, 'precoUnit');
+  if (campo) campo.value = '';
+  FORM.sujo = true; FORM.atualizar();
+}
+/* "Usar no orçamento": confere, cadastra o produto (se pedido, uma vez só), volta para o orçamento e põe o item. */
+function comCalcUsar(d, insumosFixos) {
+  const C = comCalc, nome = String(d.nome || '').trim();
+  if (!C || !FORM || !FORM.baixo) return false;
+  if (!nome) { toast('Informe o nome da peça.', 'bad'); return false; }
+  const peca = cadPecaDaJanela(d, insumosFixos);
+  const materiais = peca.materiais.filter(m => m.filamentoId).map(m => ({ filamentoId: m.filamentoId, pesoG: m.pesoG }));
+  if (!materiais.length) { toast('Informe o peso de pelo menos um filamento.', 'bad'); return false; }
+  const maoObra = (peca.maoObra || []).map(l => ({ etapa: l.etapa || '', pessoaId: l.pessoaId || '', minutos: l.minutos }));
+  const insumos = (peca.insumos || []).filter(x => x.insumoId && x.qtd > 0).map(x => ({ insumoId: x.insumoId, qtd: x.qtd }));
+  const base = { materiais, horas: num(d.horas), maoObra, insumos, extras: num(d.extras) };
+  const custo = custoProduto(base).custo, preco = d.precoUnit > 0 ? arredCentavo(d.precoUnit) : precoVendaDireta(base, custo).sugeridoCentavo;
+  if (!(preco > 0)) { toast('Informe o valor por peça.', 'bad'); return false; }
+  const conta = contaDoItem({ ...base, custo, em: hoje() }), qtd = num(d.qtd) > 0 ? num(d.qtd) : 1;
+  let produtoId = C.produtoId && byId('produtos', C.produtoId) ? C.produtoId : '', criado = false;
+  if (d.cadastrar && !produtoId) {
+    // já há um produto com este nome no catálogo (sem diferença de acento, maiúsculas ou espaços: nas listas eles aparecem iguais): pergunta
+    // antes, com os botões grandes de sempre e o cursor e o Enter em "Não cadastrar", como no Filamento novo (dois nomes iguais nas listas de
+    // produto confundem a escolha; com o OK do navegador em foco, o 2º Enter de quem apertou duas vezes no Usar cadastrava sem ler). "Não
+    // cadastrar" desmarca a caixa e volta para a conta: o Usar seguinte põe a peça só no orçamento
+    const chave = comChaveNome(nome), igual = S.produtos.find(p => comChaveNome(p.nome) === chave);
+    if (igual && C.mesmoNome !== chave) {
+      perguntar('Produto com o mesmo nome', `Já existe o produto <b>${esc(String(igual.nome).trim())}</b> em Produtos. Dois produtos com o mesmo nome confundem a escolha nas listas.`, [
+        { rotulo: 'Cadastrar outro com o mesmo nome', fn: () => { if (comCalc !== C || !FORM || !FORM.baixo) return; C.mesmoNome = chave; FORM.form.requestSubmit(); } },
+        { rotulo: 'Não cadastrar', cls: '', foco: true, fn: () => {
+          const cx = comCalc === C && FORM && FORM.baixo ? campoDoForm(FORM.form, 'cadastrar') : null;
+          if (!cx) return;
+          cx.checked = false; FORM.sujo = true;
+          if (!('ontouchstart' in window)) cx.focus();
+        } }]);
+      return false;
+    }
+    const direta = byId('canais', 'direta');
+    put('produtos', { id: C.idProduto, nome, categoria: '', foto: null, arquivo: null, materiais, horas: base.horas, maoObra, maoObraMin: soma(maoObra, 'minutos'),
+      insumos, extras: base.extras, acabamento: false, etapasAcabamento: '', estoque: 0, estoqueMinimo: 0, sku: '', precos: direta ? { [direta.id]: preco } : {} });
+    produtoId = C.produtoId = C.idProduto; criado = true;
+    // o orçamento lembra o que já entrou em Produtos por esta janela (se o outro aparelho o excluir, o aviso diz que o produto continua lá)
+    FORM.baixo.produtosNovos = [...(FORM.baixo.produtosNovos || []), nome];
+  }
+  const B = voltarParaBaixo();
+  comCalc = null;
+  if (B) comPorItemCalculado(B, C.linha, { produtoId, descricao: nome, qtd, precoUnit: preco, conta });
+  if (criado) toast(`Produto “${nome}” cadastrado em Produtos.`);
+}
+/* Põe o item calculado no orçamento (B: a janela do orçamento, de volta): na linha que foi recalculada, numa linha ainda vazia ou numa nova. */
+function comPorItemCalculado(B, linha, item) {
+  const form = B.form, f = B.o.fields.find(x => x.k === 'itens'), corpo = $('[data-rows="itens"] .rows-body', form);
+  if (!f || !corpo) return;
+  let row = linha && linha.isConnected && corpo.contains(linha) ? linha : $$('.row', corpo).find(comLinhaVazia) || null;
+  if (!row) { corpo.insertAdjacentHTML('beforeend', linhaHTML(f, f.novo ? f.novo() : {})); row = corpo.lastElementChild; }
+  const col = f.cols.find(c => c.k === 'produtoId'), p = byId('produtos', item.produtoId);
+  if (p && col) {                                  // o produto cadastrado agora entra nas listas de produto do orçamento (e nas linhas novas)
+    if (!col.options.some(o => o[0] === p.id)) col.options.push([p.id, p.nome]);
+    $$('[data-col="produtoId"]', form).forEach(sel => { if (![...sel.options].some(o => o.value === p.id)) sel.add(new Option(p.nome, p.id)); });
+  }
+  const poe = (k, v) => { const el = $(`[data-col="${k}"]`, row); if (!el) return; el.value = v; if (el.dataset.num) validarNumero(el); };
+  poe('produtoId', p ? p.id : '');
+  poe('descricao', item.descricao);
+  poe('qtd', paraCampo(item.qtd));
+  poe('precoUnit', paraCampo(item.precoUnit));
+  poe('conta', JSON.stringify(item.conta));
+  comPintarLinhaConta(row);
+  B.sujo = true; B.atualizar();
+  try { row.scrollIntoView({ block: 'nearest' }); } catch (e) { /* sem rolagem: segue */ }
+  const b = $('.row-extra button', row);
+  if (b && !('ontouchstart' in window)) focarDeNovo(b);
+}
+/* A janela do orçamento voltou com a lista de itens como está agora, porque o outro aparelho também mudou os itens (abrirDeNovo, regra da
+   versão 22). As peças calculadas que esta janela pôs ou recalculou (as que não estavam iguais na lista com que ela abriu: a mesma descrição e
+   a mesma conta) e que não estão iguais na lista de agora não se perdem: ficam logo embaixo da lista. A peça que estava na lista quando a janela
+   abriu e que o outro aparelho tirou não aparece (antes ela voltava oferecida como se fosse daqui, e pôr de volta desfazia a exclusão dele).
+   Quando a lista de agora já tem uma linha da mesma peça (o mesmo nome, sem diferença de acento, maiúsculas ou espaços: a versão dela que o
+   outro aparelho deixou, a de antes da conta feita aqui ou a que uma aba ainda na versão 24 regravou sem a conta), o botão é "Trocar na lista":
+   essa linha vira a peça com a conta digitada aqui, no mesmo lugar (com "Pôr na lista" ela entrava de novo numa linha nova, e o orçamento ia
+   com a peça duas vezes e o total errado). Uma linha que esta janela manteve como estava não é trocada: a peça nova com o nome de um item que
+   continua na lista vai numa linha nova, com "Pôr na lista" (com a conta e, se já foi cadastrada, o produto). Nada entra sozinho. Devolve o
+   aviso para a janela, ou ''. iniciais: as linhas de quando a janela abriu (sem elas, vale toda peça calculada digitada). */
+let comFora = [];
+function comPecasDeFora(linhas, form, iniciais) {
+  const lista = l => (Array.isArray(l) ? l : []).filter(r => r && typeof r === 'object');
+  const chave = r => JSON.stringify([String(r.descricao || '').trim(), contaDoItem(r.conta)]);
+  const digitadas = lista(linhas), deAntes = new Set(lista(iniciais).map(chave)), aqui = new Set(digitadas.map(chave));
+  const rows = $$('[data-rows="itens"] .row', form), agora = rows.map(comLerLinha), naLista = new Set(agora.map(chave)), usadas = new Set();
+  comFora = digitadas.filter(r => contaDoItem(r.conta) && String(r.descricao || '').trim() && !deAntes.has(chave(r)) && !naLista.has(chave(r))).map(r => {
+    const descricao = String(r.descricao).trim(), nome = comChaveNome(descricao);
+    const k = agora.findIndex((x, j) => !usadas.has(j) && comChaveNome(x.descricao) === nome && !aqui.has(chave(x)));   // a linha da mesma peça
+    if (k >= 0) usadas.add(k);
+    return { produtoId: byId('produtos', r.produtoId) ? String(r.produtoId) : '', descricao, qtd: numTexto(r.qtd) > 0 ? numTexto(r.qtd) : 1,
+      precoUnit: numTexto(r.precoUnit) > 0 ? arredCentavo(numTexto(r.precoUnit)) : 0, conta: contaDoItem(r.conta), linha: k >= 0 ? rows[k] : null };
+  });
+  const caixa = $('[data-rows="itens"]', form);
+  if (!comFora.length || !caixa) return '';
+  const qv = p => `${esc(comQtdTxt(p.qtd))} × ${esc(brl(p.precoUnit))}`, prod = p => (p.produtoId ? ' · já está em Produtos' : '');
+  caixa.insertAdjacentHTML('afterend', `<div class="com-fora">${comFora.map((p, i) => `<div class="row-extra com-conta" data-fora="${i}"><span>${p.linha
+    ? `Ficou de fora a sua conta de ${esc(p.descricao)}: ${qv(p)} · custo de ${esc(brl(p.conta.custo))} por peça${prod(p)}. A lista já tem uma linha com este nome.`
+    : `Ficou de fora: ${esc(p.descricao)} (${qv(p)})${prod(p)}`}</span>
+    <button type="button" class="btn ghost sm" data-i="${i}" onclick="comPorDeVolta(this.dataset.i)">${p.linha ? 'Trocar na lista' : 'Pôr na lista'}</button></div>`).join('')}</div>`);
+  const nomes = l => l.map(p => '“' + p.descricao + '”').join(', '), por = comFora.filter(p => !p.linha), troca = comFora.filter(p => p.linha), prods = comFora.filter(p => p.produtoId);
+  const frases = [];
+  if (por.length) frases.push(`${por.length === 1 ? 'A peça calculada' : 'As peças calculadas'} ${nomes(por)} ${por.length === 1 ? 'ficou' : 'ficaram'} logo abaixo da lista, com o botão Pôr na lista: não precisa refazer a conta.`);
+  if (troca.length) {
+    const um = troca.length === 1;
+    frases.push(`${um ? 'A sua conta de' : 'As suas contas de'} ${nomes(troca)} ${um ? 'ficou' : 'ficaram'} logo abaixo da lista. A lista já tem ${um ? 'uma linha com esse nome' : 'linhas com esses nomes'}: o botão Trocar na lista põe a sua conta no lugar ${um ? 'dela' : 'delas'}, sem refazer a conta.`);
+  }
+  if (prods.length) frases.push(comFora.length === 1 ? 'Ela já está em Produtos.' : `${nomes(prods)} já ${prods.length === 1 ? 'está' : 'estão'} em Produtos.`);
+  return frases.join(' ');
+}
+/* "Pôr na lista": a peça calculada que tinha ficado de fora volta para a lista (numa linha vazia ou nova), com a conta e o produto dela.
+   "Trocar na lista": a linha da mesma peça vira a peça com a conta digitada aqui, no mesmo lugar (se essa linha saiu da lista ou mudou de nome
+   nesse meio tempo, a peça vai numa linha vazia ou nova, como no Pôr na lista). */
+function comPorDeVolta(i) {
+  const n = Number(i), p = comFora[n], F = FORM, el = F && F.form && F.form.querySelector(`.com-fora [data-fora="${n}"]`);
+  if (!p || !el || !F.o.orcamento || F.baixo || F.form.hidden) return;
+  comFora[n] = null;
+  const caixa = el.parentElement;
+  el.remove();
+  if (caixa && !caixa.children.length) caixa.remove();
+  const alvo = p.linha && p.linha.isConnected && F.form.contains(p.linha) && comChaveNome(comLerLinha(p.linha).descricao) === comChaveNome(p.descricao) ? p.linha : null;
+  comPorItemCalculado(F, alvo, p);
 }
 /* Nome da empresa em maiúsculas com o X em destaque (igual à marca do menu). */
 function comMarca(nome) {
@@ -776,13 +1089,17 @@ function comVoltarTitulo() {
   if (comTituloAba !== null) document.title = comTituloAba;
   comTituloAba = null;
 }
-/* Quantidade e valor unitário do jeito que foram digitados (até 3 casas na quantidade; fração de centavo no
-   valor), para a conta de cada linha fechar no papel. */
-const comQtdTxt = q => nf(q, 3);
-const comPrecoTxt = v => {
-  const n = num(v);
-  return Math.abs(n * 100 - Math.round(n * 100)) > 1e-6 ? n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 4 }) : brl(n);
-};
+/* Quantidade e % do sinal com todas as casas que entram na conta (até 6 e 4: com 3 e 1, "0,333 × R$ 90,00 = R$ 30,00" e "Sinal (33,3%):
+   R$ 333,30" sobre R$ 1.000 não fechavam para quem conferia) e valor unitário sempre com 2 casas, arredondado ao centavo do mesmo jeito da
+   conta (totalOrcamento): um orçamento antigo guardado com o valor un. de mais casas aparece e soma já arredondado, em todos os lugares. */
+const comQtdTxt = q => nf(q, 6);
+const comPctTxt = v => nf(v, 4) + '%';
+const comPrecoTxt = v => brl(arredCentavo(v));
+/* Os centavos de um valor como a tela o mostra (o texto de brl): a linha do lucro das prévias sai das linhas mostradas acima dela e fecha com
+   elas ao centavo (total − custo − imposto), sem mudar a conta do custo nem a fórmula do preço. */
+const comCentTela = v => Math.round(numTexto(brl(v)) * 100);
+/* O nome como as listas o mostram, para comparar: sem acento, em minúsculas e com os espaços juntos ("Luminaria  lua" = "Luminária lua"). */
+const comChaveNome = s => cadNorm(s).replace(/\s+/g, ' ').trim();
 /* Tudo o que o documento do orçamento mostra, já formatado: o mesmo para o arquivo PDF e para a impressão. */
 function comDadosOrcamento(o) {
   const pf = S.perfil, empresa = pf.empresa || 'Nexos', cli = byId('clientes', o.clienteId), t = totalOrcamento(o);
@@ -794,12 +1111,10 @@ function comDadosOrcamento(o) {
     empresa, empresaLinhas: [documento, pf.telefone, pf.email, pf.cidade].map(x => String(x || '').trim()).filter(Boolean),
     logo: logoSegura(pf.logo),
     cliente: nome, contato, prazo: o.prazo || '', pagamento: o.pagamento || '',
-    itens: (o.itens || []).map(i => {
-      const q = num(i.qtd), pu = num(i.precoUnit);
-      return { descricao: comDescItem(i), qtd: comQtdTxt(q), unit: comPrecoTxt(pu), total: brl(q * pu) };
-    }),
+    // cada linha com o valor un. e o total da conta em centavos (a soma das linhas bate com o subtotal; a conta interna da peça nunca aparece)
+    itens: (o.itens || []).map((i, k) => ({ descricao: comDescItem(i), qtd: comQtdTxt(num(i.qtd)), unit: brl(t.linhas[k].unit), total: brl(t.linhas[k].total) })),
     subtotal: brl(t.subtotal), desconto: t.desconto > 0 ? brl(-t.desconto) : '', total: brl(t.total),
-    sinal: t.sinal > 0 ? { rotulo: `Sinal para iniciar (${pct(t.sinalPct)})`, valor: brl(t.sinal), restante: brl(t.restante) } : null,
+    sinal: t.sinal > 0 ? { rotulo: `Sinal para iniciar (${comPctTxt(t.sinalPct)})`, valor: brl(t.sinal), restante: brl(t.restante) } : null,
     obs: o.obs || '',
     rodape: [o.validade ? 'Orçamento válido até ' + dataBR(o.validade) : '', empresa, pf.telefone, pf.email].filter(Boolean).join(' · '),
     titulo: `Orçamento ${o.numero}${nome ? ' - ' + nome : ''} - ${empresa}`,
@@ -873,14 +1188,11 @@ function comTextoOrc(o) {
   const linhas = [`*Orçamento nº ${o.numero} — ${String(S.perfil.empresa || 'Nexos').toUpperCase()}*`];
   if (nome) linhas.push('Cliente: ' + nome);
   linhas.push('');
-  (o.itens || []).forEach(i => {
-    const q = num(i.qtd), pu = num(i.precoUnit);
-    linhas.push(`• ${comQtdTxt(q)}× ${comDescItem(i)} — ${comPrecoTxt(pu)} cada = ${brl(q * pu)}`);
-  });
+  (o.itens || []).forEach((i, k) => linhas.push(`• ${comQtdTxt(num(i.qtd))}× ${comDescItem(i)} — ${brl(t.linhas[k].unit)} cada = ${brl(t.linhas[k].total)}`));
   linhas.push('', 'Subtotal: ' + brl(t.subtotal));
   if (t.desconto > 0) linhas.push('Desconto: ' + brl(-t.desconto));
   linhas.push(`*Total: ${brl(t.total)}*`);
-  if (t.sinal > 0) linhas.push(`Sinal para iniciar (${pct(t.sinalPct)}): ${brl(t.sinal)}`, `Restante na entrega: ${brl(t.restante)}`);
+  if (t.sinal > 0) linhas.push(`Sinal para iniciar (${comPctTxt(t.sinalPct)}): ${brl(t.sinal)}`, `Restante na entrega: ${brl(t.restante)}`);
   if (o.prazo) linhas.push('Prazo de entrega: ' + o.prazo);
   if (o.pagamento) linhas.push('Pagamento: ' + o.pagamento);
   if (o.validade) linhas.push('Válido até ' + dataBR(o.validade) + '.');
@@ -944,14 +1256,28 @@ function comProduzirOrcamento(id) {
 }
 /* O orçamento já virou venda? (vale enquanto existir algum pedido ligado a ele) */
 const comOrcVendido = o => S.vendas.some(v => v.orcamentoId === o.id);
-/* Itens do orçamento prontos para virar pedido: o desconto é repartido entre os itens na proporção do valor
-   e quantidade quebrada (ex.: 1,5 hora de modelagem) vira 1 unidade com o valor cheio. */
+/* Itens do orçamento prontos para virar pedido, em centavos exatos: o total do pedido é o total do orçamento ao centavo. O total (já com o
+   desconto) é repartido entre os itens na proporção do valor de cada linha, e os centavos que sobram ficam com a linha de maior valor (no
+   empate, a que vem antes), como o frete das compras (repartirCentavos, em calc.js). Cada linha do pedido tem o valor un. em centavos: quando
+   os centavos de uma linha não dividem por igual pela quantidade, as unidades que ficam com 1 centavo a mais vão numa linha própria, e
+   nenhuma unidade fica a mais de 1 centavo das outras (2 × R$ 33,33 e 1 × R$ 33,34; 100 × R$ 4,50 − R$ 0,30 = 30 × R$ 4,49 e 70 × R$ 4,50,
+   e não 99 × R$ 4,49 e 1 × R$ 5,19, que a devolução daquela unidade abatia a mais). Quantidade quebrada (ex.: 1,5 hora de modelagem) vira
+   1 unidade com o valor cheio. custoUnit: a peça sob encomenda leva o
+   custo de uma peça guardado na conta dela; o item avulso sem conta vai com 0; o do catálogo vai sem (o pedido usa o custo do produto). */
 function comItensParaVenda(o) {
-  const t = totalOrcamento(o), fator = t.subtotal > 0 ? t.total / t.subtotal : 1;
-  return comItensOrc(o.itens).map(i => {
-    const inteiro = Number.isInteger(i.qtd) && i.qtd >= 1;
-    return { produtoId: i.produtoId, descricao: i.descricao, qtd: inteiro ? i.qtd : 1, precoUnit: (inteiro ? i.precoUnit : i.precoUnit * i.qtd) * fator };
+  const itens = comItensOrc(o.itens), t = totalOrcamento({ ...o, itens });
+  const valores = repartirCentavos(t.linhas.map(l => centavos(l.total)), centavos(t.total)), out = [];
+  itens.forEach((i, k) => {
+    const inteiro = Number.isInteger(i.qtd) && i.qtd >= 1, v = valores[k];
+    const custo = i.conta ? { custoUnit: i.conta.custo * (inteiro ? 1 : i.qtd) } : i.produtoId ? {} : { custoUnit: 0 };
+    const item = (qtd, cents) => out.push({ produtoId: i.produtoId, descricao: i.descricao, qtd, precoUnit: cents / 100, ...custo });
+    if (!inteiro) { item(1, v); return; }
+    const un = Math.floor(v / i.qtd), resto = v - un * i.qtd;           // 0 ≤ resto < qtd: "resto" unidades ficam com 1 centavo a mais
+    if (!resto) { item(i.qtd, un); return; }
+    item(i.qtd - resto, un);
+    item(resto, un + 1);
   });
+  return out;
 }
 /* Registra a venda de um orçamento aprovado: UM pedido com todos os itens, com o preço combinado, o cliente e o
    canal escolhido. As peças do catálogo saem do estoque de prontas. O restante (total − sinal) pode ficar a receber. */
@@ -966,8 +1292,8 @@ function comFaturarOrcamento(id) {
   const restante = Math.max(0, arred(t.total - sinalReal, 2)), temRestante = restante > 0;
   const canais = comPorNome(S.canais);
   const padrao = byId('canais', 'direta') || canais[0] || comSemCanal;
-  // itens do pedido: os avulsos (fora do catálogo) entram sem custo de peça
-  const itensPedido = itens.map(i => ({ produtoId: i.produtoId, produtoNome: i.descricao, qtd: i.qtd, precoUnit: i.precoUnit, custoUnit: i.produtoId ? undefined : 0 }));
+  // itens do pedido: a peça sob encomenda com o custo da conta dela; os avulsos sem conta entram sem custo de peça
+  const itensPedido = itens.map(i => ({ produtoId: i.produtoId, produtoNome: i.descricao, qtd: i.qtd, precoUnit: i.precoUnit, custoUnit: i.custoUnit }));
   // o que esta janela mostra: se o orçamento mudar em outro aparelho com ela aberta, a venda não sai com valores velhos
   const fotoOrc = x => JSON.stringify([comItensParaVenda(x), arred(totalOrcamento(x).total, 2), arred(comSinalEmContas(x), 2)]);
   const fotoAbertura = fotoOrc(o);
@@ -1010,11 +1336,11 @@ function comFaturarOrcamento(id) {
         ${comLinha('Custo das peças', comMenos(s.custo))}
         ${comLinha('Lucro', `${brl(s.lucro)} · ${pct(s.margem)}`, comSinal(s.lucro), true)}
         ${sinalReal > 0 ? comH4('Pagamento') + comLinha(`Sinal em Contas — ${situacaoSinal}`, brl(sinalReal)) + comLinha('Restante', brl(restante))
-          : t.sinal > 0 ? comH4('Pagamento') + comLinha(`Sinal combinado (${pct(t.sinalPct)}) — ${situacaoSinal}`, brl(t.sinal)) : ''}
+          : t.sinal > 0 ? comH4('Pagamento') + comLinha(`Sinal combinado (${comPctTxt(t.sinalPct)}) — ${situacaoSinal}`, brl(t.sinal)) : ''}
         ${temRestante && d.restante === 'receber' ? comLinha('Fica em Contas a receber', `${brl(restante)} · ${d.vencimento ? 'vence ' + esc(dataBR(d.vencimento)) : 'sem vencimento'}`, 'aviso') : ''}
         </div>${faltas.length ? comAviso(`Ainda não há peças prontas suficientes de: ${esc(faltas.map(f => f.p.nome).join(', '))}. Dá para registrar mesmo assim; o estoque fica negativo até a produção terminar.`) : ''}
         ${temRestante ? '' : '<p class="hint">O sinal cobre o total do pedido.</p>'}
-        <p class="hint">Vira um pedido em Vendas e estoque, ligado a este cliente. Itens que não são do catálogo entram sem custo de peça.</p>`;
+        <p class="hint">Vira um pedido em Vendas e estoque, ligado a este cliente. Itens avulsos sem conta entram sem custo de peça.</p>`;
     },
     save: d => {
       if (!d.data) { toast('Informe a data da venda.'); return false; }

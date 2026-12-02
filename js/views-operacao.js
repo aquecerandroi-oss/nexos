@@ -380,8 +380,8 @@ function opPainelMetas(rv) {
   return `<div class="panel"${opNaGrade}><h2>Metas do mês</h2>${corpo}</div>`;
 }
 /* ---------- Painel: Precisa de atenção, Contas e O que comprar, com o botão que resolve ----------
-   Os avisos são os de sempre (alertas(), em calc.js): os de ordem, manutenção, sugestão, estoque negativo e alíquota ficam em
-   Precisa de atenção (mais os orçamentos aprovados sem ordens); os de conta, em Contas; os de filamento e insumo (o alerta de
+   Os avisos são os de sempre (alertas(), em calc.js): os de ordem, manutenção, sugestão, estoque negativo, alíquota e valores do custo
+   ficam em Precisa de atenção (mais os orçamentos aprovados sem ordens); os de conta, em Contas; os de filamento e insumo (o alerta de
    estoque e o mínimo), em O que comprar (cadListaComprar, em views-cadastros.js), que conta também a fila inteira. Cada linha tem
    o botão que resolve: Feito, Na frente, Pronto, Criar ordem, Produzir, Pagar, Receber, Comprei e Repor (Feito, Produzir, Pagar,
    Receber, Comprei e Repor abrem as janelas de sempre); o resto abre a tela do aviso. No celular as listas ficam embaixo do bloco,
@@ -409,7 +409,7 @@ function opBlocoLista(id, titulo, itens, k, vazioTxt, direita = '') {
     : `<div class="op-certo">${opSvg('ok')}<span>${vazioTxt}</span></div>`}</section>`;
 }
 /* Ordem: o mais grave primeiro; no empate, a ordem destes tipos. */
-const opPeso = { 'manut-vencida': 0, atrasada: 0.1, negativo: 0.2, hoje: 1, orcamento: 1.1, estoura: 2, minimo: 4, 'manut-proxima': 5, aliquota: 6 };
+const opPeso = { 'manut-vencida': 0, atrasada: 0.1, negativo: 0.2, hoje: 1, orcamento: 1.1, estoura: 2, minimo: 4, 'manut-proxima': 5, aliquota: 6, custo: 7 };
 function opItensAtencao() {
   const fila = filaProducao(), primeira = (fila.find(x => x.o.status === 'fila') || { o: {} }).o.id, sug = new Map(sugestoesProducao().map(s => [s.p.id, s])), r = [];
   alertas().forEach(a => {
@@ -436,6 +436,8 @@ function opItensAtencao() {
       const p = byId('produtos', a.id);
       if (p) r.push({ k: a.k, tom: 'bad', titulo: esc(p.nome), sub: `estoque negativo (${nf(p.estoque)})`, link: a.pg });
     } else if (a.k === 'aliquota') r.push({ k: a.k, tom: '', titulo: 'Alíquota do Simples', sub: `confirme com o contador (hoje ${pct(S.config.imposto)})`, link: a.pg });
+    // os valores da Configuração que entram no custo de cada peça ainda não foram conferidos (Abrir leva ao quadro "Conferir os valores do custo")
+    else if (a.k === 'custo') r.push({ k: a.k, tom: '', titulo: 'Valores do custo', sub: custoDeExemplo() ? 'ainda são os de exemplo: confira na Configuração' : 'confira na Configuração', link: a.pg });
   });
   // orçamento aprovado que ainda não virou ordem (ninguém via): Produzir abre a pergunta de sempre
   if (typeof comStatusOrc === 'function') S.orcamentos.forEach(o => {

@@ -319,8 +319,10 @@
     [pdfCodificar('≈ → ≤ ≥ ✓ ★ ⅓'), pdfCodificar('200 μm ⌀ ☐ ↑↓ ▲')]);
   const recuadas = pdfQuebrar('Itens:\n   - primeiro\n\t- segundo', 'F1', 10, 300);
   ok('pdf: recuo das observações continua', recuadas.join('|') === 'Itens:|\xa0\xa0\xa0- primeiro|\xa0\xa0\xa0\xa0- segundo', recuadas);
+  // desde a versão 25 (centavos exatos no orçamento), o valor un. aparece sempre com 2 casas, arredondado ao centavo como a conta do total
+  // (a fração de centavo saiu de comPrecoTxt); a quantidade continua como foi digitada
   ok('pdf: quantidade e valor como digitados', comQtdTxt(0.335) === '0,335' && comPrecoTxt(99.9) === brl(99.9) &&
-    comPrecoTxt(0.335) === (0.335).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 4 }), [comQtdTxt(0.335), comPrecoTxt(0.335)]);
+    comPrecoTxt(0.335) === brl(0.34) && comPrecoTxt(1.005) === brl(1.01), [comQtdTxt(0.335), comPrecoTxt(0.335), comPrecoTxt(1.005)]);
   ok('pdf: a logo fica pronta uma vez só', pdfPrepararLogo('') === pdfPrepararLogo(''), 0);
   // item maior que uma página: continua nas seguintes (nada some) e a tabela não fica sozinha no fim da página 1
   const itemGigante = 'COMECO-DO-ITEM ' + Array.from({ length: 160 }, (_, i) => 'Etapa ' + (i + 1) + ': modelagem, impressão e acabamento.').join(' ') + ' FIM-DO-ITEM';
@@ -1150,9 +1152,10 @@
     ok('falha avulsa: nenhum filamento vem marcado (a pessoa escolhe)', ($('#modal h3') || {}).textContent === 'Registrar falha' && !!s && s.value === '' && s.options[0].textContent === '— escolha o filamento —', s && s.value);
   });
   // Painel: um aviso de cada tipo de hoje (os de ordem, manutenção, material, produto, conta e alíquota) e um orçamento aprovado
+  // (os valores do custo já conferidos: o aviso de conferir, da versão 25, tem a verificação dele na seção 39)
   for (let i = 0; i < 40 && temPendencias(); i++) await pausa(100);
   localStorage.removeItem(DEMO_KEY); await carregarTudo();
-  Object.assign(S.config, { impostoConfirmado: false, alertaEstoque: 200 }); saveMeta('config');
+  Object.assign(S.config, { impostoConfirmado: false, alertaEstoque: 200, custoConferido: true }); saveMeta('config');
   put('filamentos', { id: 'p2-f1', nome: 'PLA Pouco', tipo: 'PLA', cor: '#aa0000', precoKg: 100, estoqueG: 150 });
   put('filamentos', { id: 'p2-f2', nome: 'PLA Zero', tipo: 'PLA', cor: '#00aa00', precoKg: 100, estoqueG: 0 });
   put('filamentos', { id: 'p2-f3', nome: 'PLA Muito', tipo: 'PLA', cor: '#0000aa', precoKg: 100, estoqueG: 5000 });
@@ -4555,6 +4558,1068 @@
   });
 
   window.confirm = confirmarDeVerdade;
+  await carregarTudo();
+
+  // 39. versão 25: orçamento com peça sob encomenda calculada, centavos exatos e conferência dos valores do custo. Centavos: o
+  // arredondamento exato (centavos, arredCentavo), o total do orçamento feito em centavos inteiros (totalOrcamento, também em 300
+  // orçamentos sorteados contra a mesma conta em números inteiros), o PDF, a impressão e o texto do WhatsApp batendo os totais, a venda
+  // com o desconto repartido em centavos exatos (comItensParaVenda: os centavos que sobram na linha de maior valor e uma unidade numa linha
+  // própria; em 300 sorteados, o total do pedido é o do orçamento) e o preço sugerido do produto e da peça arredondado ao centavo de forma
+  // exata (onde toFixed erra). A peça sob encomenda: a conta guardada no item (contaDoItem), a prévia do orçamento (custo, tempo e
+  // filamento; o aviso de avulso só para o item sem conta), a venda com o custo da conta, a conta perdida (aba da versão 24) que vira item
+  // avulso, a calculadora por cima do orçamento (Cancelar, Usar, Mudar a conta, Cadastrar também como produto sem dobrar) e o orçamento
+  // salvo que grava só o que mudou. A conferência dos valores do custo: o aviso em Precisa de atenção e no Painel, a linha discreta nas três
+  // prévias, o quadro da Configuração (contas pequenas, botões e a caixa) e o salvar que grava só o que mudou.
+  const confirma39 = window.confirm;
+  window.confirm = () => true;
+  const norm39 = s => String(s ?? '').replace(/\s+/g, ' ');
+  const reais39 = t => numTexto(String(t ?? '').replace(/\*/g, ''));
+  const cents39 = t => Math.round(reais39(t) * 100);
+  const digita39 = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); return el; };
+  const campo39 = (form, k) => campoDoForm(form, k);
+  const naLinha39 = (row, k) => (row && row.querySelector(`[data-col="${k}"]`)) || { value: null };
+  const linhas39 = form => $$('[data-rows="itens"] .row', form);
+  const pecaNaCalc39 = (form, filId, g, horas) => {
+    const pr = form.querySelector('[data-rows="materiais"] .row');
+    naLinha39(pr, 'filamentoId').value = filId;
+    digita39(naLinha39(pr, 'pesoG'), g);
+    if (horas !== undefined) digita39(campo39(form, 'horas'), horas);
+  };
+  let semente39 = 25;
+  const sorte39 = () => { semente39 = (semente39 * 1103515245 + 12345) % 2147483648; return semente39 / 2147483648; };
+  const entre39 = (a, b) => a + Math.floor(sorte39() * (b - a + 1));
+  const FABRICA39 = { kwh: 0.95, potencia: 150, valorImpressora: 2500, vidaUtil: 5000, manutencaoHora: 0.3, maoObraHora: 20, custosFixos: 0, horasMes: 200 };
+  const direta39 = copia(byId('canais', 'direta')) || null;
+  await pausa(300); fechar35(); limparAvisos();
+  Object.assign(S.config, FABRICA39, { falha: 5, falhaAuto: false, imposto: 6, margem: 40, custoConferido: false, impressoras: 1 });
+  saveMeta('config');
+  put('canais', { id: 'direta', nome: 'Instagram / WhatsApp', pct: 0, fixa: 0, frete: 0 });
+  put('filamentos', { id: 'v25-fil', nome: 'PLA 25', tipo: 'PLA', cor: '#cc2222', precoKg: 100, estoqueG: 5000 });
+  put('produtos', { id: 'v25-prod', nome: 'Vaso 25', materiais: [{ filamentoId: 'v25-fil', pesoG: 50 }], horas: 1, estoque: 10, precos: { direta: 40 } });
+  await pausa(150); await assenta35();
+
+  await tenta(['Centavos: o arredondamento ao centavo é exato (1,005 → 1,01; 2,675 → 2,68; 51,665 → 51,67; −1,005 → −1,01), onde toFixed(2) erra'], async () => {
+    const casos = [[1.005, 101], [2.675, 268], [51.665, 5167], [-1.005, -101], [0.285, 29], [1.345, 135], [10.005, 1001], [0.1 + 0.2, 30], [1234.565, 123457], [99.994999, 9999], [0, 0]];
+    const errados = casos.map(([v, c]) => [v, centavos(v), c]).filter(x => x[1] !== x[2]);
+    ok('Centavos: o arredondamento ao centavo é exato (1,005 → 1,01; 2,675 → 2,68; 51,665 → 51,67; −1,005 → −1,01), onde toFixed(2) erra',
+      !errados.length && arredCentavo(1.005) === 1.01 && arredCentavo(2.675) === 2.68 && (1.005).toFixed(2) === '1.00' && (2.675).toFixed(2) === '2.67', errados);
+  });
+
+  await tenta(['Centavos: o total do orçamento é feito em centavos inteiros (valor un. com 2 casas, linha = quantidade × valor un. arredondada, subtotal = soma das linhas, desconto com 2 casas, sinal arredondado, restante = total − sinal)',
+    'Centavos: em 300 orçamentos sorteados (quantidade quebrada, valor un. com mais casas, desconto e sinal), a conta é a mesma feita em números inteiros: a soma das linhas bate com o subtotal, subtotal − desconto = total e sinal + restante = total'], async () => {
+    const t = totalOrcamento({ itens: [{ qtd: 1, precoUnit: 33.33 }, { qtd: 1, precoUnit: 33.333 }, { qtd: 1.5, precoUnit: 33.33 }], desconto: 10.005, sinalPct: 33.33 });
+    // 33,33 + 33,33 (33,333 vale 33,33) + 1,5 × 33,33 = 49,995 → 50,00: subtotal 116,66; desconto 10,01; total 106,65; sinal 35,55 (35,546…); restante 71,10
+    ok('Centavos: o total do orçamento é feito em centavos inteiros (valor un. com 2 casas, linha = quantidade × valor un. arredondada, subtotal = soma das linhas, desconto com 2 casas, sinal arredondado, restante = total − sinal)',
+      iguais(t.linhas, [{ unit: 33.33, total: 33.33 }, { unit: 33.33, total: 33.33 }, { unit: 33.33, total: 50 }]) && t.subtotal === 116.66 && t.desconto === 10.01 &&
+      t.total === 106.65 && t.sinal === 35.55 && t.restante === 71.1 && totalOrcamento({ itens: [{ qtd: 1, precoUnit: 10 }], desconto: 50 }).total === 0, t);
+    const c = v => Math.round(v * 100), errados = [];
+    for (let n = 0; n < 300; n++) {
+      // P: o valor un. em décimos de milésimo de real (até 4 casas); qMil: a quantidade em milésimos (inteira em 40% dos itens)
+      const itens = Array.from({ length: entre39(1, 5) }, () => { const qMil = sorte39() < 0.4 ? entre39(1, 12) * 1000 : entre39(1, 20000), P = entre39(1, 60000000); return { qMil, P, qtd: qMil / 1000, precoUnit: P / 10000 }; });
+      const D3 = sorte39() < 0.3 ? 0 : entre39(0, 3000000), S100 = sorte39() < 0.3 ? 0 : entre39(0, 10000);
+      const t = totalOrcamento({ itens, desconto: D3 / 1000, sinalPct: S100 / 100 });
+      // a mesma conta em números inteiros (meio centavo para cima): o valor un., cada linha, o desconto e o sinal
+      const ls = itens.map(i => { const u = Math.floor((i.P + 50) / 100); return { u, t: Math.floor((i.qMil * u + 500) / 1000) }; });
+      // o desconto vale no máximo o subtotal (correção da revisão: subtotal − desconto = total também com o desconto maior que o subtotal)
+      const sub = ls.reduce((s, l) => s + l.t, 0), desc = Math.min(Math.floor((D3 + 5) / 10), sub), tot = Math.max(0, sub - desc), sinal = Math.floor((tot * S100 + 5000) / 10000);
+      const certo = ls.every((l, k) => c(t.linhas[k].unit) === l.u && c(t.linhas[k].total) === l.t) && c(t.subtotal) === sub && c(t.desconto) === desc && c(t.total) === tot &&
+        c(t.sinal) === sinal && c(t.restante) === tot - sinal && [t.subtotal, t.desconto, t.total, t.sinal, t.restante, ...t.linhas.flatMap(l => [l.unit, l.total])].every(v => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6);
+      if (!certo) errados.push({ itens: itens.map(i => [i.qtd, i.precoUnit]), desconto: D3 / 1000, sinalPct: S100 / 100, t, esperado: { ls, sub, desc, tot, sinal } });
+    }
+    ok('Centavos: em 300 orçamentos sorteados (quantidade quebrada, valor un. com mais casas, desconto e sinal), a conta é a mesma feita em números inteiros: a soma das linhas bate com o subtotal, subtotal − desconto = total e sinal + restante = total', !errados.length, errados.slice(0, 2));
+  });
+
+  await tenta(['Centavos: no PDF e na impressão do orçamento, a soma das linhas bate com o subtotal, subtotal − desconto = total e sinal + restante = total, e o valor un. aparece com 2 casas (o antigo de mais casas já arredondado)',
+    'Centavos: o arquivo PDF mostra os valores certos (1,5 × R$ 33,33 = R$ 50,00 nas duas linhas, o valor un. antigo em R$ 10,33, subtotal R$ 210,32, total R$ 210,31, sinal R$ 70,10 e restante R$ 140,21)',
+    'Centavos: no texto do WhatsApp, a soma das linhas bate com o subtotal, subtotal − desconto = total e sinal + restante = total, com o valor un. em 2 casas'], async () => {
+    // três itens de R$ 33,33, duas quantidades quebradas (1,5 × 33,33 = 49,995) e um item antigo guardado com o valor un. de 4 casas
+    const o = put('orcamentos', { id: 'v25-orc-doc', numero: 9925, data: hoje(), validade: addDias(hoje(), 7), clienteNome: 'Elis', prazo: '', pagamento: 'Pix', status: 'aberto', desconto: 0.005, sinalPct: 33.33, obs: '',
+      itens: [{ produtoId: '', descricao: 'Peça A', qtd: 1, precoUnit: 33.33 }, { produtoId: '', descricao: 'Peça B', qtd: 1, precoUnit: 33.33 }, { produtoId: '', descricao: 'Peça C', qtd: 1, precoUnit: 33.33 },
+        { produtoId: '', descricao: 'Modelagem', qtd: 1.5, precoUnit: 33.33 }, { produtoId: '', descricao: 'Ajuste', qtd: 1.5, precoUnit: 33.33 }, { produtoId: '', descricao: 'Item antigo', qtd: 1, precoUnit: 10.3333 }] });
+    const d = comDadosOrcamento(o);
+    const doc = { linhas: d.itens.reduce((s, i) => s + cents39(i.total), 0), sub: cents39(d.subtotal), desc: -cents39(d.desconto || 'R$ 0,00'), tot: cents39(d.total),
+      sinal: cents39(d.sinal && d.sinal.valor), resto: cents39(d.sinal && d.sinal.restante), casas: d.itens.every(i => /^R\$\s\d{1,3}(\.\d{3})*,\d{2}$/.test(i.unit)) };
+    const box = document.createElement('div');
+    box.innerHTML = comOrcamentoHTML(d);
+    const imp = { linhas: $$('tbody tr', box).reduce((s, tr) => s + cents39(tr.children[3].textContent), 0), unidades: $$('tbody tr', box).map(tr => tr.children[2].textContent),
+      totais: $$('.doc-total > div', box).map(x => cents39(x.lastElementChild.textContent)) };
+    // 99,99 + 50,00 + 50,00 + 10,33 = 210,32; desconto 0,01; total 210,31; sinal 70,10 (210,31 × 33,33% = 70,096…); restante 140,21
+    ok('Centavos: no PDF e na impressão do orçamento, a soma das linhas bate com o subtotal, subtotal − desconto = total e sinal + restante = total, e o valor un. aparece com 2 casas (o antigo de mais casas já arredondado)',
+      doc.linhas === doc.sub && doc.sub - doc.desc === doc.tot && doc.sinal + doc.resto === doc.tot && doc.casas && doc.tot === 21031 && doc.sinal === 7010 && d.itens[5].unit === brl(10.33) &&
+      d.itens[3].total === brl(50) && imp.linhas === imp.totais[0] && imp.totais[0] + imp.totais[1] === imp.totais[2] && imp.totais[1] === -doc.desc && imp.totais[3] + imp.totais[4] === imp.totais[2] && iguais(imp.unidades, d.itens.map(i => i.unit)),
+      { doc, imp, itens: d.itens });
+    const pdf = Array.from(pdfOrcamento(d, null), b => String.fromCharCode(b)).join('');
+    const noPdf = v => pdf.split('(' + pdfEscapar(pdfCodificar(v)) + ') Tj').length - 1;
+    const quer = [[brl(50), 2], [brl(10.33), 2], [brl(210.32), 1], [brl(210.31), 1], [brl(70.1), 1], [brl(140.21), 1]], faltam = quer.filter(([v, n]) => noPdf(v) < n);
+    ok('Centavos: o arquivo PDF mostra os valores certos (1,5 × R$ 33,33 = R$ 50,00 nas duas linhas, o valor un. antigo em R$ 10,33, subtotal R$ 210,32, total R$ 210,31, sinal R$ 70,10 e restante R$ 140,21)',
+      !faltam.length && !pdf.includes(pdfCodificar('10,3333')) && pdf.startsWith('%PDF-1.4'), faltam);
+    const txt = comTextoOrc(o).split('\n'), so = l => l.replace(/\*/g, '');
+    const val = rot => { const l = txt.find(x => so(x).startsWith(rot)); return l ? cents39(so(l).split(': ').pop()) : NaN; };
+    const itensW = txt.filter(l => l.startsWith('• '));
+    const w = { linhas: itensW.reduce((s, l) => s + cents39(l.split(' = ').pop()), 0), sub: val('Subtotal'), desc: -val('Desconto'), tot: val('Total'), sinal: val('Sinal para iniciar'), resto: val('Restante na entrega'),
+      casas: itensW.every(l => / — R\$\s\d{1,3}(\.\d{3})*,\d{2} cada = /.test(l)) };
+    ok('Centavos: no texto do WhatsApp, a soma das linhas bate com o subtotal, subtotal − desconto = total e sinal + restante = total, com o valor un. em 2 casas',
+      itensW.length === 6 && w.linhas === w.sub && w.sub - w.desc === w.tot && w.sinal + w.resto === w.tot && w.casas && w.tot === 21031, { w, txt });
+    rm('orcamentos', 'v25-orc-doc');
+  });
+
+  await tenta(['Venda do orçamento: o desconto é repartido em centavos exatos (os centavos que sobram na linha de maior valor, desempate pela ordem; nenhuma fração de centavo no valor un.)',
+    'Venda do orçamento: a linha cujos centavos não dividem pela quantidade ganha uma unidade numa linha própria (3 × R$ 33,34 − R$ 0,02 = 2 × R$ 33,33 e 1 × R$ 33,34); quantidade quebrada vira 1 unidade com o valor cheio',
+    'Venda do orçamento: em 300 orçamentos sorteados, o total do pedido é o total do orçamento ao centavo, com cada valor un. em centavos e quantidades inteiras'], async () => {
+    const pares = l => l.map(i => [i.descricao, i.qtd, i.precoUnit]);
+    const sobra = comItensParaVenda({ itens: [{ descricao: 'A', qtd: 1, precoUnit: 10 }, { descricao: 'B', qtd: 1, precoUnit: 10 }, { descricao: 'C', qtd: 1, precoUnit: 10.01 }], desconto: 0.02 });
+    const empate = comItensParaVenda({ itens: [{ descricao: 'A', qtd: 1, precoUnit: 0.02 }, { descricao: 'B', qtd: 1, precoUnit: 0.02 }, { descricao: 'C', qtd: 1, precoUnit: 0.02 }], desconto: 0.02 });
+    ok('Venda do orçamento: o desconto é repartido em centavos exatos (os centavos que sobram na linha de maior valor, desempate pela ordem; nenhuma fração de centavo no valor un.)',
+      iguais(pares(sobra), [['A', 1, 9.99], ['B', 1, 9.99], ['C', 1, 10.01]]) && iguais(pares(empate), [['A', 1, 0.02], ['B', 1, 0.01], ['C', 1, 0.01]]) &&
+      iguais(repartirCentavos([100, 300, 200], 599), [100, 299, 200]) && iguais(repartirCentavos([2, 2, 2], 4), [2, 1, 1]), { sobra: pares(sobra), empate: pares(empate) });
+    const kit = comItensParaVenda({ itens: [{ descricao: 'Kit', qtd: 3, precoUnit: 33.34 }], desconto: 0.02 });
+    const quebrada = comItensParaVenda({ itens: [{ descricao: 'Modelagem', qtd: 1.5, precoUnit: 33.33 }, { descricao: 'Peças', qtd: 2, precoUnit: 10 }], desconto: 0 });
+    ok('Venda do orçamento: a linha cujos centavos não dividem pela quantidade ganha uma unidade numa linha própria (3 × R$ 33,34 − R$ 0,02 = 2 × R$ 33,33 e 1 × R$ 33,34); quantidade quebrada vira 1 unidade com o valor cheio',
+      iguais(pares(kit), [['Kit', 2, 33.33], ['Kit', 1, 33.34]]) && iguais(pares(quebrada), [['Modelagem', 1, 50], ['Peças', 2, 10]]), { kit: pares(kit), quebrada: pares(quebrada) });
+    const errados = [];
+    for (let n = 0; n < 300; n++) {
+      const itens = Array.from({ length: entre39(1, 5) }, (_, k) => ({ descricao: 'Item ' + k, qtd: sorte39() < 0.6 ? entre39(1, 12) : entre39(1, 20000) / 1000, precoUnit: entre39(1, 60000000) / 10000 }));
+      const o = { itens, desconto: sorte39() < 0.3 ? 0 : entre39(0, 3000000) / 1000, sinalPct: 0 };
+      const pedido = comItensParaVenda(o), alvo = centavos(totalOrcamento({ ...o, itens: comItensOrc(itens) }).total);
+      const soma = pedido.reduce((s, i) => s + i.qtd * Math.round(i.precoUnit * 100), 0);
+      const certo = soma === alvo && pedido.every(i => Number.isInteger(i.qtd) && i.qtd >= 1 && Math.abs(i.precoUnit * 100 - Math.round(i.precoUnit * 100)) < 1e-6) && pedido.length <= 2 * itens.length;
+      if (!certo) errados.push({ o, pedido: pares(pedido), soma, alvo });
+    }
+    ok('Venda do orçamento: em 300 orçamentos sorteados, o total do pedido é o total do orçamento ao centavo, com cada valor un. em centavos e quantidades inteiras', !errados.length, errados.slice(0, 2));
+  });
+
+  await tenta(['Preço sugerido exato: o Usar do cadastro de produto põe o preço arredondado ao centavo de forma exata (R$ 10,005 → R$ 10,01, onde toFixed dá 10,00)',
+    'Preço sugerido exato: a calculadora da peça sob encomenda começa com o mesmo preço exato (R$ 10,01)'], async () => {
+    // custo 5,4027 (10 g a R$ 100/kg + 5% de falhas + R$ 4,3527 de outros custos), venda direta sem taxa, imposto 6% e margem 40%: 5,4027 ÷ 0,54 = 10,005
+    const peca = { materiais: [{ filamentoId: 'v25-fil', pesoG: 10 }], horas: 0, maoObra: [], insumos: [], extras: 4.3527 };
+    const html = cadPreviaProduto(peca, []), c = custoProduto(peca), x = precoNoCanal(peca, byId('canais', 'direta'), null, c.custo);
+    const m = html.match(/data-campo="preco_direta" data-valor="([^"]+)"/);
+    ok('Preço sugerido exato: o Usar do cadastro de produto põe o preço arredondado ao centavo de forma exata (R$ 10,005 → R$ 10,01, onde toFixed dá 10,00)',
+      x.sugerido.toFixed(2) === '10.00' && !!m && m[1] === '10.01' && precoVendaDireta(peca, c.custo).sugeridoCentavo === 10.01 && html.includes(brl(10.01)), { sugerido: x.sugerido, valor: m && m[1] });
+    comEditarOrcamento(); await pausa(200);
+    comCalcularPeca(); await pausa(150);
+    const f = FORM.form;
+    digita39(campo39(f, 'nome'), 'Teste do centavo');
+    pecaNaCalc39(f, 'v25-fil', '10');
+    digita39(campo39(f, 'extras'), '4,3527');
+    const del = f.querySelector('[data-rows="maoObra"] [data-del-row]'); if (del) del.click();
+    await pausa(50);
+    const preco = campo39(f, 'precoUnit').value;
+    fechar35();
+    ok('Preço sugerido exato: a calculadora da peça sob encomenda começa com o mesmo preço exato (R$ 10,01)', preco === '10,01', preco);
+  });
+
+  const conta39 = { materiais: [{ filamentoId: 'v25-fil', pesoG: 200 }], horas: 2.5, maoObra: [{ etapa: 'Lixar', pessoaId: '', minutos: 20 }], insumos: [], extras: 1.5, custo: 30.123456, em: hoje() };
+  await tenta(['Peça calculada: a conta guardada no item é limpa e conferida (contaDoItem: aceita o texto da coluna escondida; conta torta ou sem filamento não vale)',
+    'Peça calculada: os itens do orçamento levam a conta da peça calculada e o valor un. com 2 casas; item sem conta (ou com conta torta) é avulso comum',
+    'Peça calculada: a prévia do orçamento soma a peça calculada no custo estimado, no tempo de impressão e no filamento; o aviso de avulso fica só para o item sem conta',
+    'Peça calculada: a venda do orçamento leva a peça calculada com o custo da conta (o avulso com 0 e o do catálogo com o custo do produto), e o lucro do pedido fica certo',
+    'Peça calculada: o item que perdeu a conta (salvo por uma aba da versão 24) vira item avulso comum, sem erro (sem Mudar a conta, com o aviso de avulso e custo 0 na venda)'], async () => {
+    const limpa = contaDoItem(conta39), deTexto = contaDoItem(JSON.stringify(conta39));
+    ok('Peça calculada: a conta guardada no item é limpa e conferida (contaDoItem: aceita o texto da coluna escondida; conta torta ou sem filamento não vale)',
+      !!limpa && limpa.custo === 30.123456 && iguais(limpa, deTexto) && iguais(contaDoItem(limpa), limpa) && iguais(limpa.maoObra, [{ etapa: 'Lixar', pessoaId: '', minutos: 20 }]) &&
+      contaDoItem('') === null && contaDoItem('{lixo') === null && contaDoItem({ materiais: [], custo: 3 }) === null && contaDoItem([1]) === null && contaDoItem(null) === null &&
+      contaDoItem({ materiais: [{ filamentoId: '<b>', pesoG: 5 }] }) === null && contaDoItem({ materiais: 'x' }) === null, { limpa, deTexto });
+    const its = comItensOrc([{ produtoId: '', descricao: 'Peça calculada', qtd: 2, precoUnit: 51.666, conta: JSON.stringify(conta39) },
+      { produtoId: '', descricao: 'Avulso', qtd: 1, precoUnit: 10, conta: '' }, { produtoId: '', descricao: 'Torto', qtd: 1, precoUnit: 5, conta: '{"materiais":3}' }]);
+    ok('Peça calculada: os itens do orçamento levam a conta da peça calculada e o valor un. com 2 casas; item sem conta (ou com conta torta) é avulso comum',
+      its.length === 3 && iguais(its[0].conta, limpa) && its[0].precoUnit === 51.67 && !('conta' in its[1]) && !('conta' in its[2]), its);
+    const oCalc = put('orcamentos', { id: 'v25-orc-calc', numero: 9926, data: hoje(), validade: addDias(hoje(), 7), clienteNome: 'Mateus', status: 'aprovado', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false,
+      itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 2, precoUnit: 40 }, { produtoId: '', descricao: 'Troféu', qtd: 3, precoUnit: 60, conta: limpa }, { produtoId: '', descricao: 'Frete', qtd: 1, precoUnit: 15 }] });
+    await pausa(150);
+    const previa = async id => { comEditarOrcamento(id); await pausa(200); const p = norm39($('#modal #preview').textContent), extras = $$('#modal .row-extra').length; fechar35(); return { p, extras }; };
+    const p1 = await previa(oCalc.id), cp = custoProduto(byId('produtos', 'v25-prod'));
+    put('orcamentos', { id: 'v25-orc-calc2', numero: 9927, data: hoje(), validade: addDias(hoje(), 7), clienteNome: 'Mateus', status: 'aberto', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false,
+      itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 2, precoUnit: 40 }, { produtoId: '', descricao: 'Troféu', qtd: 3, precoUnit: 60, conta: limpa }] });
+    await pausa(100);
+    const p2 = await previa('v25-orc-calc2');
+    const avulso = 'Itens avulsos entram no total, mas não têm custo calculado.';
+    ok('Peça calculada: a prévia do orçamento soma a peça calculada no custo estimado, no tempo de impressão e no filamento; o aviso de avulso fica só para o item sem conta',
+      p1.p.includes(norm39('Custo estimado' + brl(cp.custo * 2 + limpa.custo * 3))) && p1.p.includes(norm39('Tempo total de impressão' + horasFmt(cp.horas * 2 + 2.5 * 3))) &&
+      p1.p.includes(norm39('Filamento necessário' + gramas(cp.pesoG * 2 + 200 * 3))) && p1.p.includes(avulso) && p1.extras === 1 && !p2.p.includes(avulso) &&
+      p2.p.includes(norm39('Custo estimado' + brl(cp.custo * 2 + limpa.custo * 3))), { p1, p2 });
+    const pv = comItensParaVenda(byId('orcamentos', oCalc.id));
+    comFaturarOrcamento(oCalc.id); await pausa(200);
+    $('#modal form').requestSubmit(); await pausa(300); await assenta35();
+    const v = S.vendas.find(x => x.orcamentoId === oCalc.id), it = n => v && v.itens.find(i => i.produtoNome === n);
+    const lucroCerto = v && perto(v.lucro, v.bruto - (cp.custo * 2 + limpa.custo * 3) - v.taxa - v.frete - v.imposto, 0.0001);
+    ok('Peça calculada: a venda do orçamento leva a peça calculada com o custo da conta (o avulso com 0 e o do catálogo com o custo do produto), e o lucro do pedido fica certo',
+      pv.find(i => i.descricao === 'Troféu').custoUnit === limpa.custo && pv.find(i => i.descricao === 'Frete').custoUnit === 0 && !('custoUnit' in pv.find(i => i.descricao === 'Vaso 25')) &&
+      !!v && it('Troféu').custoUnit === limpa.custo && perto(it('Troféu').custo, limpa.custo * 3, 0.0001) && it('Frete').custoUnit === 0 && perto(it('Vaso 25').custoUnit, cp.custo, 0.0001) &&
+      lucroCerto && arredCentavo(v.bruto) === totalOrcamento(byId('orcamentos', oCalc.id)).total, { pv, v });
+    // a aba da versão 24 regravou os itens com o comItensOrc dela, que descarta a conta: o Troféu vira um item avulso comum
+    put('orcamentos', { id: 'v25-orc-v24', numero: 9928, data: hoje(), validade: addDias(hoje(), 7), clienteNome: 'Mateus', status: 'aberto', desconto: 0, sinalPct: 0, obs: '', ordensGeradas: false,
+      itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 2, precoUnit: 40 }, { produtoId: '', descricao: 'Troféu', qtd: 3, precoUnit: 60 }] });
+    await pausa(100);
+    const p3 = await previa('v25-orc-v24'), pv3 = comItensParaVenda(byId('orcamentos', 'v25-orc-v24'));
+    ok('Peça calculada: o item que perdeu a conta (salvo por uma aba da versão 24) vira item avulso comum, sem erro (sem Mudar a conta, com o aviso de avulso e custo 0 na venda)',
+      p3.extras === 0 && p3.p.includes(avulso) && p3.p.includes(norm39('Custo estimado' + brl(cp.custo * 2))) && pv3.find(i => i.descricao === 'Troféu').custoUnit === 0 && !comItensOrc(byId('orcamentos', 'v25-orc-v24').itens)[1].conta, { p3, pv3 });
+    rm('orcamentos', 'v25-orc-calc2'); rm('orcamentos', 'v25-orc-v24'); await pausa(100); await assenta35();
+  });
+
+  await tenta(['Calculadora: abre por cima do orçamento novo (que fica inteiro, escondido) com os campos do custo do produto e o leitor do arquivo do fatiador',
+    'Calculadora: o custo de uma peça é o custoProduto e o valor por peça começa no preço sugerido da venda direta (centavos exatos); o imposto, o lucro e o total da quantidade acompanham o valor digitado, que fica até "Usar" o sugerido',
+    'Calculadora: Cancelar volta ao orçamento sem mudar nada',
+    'Calculadora: Usar no orçamento volta com tudo o que estava digitado e o item novo preenchido (descrição, quantidade, valor un. e a conta guardada na linha)',
+    'Calculadora: Mudar a conta reabre com a conta do item e recalcula a mesma linha',
+    'Calculadora: Cadastrar também como produto cria o produto uma vez só (salvar duas vezes seguidas, reabrir e usar de novo), com o valor da venda direta, e o item passa a apontar para ele',
+    'Calculadora: o orçamento salvo guarda a conta nos itens calculados e tudo o que foi digitado'], async () => {
+    fechar35(); limparAvisos();
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form, direta = byId('canais', 'direta');
+    digita39(campo39(fo, 'clienteNome'), 'Elis Festas');
+    digita39(campo39(fo, 'prazo'), '10 dias');
+    digita39(campo39(fo, 'desconto'), '5');
+    digita39(campo39(fo, 'sinalPct'), '30');
+    digita39(campo39(fo, 'obs'), 'Entregar embrulhado');
+    digita39(campo39(fo, 'status'), 'aprovado');
+    const r0 = linhas39(fo)[0];
+    naLinha39(r0, 'descricao').value = 'Embalagem presente';
+    digita39(naLinha39(r0, 'precoUnit'), '7,50');
+    const antes = valoresDoForm(fo);
+    comCalcularPeca(); await pausa(150);
+    const fc0 = FORM.form;
+    const abriu = { baixo: FORM.baixo && FORM.baixo.form === fo, escondido: fo.hidden, visivel: !fc0.hidden, titulo: ($('h3', fc0) || {}).textContent, forms: $$('#modal form').length,
+      campos: ['nome', 'qtd', 'horas', 'extras', 'precoUnit', 'cadastrar'].filter(k => !campo39(fc0, k)), linhas: ['materiais', 'maoObra'].filter(k => !fc0.querySelector(`[data-rows="${k}"]`)),
+      fatiador: !!fc0.querySelector('#cadFatiadoArq'), botao: $('button[type=submit]', fc0).textContent };
+    ok('Calculadora: abre por cima do orçamento novo (que fica inteiro, escondido) com os campos do custo do produto e o leitor do arquivo do fatiador',
+      abriu.baixo && abriu.escondido && abriu.visivel && abriu.titulo === 'Calcular peça sob encomenda' && abriu.forms === 2 && !abriu.campos.length && !abriu.linhas.length && abriu.fatiador && abriu.botao === 'Usar no orçamento', abriu);
+    digita39(campo39(fc0, 'nome'), 'Rascunho');
+    fecharForm(); await pausa(100);
+    const cancelou = { form: !!FORM && FORM.form === fo, visivel: !fo.hidden, forms: $$('#modal form').length, mudou: Object.keys(antes).filter(k => !iguais(antes[k], valoresDoForm(fo)[k])) };
+    ok('Calculadora: Cancelar volta ao orçamento sem mudar nada', cancelou.form && cancelou.visivel && cancelou.forms === 1 && !cancelou.mudou.length, cancelou);
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Troféu do time');
+    digita39(campo39(fc, 'qtd'), '4');
+    pecaNaCalc39(fc, 'v25-fil', '200', '2h30');
+    await pausa(50);
+    const mo = [{ etapa: 'Preparo e embalagem', pessoaId: '', minutos: 10 }];
+    const peca = { materiais: [{ filamentoId: 'v25-fil', pesoG: 200 }], horas: 2.5, maoObra: mo, insumos: [], extras: 0 }, custo = custoProduto(peca).custo;
+    const sug = arredCentavo(precoNoCanal(peca, direta, null, custo).sugerido), preco = campo39(fc, 'precoUnit');
+    const seguiu = preco.value === paraCampo(sug), prev1 = norm39($('#preview', fc).textContent);
+    digita39(preco, '80');
+    const x80 = precoNoCanal(peca, direta, 80, custo), prev2 = norm39($('#preview', fc).textContent);
+    pecaNaCalc39(fc, 'v25-fil', '210');
+    const ficou80 = preco.value === '80';
+    comCalcUsarSugerido();
+    const peca2 = { ...peca, materiais: [{ filamentoId: 'v25-fil', pesoG: 210 }] }, custo2 = custoProduto(peca2).custo, sug2 = arredCentavo(precoNoCanal(peca2, direta, null, custo2).sugerido);
+    const voltou = preco.value === paraCampo(sug2);
+    ok('Calculadora: o custo de uma peça é o custoProduto e o valor por peça começa no preço sugerido da venda direta (centavos exatos); o imposto, o lucro e o total da quantidade acompanham o valor digitado, que fica até "Usar" o sugerido',
+      seguiu && prev1.includes(norm39('Custo de produção' + brl(custo))) && prev1.includes(norm39('Total (4 peças)' + brl(centavos(sug) * 4 / 100))) &&
+      prev2.includes(norm39('Lucro por peça' + brl(x80.lucro))) && prev2.includes(norm39('Imposto (6%)' + comMenos(x80.imposto))) && prev2.includes(norm39('Total (4 peças)' + brl(320))) && ficou80 && voltou,
+      { sug, preco: preco.value, seguiu, ficou80, voltou, prev1: prev1.slice(-420), prev2: prev2.slice(-420) });
+    fc.requestSubmit(); await pausa(150);
+    const depois = valoresDoForm(fo), linhas = linhas39(fo), nova = linhas[linhas.length - 1], contaNova = contaDoItem(naLinha39(nova, 'conta').value);
+    const fora = Object.keys(antes).filter(k => k !== 'linhas:itens' && !iguais(antes[k], depois[k]));
+    ok('Calculadora: Usar no orçamento volta com tudo o que estava digitado e o item novo preenchido (descrição, quantidade, valor un. e a conta guardada na linha)',
+      !!FORM && FORM.form === fo && !fo.hidden && !FORM.baixo && $$('#modal form').length === 1 && !fora.length && depois['linhas:itens'].length === antes['linhas:itens'].length + 1 &&
+      iguais(depois['linhas:itens'][0], antes['linhas:itens'][0]) && naLinha39(nova, 'descricao').value === 'Troféu do time' && naLinha39(nova, 'qtd').value === '4' &&
+      naLinha39(nova, 'precoUnit').value === paraCampo(sug2) && naLinha39(nova, 'produtoId').value === '' && !!contaNova && iguais(contaNova.materiais, peca2.materiais) && contaNova.horas === 2.5 &&
+      iguais(contaNova.maoObra, mo) && perto(contaNova.custo, custo2, 0.0001) && contaNova.em === hoje() && !!nova.querySelector('.row-extra button') && FORM.sujo,
+      { fora, depois: depois['linhas:itens'], contaNova });
+    comCalcularPeca(nova.querySelector('.row-extra button')); await pausa(150);
+    const fr = FORM.form, reaberta = { titulo: ($('h3', fr) || {}).textContent, nome: campo39(fr, 'nome').value, qtd: campo39(fr, 'qtd').value, horas: campo39(fr, 'horas').value,
+      peso: naLinha39(fr.querySelector('[data-rows="materiais"] .row'), 'pesoG').value, preco: campo39(fr, 'precoUnit').value };
+    pecaNaCalc39(fr, 'v25-fil', '250');
+    const peca3 = { ...peca, materiais: [{ filamentoId: 'v25-fil', pesoG: 250 }] }, sug3 = arredCentavo(precoNoCanal(peca3, direta, null, custoProduto(peca3).custo).sugerido);
+    fr.requestSubmit(); await pausa(150);
+    const linhas2 = linhas39(fo), conta3 = contaDoItem(naLinha39(linhas2[linhas2.length - 1], 'conta').value);
+    ok('Calculadora: Mudar a conta reabre com a conta do item e recalcula a mesma linha',
+      reaberta.titulo === 'Mudar a conta da peça' && reaberta.nome === 'Troféu do time' && reaberta.qtd === '4' && reaberta.horas === '2,5' && reaberta.peso === '210' && reaberta.preco === paraCampo(sug2) &&
+      linhas2.length === linhas.length && !!conta3 && conta3.materiais[0].pesoG === 250 && naLinha39(linhas2[linhas2.length - 1], 'precoUnit').value === paraCampo(sug3), { reaberta, conta3 });
+    const nProd = S.produtos.length;
+    comCalcularPeca(); await pausa(150);
+    const fp = FORM.form;
+    digita39(campo39(fp, 'nome'), 'Chaveiro 25');
+    digita39(campo39(fp, 'qtd'), '10');
+    pecaNaCalc39(fp, 'v25-fil', '15', '0,5');
+    campo39(fp, 'cadastrar').checked = true;
+    const precoP = numTexto(campo39(fp, 'precoUnit').value);
+    // o mesmo salvar duas vezes seguidas (clique duplo, Enter repetido): o segundo envio chega à janela que já fechou e não vale
+    fp.requestSubmit(); fp.dispatchEvent(new Event('submit', { cancelable: true }));
+    await pausa(200);
+    const linhaP = linhas39(fo)[linhas39(fo).length - 1], prods = S.produtos.filter(p => p.nome === 'Chaveiro 25');
+    comCalcularPeca(linhaP.querySelector('.row-extra button')); await pausa(150);
+    const semCaixa = !campo39(FORM.form, 'cadastrar') && FORM.form.textContent.includes('Esta peça já está em Produtos');
+    FORM.form.requestSubmit(); await pausa(200);
+    ok('Calculadora: Cadastrar também como produto cria o produto uma vez só (salvar duas vezes seguidas, reabrir e usar de novo), com o valor da venda direta, e o item passa a apontar para ele',
+      prods.length === 1 && S.produtos.filter(p => p.nome === 'Chaveiro 25').length === 1 && S.produtos.length === nProd + 1 && prods[0].precos.direta === precoP &&
+      iguais(prods[0].materiais, [{ filamentoId: 'v25-fil', pesoG: 15 }]) && prods[0].horas === 0.5 && naLinha39(linhaP, 'produtoId').value === prods[0].id && semCaixa &&
+      !!contaDoItem(naLinha39(linhaP, 'conta').value) && linhas39(fo).length === linhas2.length + 1, { prods, semCaixa, linha: naLinha39(linhaP, 'produtoId').value });
+    fo.requestSubmit(); await pausa(300); await assenta35();
+    const salvo = S.orcamentos.find(o => o.clienteNome === 'Elis Festas'), banco = salvo && noBanco('orcamentos', salvo.id);
+    ok('Calculadora: o orçamento salvo guarda a conta nos itens calculados e tudo o que foi digitado',
+      !!salvo && !$('#modal.open') && salvo.itens.length === 3 && salvo.itens.filter(i => i.conta).length === 2 && salvo.prazo === '10 dias' && salvo.obs === 'Entregar embrulhado' &&
+      num(salvo.desconto) === 5 && num(salvo.sinalPct) === 30 && salvo.status === 'aprovado' && !!banco && iguais(banco.itens, salvo.itens) && salvo.itens[2].produtoId === prods[0].id, salvo);
+  });
+
+  await tenta(['Calculadora no orçamento salvo: o vai e volta mantém o que foi digitado e a janela do registro, e o salvar grava só o que a pessoa mexeu (os itens)'], async () => {
+    const salvo = S.orcamentos.find(o => o.clienteNome === 'Elis Festas'), grupos = [], gravar0 = DB.gravarLote;
+    let fora = ['?'], mesmo = false;
+    DB.gravarLote = async g => { grupos.push(copia(g)); return gravar0.call(DB, g); };
+    try {
+      comEditarOrcamento(salvo.id); await pausa(200);
+      const fo = FORM.form, reg = FORM.registro, snap = copia(reg.snap), antes = valoresDoForm(fo);
+      const linha = linhas39(fo).find(r => r.querySelector('.row-extra') && !naLinha39(r, 'produtoId').value);
+      comCalcularPeca(linha.querySelector('.row-extra button')); await pausa(150);
+      digita39(campo39(FORM.form, 'nome'), 'Mudei e desisti'); fecharForm(); await pausa(80);
+      comCalcularPeca(linha.querySelector('.row-extra button')); await pausa(150);
+      pecaNaCalc39(FORM.form, 'v25-fil', '300');
+      FORM.form.requestSubmit(); await pausa(150);
+      const depois = valoresDoForm(fo);
+      fora = Object.keys(antes).filter(k => k !== 'linhas:itens' && !iguais(antes[k], depois[k]));
+      mesmo = FORM.form === fo && FORM.registro === reg && iguais(FORM.registro.snap, snap) && iguais(reg.pre, FORM.registro.pre);
+      fo.requestSubmit(); await pausa(300); await assenta35();
+    } finally { DB.gravarLote = gravar0; }
+    const ops = grupos.flatMap(g => g.flatMap(x => x.ops)).filter(op => op.c === 'orcamentos' && op.i === salvo.id);
+    const campos = ops.flatMap(op => (op.p || []).flatMap(p => Object.keys(p.s || {}))), atual = byId('orcamentos', salvo.id);
+    ok('Calculadora no orçamento salvo: o vai e volta mantém o que foi digitado e a janela do registro, e o salvar grava só o que a pessoa mexeu (os itens)',
+      !fora.length && mesmo && ops.length === 1 && iguais(campos, ['itens']) && typeof ops[0].se === 'number' && atual.itens.some(i => i.conta && i.conta.materiais[0].pesoG === 300) && atual.obs === 'Entregar embrulhado',
+      { fora, mesmo, ops });
+  });
+
+  await tenta(['Conferir os valores do custo: a configuração nasce sem conferir e o aviso em Precisa de atenção diz que os valores ainda são os de exemplo (no Painel, a linha Valores do custo, com Abrir, por último)',
+    'Conferir os valores do custo: com um valor mudado o aviso continua (sem dizer exemplo); depois de marcado o aviso some, e mudar um valor depois não desmarca',
+    'Conferir os valores do custo: enquanto não conferido, a linha discreta com o link para a Configuração aparece na prévia do custo do produto, na calculadora e na prévia do orçamento; depois, não'], async () => {
+    Object.assign(S.config, FABRICA39, { custoConferido: false }); saveMeta('config'); await pausa(80);
+    opListaAberta.atencao = true;
+    const av = alertas().filter(a => a.k === 'custo'), at = opItensAtencao(), linha = at.find(x => x.k === 'custo'), painel = VIEWS.painel();
+    opListaAberta.atencao = false;
+    ok('Conferir os valores do custo: a configuração nasce sem conferir e o aviso em Precisa de atenção diz que os valores ainda são os de exemplo (no Painel, a linha Valores do custo, com Abrir, por último)',
+      CONFIG_PADRAO.custoConferido === false && av.length === 1 && /exemplo/.test(av[0].texto) && av[0].pg === 'config' && !!linha && linha.link === 'config' && /exemplo/.test(linha.sub) &&
+      at[at.length - 1].k === 'custo' && painel.includes('Valores do custo') && /Valores do custo<\/b>.*?href="#config">Abrir</.test(painel.replace(/\n/g, ' ')), { av, linha });
+    S.config.kwh = 1.1; saveMeta('config');
+    const av2 = alertas().filter(a => a.k === 'custo');
+    S.config.custoConferido = true; saveMeta('config');
+    const av3 = alertas().filter(a => a.k === 'custo'), at3 = opItensAtencao().filter(x => x.k === 'custo');
+    S.config.kwh = 1.2; saveMeta('config');
+    const av4 = alertas().filter(a => a.k === 'custo');
+    ok('Conferir os valores do custo: com um valor mudado o aviso continua (sem dizer exemplo); depois de marcado o aviso some, e mudar um valor depois não desmarca',
+      av2.length === 1 && !/exemplo/.test(av2[0].texto) && !av3.length && !at3.length && !av4.length && S.config.custoConferido === true, { av2, av3, av4 });
+    const tres = async () => {
+      const prod = cadPreviaProduto({ materiais: [{ filamentoId: 'v25-fil', pesoG: 10 }], horas: 1, maoObra: [], insumos: [], extras: 0 }, []);
+      comEditarOrcamento('v25-orc-calc'); await pausa(200);
+      const orc = $('#preview', FORM.form).innerHTML, linha = linhas39(FORM.form).find(r => r.querySelector('.row-extra'));
+      comCalcularPeca(linha.querySelector('.row-extra button')); await pausa(150);
+      const calc = $('#preview', FORM.form).innerHTML;
+      fechar35();
+      return [prod, orc, calc];
+    };
+    Object.assign(S.config, FABRICA39, { custoConferido: false }); saveMeta('config');
+    const com = await tres();
+    S.config.custoConferido = true; saveMeta('config');
+    const sem = await tres();
+    ok('Conferir os valores do custo: enquanto não conferido, a linha discreta com o link para a Configuração aparece na prévia do custo do produto, na calculadora e na prévia do orçamento; depois, não',
+      com.every(h => h.includes('O custo usa os valores de exemplo da Configuração.') && h.includes("sairPara('config')")) && sem.every(h => !h.includes('O custo usa')),
+      { com: com.map(h => h.includes('O custo usa')), sem: sem.map(h => h.includes('O custo usa')) });
+  });
+
+  await tenta(['Conferir os valores do custo: o quadro no alto da Configuração mostra os 8 valores (os de exemplo marcados), as contas pequenas e a caixa; depois de conferido ele some e a caixa fica no painel Mão de obra e gastos fixos',
+    'Conferir os valores do custo: as contas pequenas (conta de luz, tomada medidora, quanto quer ganhar) e os botões (custo real da manutenção, horas dos últimos 30 dias) põem o número no campo, que só vai ao banco ao salvar',
+    'Conferir os valores do custo: salvar grava só o que mudou (os valores usados e a caixa marcada), e o quadro e o aviso somem'], async () => {
+    Object.assign(S.config, FABRICA39, { custoConferido: false }); saveMeta('config');
+    gesRascunho = null;
+    ir('config'); await pausa(350); render();
+    const q = $('#main #ges-conferir'), r1 = {
+      q: !!q, primeiro: !!q && q === $('#main form .panel'), valores: q ? $$('[data-conf-novo]', q).map(e => e.dataset.confNovo) : [],
+      exemplos: q ? $$('.ges-conf-hoje > small', q).filter(e => !e.hidden).length : 0, contas: q ? $$('.ges-conf-conta[data-conf]', q).map(e => e.dataset.conf) : [],
+      caixa: !!(q && q.querySelector('[name="custoConferido"]')), texto: q ? norm39(q.textContent) : '' };
+    S.config.custoConferido = true; saveMeta('config'); render();
+    const caixas = $$('#main [name="custoConferido"]'), r2 = { q: !!$('#main #ges-conferir'), caixas: caixas.length, painel: caixas[0] ? (caixas[0].closest('.panel').querySelector('h2') || {}).textContent : '' };
+    ok('Conferir os valores do custo: o quadro no alto da Configuração mostra os 8 valores (os de exemplo marcados), as contas pequenas e a caixa; depois de conferido ele some e a caixa fica no painel Mão de obra e gastos fixos',
+      r1.q && r1.primeiro && iguais(r1.valores, ['kwh', 'potencia', 'valorImpressora', 'vidaUtil', 'manutencaoHora', 'maoObraHora', 'custosFixos', 'horasMes']) && r1.exemplos === 8 &&
+      iguais(r1.contas, ['kwh', 'potencia', 'maoObraHora']) && r1.caixa && r1.texto.includes('ainda são os de exemplo') && !r2.q && r2.caixas === 1 && r2.painel === 'Mão de obra e gastos fixos', { r1, r2 });
+    // a manutenção registrada com custo (o custo real por hora) e uma ordem impressa hoje (as horas dos últimos 30 dias)
+    put('ordens', { id: 'v25-ord', produtoId: 'v25-prod', qtd: 1, status: 'concluido', data: hoje(), prazo: '', clienteId: '', obs: '', fimImpressao: hoje(), fim: hoje(), horasTotal: 7,
+      consumo: [], insumosUsados: [], custoUnit: 0, criadoEm: agoraISO(), ordem: Date.now() });
+    // e uma de 40 dias atrás: as horas dos últimos 30 dias só são propostas como horas por mês com 30 dias de impressões (correção da revisão)
+    put('ordens', { id: 'v25-ord-velha', produtoId: 'v25-prod', qtd: 1, status: 'concluido', data: addDias(hoje(), -40), prazo: '', clienteId: '', obs: '', fimImpressao: addDias(hoje(), -40),
+      fim: addDias(hoje(), -40), horasTotal: 3, consumo: [], insumosUsados: [], custoUnit: 0, criadoEm: agoraISO(), ordem: Date.now() - 1 });
+    put('manutHist', { id: 'v25-mh', data: hoje(), itemId: '', descricao: 'Troca do bico (teste 25)', custo: 12, horimetro: horimetro(), criadoEm: agoraISO() });
+    S.config.custoConferido = false; saveMeta('config'); gesRascunho = null; render(); await pausa(100);
+    const por = (k, lado, v) => digita39($(`[data-conf-${lado}="${k}"]`), v);
+    por('kwh', 'a', '312,45'); por('kwh', 'b', '350');
+    const rk = $('[data-conf-r="kwh"]').textContent, uk = !$('[data-conf-usar="kwh"]').hidden;
+    gesConfUsar('kwh');
+    por('potencia', 'a', '2,4'); por('potencia', 'b', '20');
+    const rp = $('[data-conf-r="potencia"]').textContent;
+    gesConfUsar('potencia');
+    por('maoObraHora', 'a', '3.000'); por('maoObraHora', 'b', '120');
+    const rmo = $('[data-conf-r="maoObraHora"]').textContent;
+    gesConfUsar('maoObraHora');
+    const mr = manutencaoRealHora(), real = arredCentavo(mr.porHora), h30 = Math.round(horasImpressas30());
+    const bManut = $('[data-conf-por="manutencaoHora"]'), bHoras = $('[data-conf-por="horasMes"]');
+    if (bManut) bManut.click();
+    if (bHoras) bHoras.click();
+    const campos = ['kwh', 'potencia', 'maoObraHora', 'manutencaoHora', 'horasMes'].map(k => $(`#main form [name="${k}"]`).value), rasc = { ...(gesRascunho || {}) };
+    const esperado = (k, v) => (v === num(S.config[k]) ? !(k in rasc) : rasc[k] === v);
+    ok('Conferir os valores do custo: as contas pequenas (conta de luz, tomada medidora, quanto quer ganhar) e os botões (custo real da manutenção, horas dos últimos 30 dias) põem o número no campo, que só vai ao banco ao salvar',
+      norm39(rk) === norm39('R$ 0,89 por kWh') && uk && rp === '120 W' && norm39(rmo) === norm39('R$ 25,00 por hora') && !!bManut && !!bHoras && h30 >= 7 &&
+      iguais(campos, ['0,89', '120', '25', paraCampo(real), String(h30)]) && rasc.kwh === 0.89 && rasc.potencia === 120 && rasc.maoObraHora === 25 && esperado('manutencaoHora', real) &&
+      esperado('horasMes', h30) && S.config.kwh === 0.95 && S.config.potencia === 150 && S.config.maoObraHora === 20 && !$('#main .ges-conferir [data-ges-rascunho]').hidden &&
+      !$('[data-conf-novo="kwh"]').hidden && norm39($('[data-conf-novo="kwh"]').textContent) === norm39(' → R$ 0,89 por kWh (falta salvar)') && $('[data-conf-novo="vidaUtil"]').hidden,
+      { rk, rp, rmo, campos, rasc, real, h30, novo: $('[data-conf-novo="kwh"]').textContent });
+    const caixa = $('#main [name="custoConferido"]');
+    caixa.click();
+    const grupos = [], gravar0 = DB.gravarLote;
+    DB.gravarLote = async g => { grupos.push(copia(g)); return gravar0.call(DB, g); };
+    try { $('#main form').requestSubmit(); await pausa(250); await assenta35(); } finally { DB.gravarLote = gravar0; }
+    const ops = grupos.flatMap(g => g.flatMap(x => x.ops)).filter(op => op.c === 'meta' && op.i === 'config');
+    const gravados = [...new Set(ops.flatMap(op => (op.p || []).flatMap(p => Object.keys(p.s || {}))))].sort();
+    const quer = ['custoConferido', 'kwh', 'maoObraHora', 'potencia', ...(real !== 0.3 ? ['manutencaoHora'] : []), ...(h30 !== 200 ? ['horasMes'] : [])].sort();
+    render(); await pausa(80);
+    ok('Conferir os valores do custo: salvar grava só o que mudou (os valores usados e a caixa marcada), e o quadro e o aviso somem',
+      iguais(gravados, quer) && S.config.custoConferido === true && S.config.kwh === 0.89 && !!noBanco('meta', 'config') && noBanco('meta', 'config').custoConferido === true &&
+      !$('#main #ges-conferir') && !alertas().some(a => a.k === 'custo'), { gravados, quer });
+    rm('ordens', 'v25-ord'); rm('ordens', 'v25-ord-velha'); rm('manutHist', 'v25-mh');
+  });
+
+  // 39b. correções da revisão da versão 25: o valor por peça apagado para digitar outro (não volta sozinho para o sugerido nem gruda nele), o
+  // Voltar do navegador e o link Conferir com a calculadora por cima do orçamento, as horas do mês só com 30 dias de impressões, a quantidade
+  // quebrada no Mudar a conta, cada unidade da venda a no máximo 1 centavo das outras, o desconto maior que o subtotal, o custo da conta sem
+  // arredondar duas vezes, as casas da quantidade e do sinal no PDF e no WhatsApp, as contas pequenas da Configuração, o "Conferir depois",
+  // o nome de produto repetido, a conta sempre com as chaves na mesma ordem (o jsonb do banco de verdade), a peça calculada que ficou de fora
+  // da lista que voltou e o orçamento excluído no outro aparelho depois de a calculadora cadastrar o produto.
+  Object.assign(S.config, { custoConferido: false }); saveMeta('config'); gesRascunho = null;
+  await pausa(80);
+  await tenta(['Calculadora (revisão): apagar o valor por peça para digitar outro deixa o campo vazio enquanto o cursor está nele (a prévia segue o sugerido), e o valor digitado vale (45 → R$ 45,00 no item); saindo do campo vazio, ele volta para o sugerido',
+    'Calculadora (revisão): no Mudar a conta de um item de R$ 60, apagar o valor e digitar 55 deixa o item com R$ 55,00 (antes ficava "32,4755" e o item ia com outro preço)'], async () => {
+    fechar35(); limparAvisos();
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form;
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Suporte de celular');
+    digita39(campo39(fc, 'qtd'), '2');
+    pecaNaCalc39(fc, 'v25-fil', '60', '3');
+    const preco = campo39(fc, 'precoUnit'), sug = preco.value;
+    preco.focus();
+    digita39(preco, '');                                         // Ctrl+A e Backspace (ou tocar e apagar, no celular)
+    const vazio = preco.value, prevVazio = norm39($('#preview', fc).textContent);
+    digita39(preco, '4'); digita39(preco, '45');
+    const campo45 = preco.value, prev45 = norm39($('#preview', fc).textContent);
+    digita39(preco, ''); preco.blur(); await pausa(30);          // apagou e saiu do campo vazio: volta o sugerido
+    const voltou = preco.value;
+    preco.focus(); digita39(preco, ''); digita39(preco, '45');
+    fc.requestSubmit(); await pausa(150);
+    const linha = linhas39(fo).find(r => naLinha39(r, 'descricao').value === 'Suporte de celular');
+    const r1 = { sug, vazio, campo45, voltou, item: linha ? naLinha39(linha, 'precoUnit').value : null, prevVazio: prevVazio.slice(-260), prev45: prev45.slice(-260) };
+    ok('Calculadora (revisão): apagar o valor por peça para digitar outro deixa o campo vazio enquanto o cursor está nele (a prévia segue o sugerido), e o valor digitado vale (45 → R$ 45,00 no item); saindo do campo vazio, ele volta para o sugerido',
+      numTexto(sug) > 0 && vazio === '' && prevVazio.includes(norm39('Valor por peça' + brl(numTexto(sug)))) && campo45 === '45' && prev45.includes(norm39('Valor por peça' + brl(45))) &&
+      voltou === sug && r1.item === '45', r1);
+    // o item com o valor combinado de R$ 60 digitado na linha: Mudar a conta, apagar o valor e digitar 55
+    digita39(naLinha39(linha, 'precoUnit'), '60');
+    comCalcularPeca(linha.querySelector('.row-extra button')); await pausa(150);
+    const fr = FORM.form, p2 = campo39(fr, 'precoUnit'), aoAbrir = p2.value;
+    p2.focus(); digita39(p2, '');
+    const vazio2 = p2.value;
+    digita39(p2, '55');
+    fr.requestSubmit(); await pausa(150);
+    const r2 = { aoAbrir, vazio2, item: naLinha39(linha, 'precoUnit').value };
+    ok('Calculadora (revisão): no Mudar a conta de um item de R$ 60, apagar o valor e digitar 55 deixa o item com R$ 55,00 (antes ficava "32,4755" e o item ia com outro preço)',
+      aoAbrir === '60' && vazio2 === '' && r2.item === '55', r2);
+    fechar35();
+  });
+
+  await tenta(['Calculadora (revisão): o Voltar do navegador com a calculadora por cima fecha só a calculadora, com a pergunta dela, e o orçamento continua aberto com o que foi digitado, na mesma tela'], async () => {
+    fechar35(); limparAvisos();
+    ir('orcamentos'); await pausa(300);
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form;
+    digita39(campo39(fo, 'clienteNome'), 'Elis');
+    digita39(campo39(fo, 'prazo'), '7 dias');
+    const r0 = linhas39(fo)[0];
+    naLinha39(r0, 'descricao').value = 'Taxa de arte'; digita39(naLinha39(r0, 'precoUnit'), '40');
+    const antes = valoresDoForm(fo);
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Peça do Voltar'); pecaNaCalc39(fc, 'v25-fil', '30', '1');
+    const perguntas = [];
+    window.confirm = m => { perguntas.push(m); return true; };
+    try { location.hash = '#painel'; await pausa(250); } finally { window.confirm = () => true; }   // o Voltar troca o endereço da tela
+    const r = { perguntas, pg: paginaAtual(), aberto: !!$('#modal.open'), baixo: !!FORM && FORM.form === fo && !fo.hidden && !FORM.baixo, forms: $$('#modal form').length,
+      mudou: FORM && FORM.form === fo ? Object.keys(antes).filter(k => !iguais(antes[k], valoresDoForm(fo)[k])) : ['(fechou)'] };
+    ok('Calculadora (revisão): o Voltar do navegador com a calculadora por cima fecha só a calculadora, com a pergunta dela, e o orçamento continua aberto com o que foi digitado, na mesma tela',
+      r.perguntas.length === 1 && r.perguntas[0] === 'Descartar esta conta? O orçamento continua como estava.' && r.pg === 'orcamentos' && r.aberto && r.baixo && r.forms === 1 && !r.mudou.length, r);
+    fechar35();
+  });
+
+  await tenta(['Calculadora (revisão): o link Conferir da linha discreta faz uma pergunta só, que diz que o orçamento e a conta vão ser descartados; com Cancelar as duas janelas continuam como estavam, e com OK abre a Configuração com as janelas fechadas'], async () => {
+    fechar35(); limparAvisos();
+    ir('orcamentos'); await pausa(300);
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form;
+    digita39(campo39(fo, 'clienteNome'), 'Elis');
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Peça teste'); pecaNaCalc39(fc, 'v25-fil', '30', '1');
+    const link = fc.querySelector('.aviso-custo a'), perguntas = [];
+    let cancelou = null, foi = null;
+    try {
+      window.confirm = m => { perguntas.push(m); return false; };
+      link.click(); await pausa(120);
+      cancelou = { perguntas: [...perguntas], calc: !!FORM && FORM.form === fc && !fc.hidden && !!FORM.baixo && FORM.baixo.form === fo, nome: campo39(fc, 'nome').value, cliente: campo39(fo, 'clienteNome').value, pg: paginaAtual() };
+      perguntas.length = 0;
+      window.confirm = m => { perguntas.push(m); return true; };
+      link.click(); await pausa(400);
+      foi = { perguntas: [...perguntas], pg: paginaAtual(), aberto: !!$('#modal.open') };
+    } finally { window.confirm = () => true; }
+    ok('Calculadora (revisão): o link Conferir da linha discreta faz uma pergunta só, que diz que o orçamento e a conta vão ser descartados; com Cancelar as duas janelas continuam como estavam, e com OK abre a Configuração com as janelas fechadas',
+      !!link && cancelou.perguntas.length === 1 && /^Abrir a tela Configuração\? O orçamento e esta conta ainda não foram salvos e vão ser descartados\.$/.test(cancelou.perguntas[0]) &&
+      cancelou.calc && cancelou.nome === 'Peça teste' && cancelou.cliente === 'Elis' && cancelou.pg === 'orcamentos' && foi.perguntas.length === 1 && foi.pg === 'config' && !foi.aberto, { cancelou, foi });
+  });
+
+  await tenta(['Conferir os valores do custo (revisão): com menos de 30 dias de ordens impressas, o quadro diz quantas horas em quantos dias e não propõe as horas como horas por mês; com 30 dias ou mais, propõe'], async () => {
+    gesConferirDepois = false;
+    const ordens0 = S.ordens, cfg0 = S.config.custoConferido;
+    let curto = '', longo = '', d1 = -1, d2 = -1;
+    try {
+      S.config.custoConferido = false;
+      S.ordens = [{ id: 'v25-x1', produtoId: 'v25-prod', qtd: 1, status: 'concluido', fimImpressao: addDias(hoje(), -3), fim: addDias(hoje(), -3), horasTotal: 4 }];
+      curto = norm39(gesQuadroConferir({ ...S.config })); d1 = diasDeImpressao();
+      S.ordens = [...S.ordens, { id: 'v25-x2', produtoId: 'v25-prod', qtd: 1, status: 'concluido', fimImpressao: addDias(hoje(), -45), fim: addDias(hoje(), -45), horasTotal: 9 }];
+      longo = norm39(gesQuadroConferir({ ...S.config })); d2 = diasDeImpressao();
+    } finally { S.ordens = ordens0; S.config.custoConferido = cfg0; }
+    ok('Conferir os valores do custo (revisão): com menos de 30 dias de ordens impressas, o quadro diz quantas horas em quantos dias e não propõe as horas como horas por mês; com 30 dias ou mais, propõe',
+      d1 === 3 && !curto.includes('data-conf-por="horasMes"') && curto.includes('Até agora a impressora imprimiu 4 h, em 3 dias.') && !curto.includes('Nos últimos 30 dias') &&
+      d2 === 45 && longo.includes('data-conf-por="horasMes"') && longo.includes('Usar 4 h por mês') && longo.includes('Nos últimos 30 dias, a impressora imprimiu 4 h.'), { d1, d2, curto: curto.slice(-700), longo: longo.slice(-500) });
+  });
+
+  await tenta(['Calculadora (revisão): Mudar a conta de uma linha com quantidade quebrada (1,5) abre com 1,5, e o Usar sem mexer não muda a quantidade nem o total do orçamento'], async () => {
+    fechar35(); limparAvisos();
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form;
+    comCalcularPeca(); await pausa(150);
+    let fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Placa quebrada'); pecaNaCalc39(fc, 'v25-fil', '40', '2');
+    fc.requestSubmit(); await pausa(150);
+    const linha = linhas39(fo).find(r => naLinha39(r, 'descricao').value === 'Placa quebrada');
+    digita39(naLinha39(linha, 'qtd'), '1,5'); digita39(naLinha39(linha, 'precoUnit'), '80');
+    const total = () => totalOrcamento({ itens: comItensOrc(lerCampos(fo, FORM.o.fields).itens) }).total, t0 = total();
+    comCalcularPeca(linha.querySelector('.row-extra button')); await pausa(150);
+    fc = FORM.form;
+    const naCalc = campo39(fc, 'qtd').value, valida = validarNumero(campo39(fc, 'qtd'));
+    fc.requestSubmit(); await pausa(150);
+    const r = { t0, naCalc, valida, depois: naLinha39(linha, 'qtd').value, t1: FORM && FORM.form === fo ? total() : null, preco: naLinha39(linha, 'precoUnit').value };
+    ok('Calculadora (revisão): Mudar a conta de uma linha com quantidade quebrada (1,5) abre com 1,5, e o Usar sem mexer não muda a quantidade nem o total do orçamento',
+      t0 === 120 && naCalc === '1,5' && valida && r.depois === '1,5' && r.t1 === 120 && r.preco === '80', r);
+    fechar35();
+  });
+
+  await tenta(['Venda do orçamento (revisão): nenhuma unidade fica a mais de 1 centavo das outras do mesmo item (100 × R$ 4,50 − R$ 0,30 = 30 × R$ 4,49 e 70 × R$ 4,50; 1.000 × R$ 1,00 − R$ 0,01 = 1 × R$ 0,99 e 999 × R$ 1,00), também em 300 sorteados, com o total do orçamento'], async () => {
+    const pares = l => l.map(i => [i.descricao, i.qtd, i.precoUnit]);
+    const a = comItensParaVenda({ itens: [{ descricao: 'Chaveiro', qtd: 100, precoUnit: 4.5 }], desconto: 0.3 });
+    const b = comItensParaVenda({ itens: [{ descricao: 'Chaveiro', qtd: 1000, precoUnit: 1 }], desconto: 0.01 });
+    const errados = [];
+    for (let n = 0; n < 300; n++) {
+      const itens = Array.from({ length: entre39(1, 4) }, (_, k) => ({ descricao: 'Item ' + k, qtd: entre39(1, 400), precoUnit: entre39(1, 2000000) / 10000 }));
+      const o = { itens, desconto: sorte39() < 0.3 ? 0 : entre39(0, 300000) / 1000, sinalPct: 0 };
+      const pedido = comItensParaVenda(o), alvo = centavos(totalOrcamento({ ...o, itens: comItensOrc(itens) }).total);
+      const soma = pedido.reduce((s, i) => s + i.qtd * Math.round(i.precoUnit * 100), 0);
+      const abre = itens.map(it => { const us = pedido.filter(p => p.descricao === it.descricao).map(p => Math.round(p.precoUnit * 100)); return us.length ? Math.max(...us) - Math.min(...us) : 0; });
+      if (soma !== alvo || abre.some(x => x > 1)) errados.push({ o, pedido: pares(pedido), soma, alvo, abre });
+    }
+    ok('Venda do orçamento (revisão): nenhuma unidade fica a mais de 1 centavo das outras do mesmo item (100 × R$ 4,50 − R$ 0,30 = 30 × R$ 4,49 e 70 × R$ 4,50; 1.000 × R$ 1,00 − R$ 0,01 = 1 × R$ 0,99 e 999 × R$ 1,00), também em 300 sorteados, com o total do orçamento',
+      iguais(pares(a), [['Chaveiro', 30, 4.49], ['Chaveiro', 70, 4.5]]) && iguais(pares(b), [['Chaveiro', 1, 0.99], ['Chaveiro', 999, 1]]) && !errados.length, { a: pares(a), b: pares(b), errados: errados.slice(0, 2) });
+  });
+
+  await tenta(['Centavos (revisão): o desconto maior que o subtotal vale o subtotal (o PDF, a impressão e o WhatsApp mostram subtotal − desconto = total) e a janela do orçamento avisa'], async () => {
+    fechar35(); limparAvisos();
+    const o = { id: 'v25-desc', numero: 9930, data: hoje(), validade: hoje(), clienteNome: 'Elis', prazo: '', pagamento: '', status: 'aberto', obs: '', desconto: 150, sinalPct: 0,
+      itens: [{ produtoId: '', descricao: 'Peça', qtd: 2, precoUnit: 50 }] };
+    const t = totalOrcamento(o), d = comDadosOrcamento(o), w = comTextoOrc(o).split('\n');
+    const box = document.createElement('div');
+    box.innerHTML = comOrcamentoHTML(d);
+    const imp = $$('.doc-total > div', box).map(x => cents39(x.lastElementChild.textContent));
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form, r0 = linhas39(fo)[0];
+    naLinha39(r0, 'descricao').value = 'Peça'; digita39(naLinha39(r0, 'qtd'), '2'); digita39(naLinha39(r0, 'precoUnit'), '50');
+    digita39(campo39(fo, 'desconto'), '150');
+    const prev = norm39($('#preview', fo).textContent);
+    fechar35();
+    ok('Centavos (revisão): o desconto maior que o subtotal vale o subtotal (o PDF, a impressão e o WhatsApp mostram subtotal − desconto = total) e a janela do orçamento avisa',
+      t.subtotal === 100 && t.desconto === 100 && t.total === 0 && d.desconto === brl(-100) && d.total === brl(0) && imp[0] + imp[1] === imp[2] && imp[1] === -10000 &&
+      w.includes('Desconto: ' + brl(-100)) && prev.includes(norm39('O desconto passa do subtotal. No orçamento ele fica em ' + brl(100) + '.')), { t, d: { desconto: d.desconto, total: d.total }, imp, w, prev: prev.slice(-300) });
+  });
+
+  await tenta(['Peça calculada (revisão): o custo guardado na conta é o da calculadora, sem arredondar duas vezes (9,154993 aparece como R$ 9,15 na calculadora e na faixa da peça, e não R$ 9,16)'], async () => {
+    const conta = contaDoItem({ materiais: [{ filamentoId: 'v25-fil', pesoG: 5 }], horas: 0, custo: 9.154993, em: hoje() }), faixa = norm39(comExtraConta({ conta }));
+    ok('Peça calculada (revisão): o custo guardado na conta é o da calculadora, sem arredondar duas vezes (9,154993 aparece como R$ 9,15 na calculadora e na faixa da peça, e não R$ 9,16)',
+      !!conta && conta.custo === 9.154993 && brl(9.154993) === brl(9.15) && faixa.includes(norm39('custo de ' + brl(9.15) + ' por peça')), { conta, faixa });
+  });
+
+  await tenta(['Centavos (revisão): no PDF, na impressão e no WhatsApp a quantidade e o % do sinal aparecem com as casas que entram na conta (0,3333 × R$ 90,00 = R$ 30,00; sinal de 33,33% sobre R$ 1.000,00 = R$ 333,30)'], async () => {
+    const o = { numero: 9931, data: hoje(), clienteNome: 'Elis', itens: [{ descricao: 'Modelagem', qtd: 0.3333, precoUnit: 90 }, { descricao: 'Ajuste', qtd: 1.0004, precoUnit: 100 }], desconto: 0, sinalPct: 0 };
+    const s = { numero: 9932, data: hoje(), clienteNome: 'Elis', itens: [{ descricao: 'Peça', qtd: 1, precoUnit: 1000 }], desconto: 0, sinalPct: 33.33 };
+    const d = comDadosOrcamento(o), w = comTextoOrc(o), ds = comDadosOrcamento(s), ws = comTextoOrc(s);
+    ok('Centavos (revisão): no PDF, na impressão e no WhatsApp a quantidade e o % do sinal aparecem com as casas que entram na conta (0,3333 × R$ 90,00 = R$ 30,00; sinal de 33,33% sobre R$ 1.000,00 = R$ 333,30)',
+      d.itens[0].qtd === '0,3333' && d.itens[0].total === brl(30) && d.itens[1].qtd === '1,0004' && w.includes('• 0,3333× Modelagem') && !!ds.sinal && ds.sinal.rotulo === 'Sinal para iniciar (33,33%)' &&
+      ds.sinal.valor === brl(333.3) && ws.includes('Sinal para iniciar (33,33%): ' + brl(333.3)), { d: d.itens, sinal: ds.sinal, w });
+  });
+
+  await tenta(['Conferir os valores do custo (revisão): as contas pequenas aceitam a unidade junto ("R$ 312,45", "350 kWh", "120 h"), leem "2.405" da tomada medidora como 2,405 kWh (120 W) e, para um número que não entendem ou um resultado fora do possível (120.000 W), dizem por quê e não oferecem Usar'], async () => {
+    gesConferirDepois = false;
+    Object.assign(S.config, { custoConferido: false }); saveMeta('config'); gesRascunho = null;
+    ir('config'); await pausa(350); render(); await pausa(80);
+    const por = (k, lado, v) => digita39($(`[data-conf-${lado}="${k}"]`), v);
+    const ler = k => { const m = $(`[data-conf-msg="${k}"]`); return { r: norm39($(`[data-conf-r="${k}"]`).textContent), usar: !$(`[data-conf-usar="${k}"]`).hidden, msg: m && !m.hidden ? m.textContent : '' }; };
+    por('potencia', 'a', '2.405'); por('potencia', 'b', '20'); const p1 = ler('potencia');
+    por('potencia', 'a', '2400'); const p2 = ler('potencia');
+    por('potencia', 'a', '2,4'); por('potencia', 'b', '20 h'); const p3 = ler('potencia');
+    por('kwh', 'a', 'R$ 312,45'); por('kwh', 'b', '350 kWh'); const k1 = ler('kwh');
+    por('kwh', 'b', 'trezentos'); const k2 = ler('kwh');
+    por('maoObraHora', 'a', '3.000'); por('maoObraHora', 'b', '120 h'); const m1 = ler('maoObraHora');
+    gesRascunho = null; render();
+    ok('Conferir os valores do custo (revisão): as contas pequenas aceitam a unidade junto ("R$ 312,45", "350 kWh", "120 h"), leem "2.405" da tomada medidora como 2,405 kWh (120 W) e, para um número que não entendem ou um resultado fora do possível (120.000 W), dizem por quê e não oferecem Usar',
+      p1.r === '120 W' && p1.usar && !p1.msg && p2.r === '—' && !p2.usar && /3\.000 W/.test(p2.msg) && p3.r === '120 W' && p3.usar && !p3.msg && k1.r === norm39('R$ 0,89 por kWh') && k1.usar &&
+      k2.r === '—' && !k2.usar && /Digite só os números/.test(k2.msg) && m1.r === norm39('R$ 25,00 por hora') && m1.usar, { p1, p2, p3, k1, k2, m1 });
+  });
+
+  await tenta(['Conferir os valores do custo (revisão): "Conferir depois" recolhe o quadro numa linha (sem marcar como conferido; o aviso de Precisa de atenção continua) e "Conferir agora" mostra o quadro de novo'], async () => {
+    gesConferirDepois = false;
+    Object.assign(S.config, { custoConferido: false }); saveMeta('config'); gesRascunho = null;
+    ir('config'); await pausa(350); render(); await pausa(80);
+    const antes = !!$('#main #ges-conferir'), b1 = $$('#main #ges-conferir button').find(b => b.textContent.trim() === 'Conferir depois');
+    if (b1) b1.click();
+    await pausa(80);
+    const recolhido = { q: !!$('#main #ges-conferir'), mini: !!$('#main #ges-conferir-mini'), conferido: S.config.custoConferido, aviso: alertas().some(a => a.k === 'custo') };
+    const b2 = $$('#main #ges-conferir-mini button').find(b => b.textContent.trim() === 'Conferir agora');
+    if (b2) b2.click();
+    await pausa(80);
+    const deNovo = !!$('#main #ges-conferir') && !$('#main #ges-conferir-mini');
+    ok('Conferir os valores do custo (revisão): "Conferir depois" recolhe o quadro numa linha (sem marcar como conferido; o aviso de Precisa de atenção continua) e "Conferir agora" mostra o quadro de novo',
+      antes && !!b1 && !recolhido.q && recolhido.mini && recolhido.conferido === false && recolhido.aviso && !!b2 && deNovo, { antes, recolhido, deNovo });
+  });
+
+  // (2ª revisão: a pergunta passou a ser a do sistema, com os botões grandes: "Não cadastrar" no lugar do Cancelar e "Cadastrar outro com o
+  // mesmo nome" no lugar do OK; o que esta verificação confere não mudou)
+  await tenta(['Calculadora (revisão): Cadastrar também como produto com um nome que já está em Produtos pergunta antes; "Não cadastrar" volta para a calculadora sem cadastrar, e "Cadastrar outro com o mesmo nome" cadastra'], async () => {
+    fechar35(); limparAvisos();
+    comEditarOrcamento(); await pausa(200);
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Vaso 25'); pecaNaCalc39(fc, 'v25-fil', '30', '1');
+    campo39(fc, 'cadastrar').checked = true;
+    const quantos = () => S.produtos.filter(p => p.nome === 'Vaso 25').length, n0 = quantos();
+    fc.requestSubmit(); await pausa(150);
+    const pq1 = pergunta33();
+    if (pq1) resposta33('Não cadastrar');
+    await pausa(80);
+    const r1 = { aberta: !!FORM && FORM.form === fc && !fc.hidden, n: quantos() };
+    campo39(fc, 'cadastrar').checked = true;
+    fc.requestSubmit(); await pausa(150);
+    const pq2 = pergunta33();
+    if (pq2) resposta33('Cadastrar outro com o mesmo nome');
+    await pausa(200);
+    const n2 = quantos();
+    const novo = S.produtos.find(p => p.nome === 'Vaso 25' && p.id !== 'v25-prod');
+    fechar35();
+    if (novo) rm('produtos', novo.id);
+    await pausa(100); await assenta35();
+    ok('Calculadora (revisão): Cadastrar também como produto com um nome que já está em Produtos pergunta antes; "Não cadastrar" volta para a calculadora sem cadastrar, e "Cadastrar outro com o mesmo nome" cadastra',
+      n0 === 1 && !!pq1 && /^Já existe o produto Vaso 25 em Produtos\./.test(pq1.texto) && r1.aberta && r1.n === 1 && !!pq2 && n2 === 2, { n0, pq1, r1, pq2, n2 });
+  });
+
+  await tenta(['Peça calculada (revisão): a conta vai para a coluna escondida sempre com as chaves na mesma ordem: com o registro como o banco de verdade devolve (as chaves do jsonb em outra ordem), a janela que volta não acha que o outro aparelho mudou os itens e mantém a quantidade digitada'], async () => {
+    fechar35(); limparAvisos();
+    // a conta como o Postgres devolve (jsonb: as chaves pelo tamanho e depois pelos bytes)
+    const jsonb = { em: hoje(), custo: 15.5, horas: 3, extras: 0, insumos: [], maoObra: [{ etapa: 'Preparo', minutos: 10, pessoaId: '' }], materiais: [{ pesoG: 80, filamentoId: 'v25-fil' }] };
+    put('orcamentos', { id: 'v25-orc-jsonb', numero: 9933, data: hoje(), validade: hoje(), clienteNome: 'Mateus', prazo: '', pagamento: '', status: 'aberto', obs: '', desconto: 0, sinalPct: 0, ordensGeradas: false,
+      itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 2, precoUnit: 40 }, { produtoId: '', descricao: 'Troféu', qtd: 3, precoUnit: 42.9, conta: contaDoItem(jsonb) }] });
+    await pausa(150); await assenta35();
+    comEditarOrcamento('v25-orc-jsonb'); await pausa(200);
+    const F = FORM;
+    digita39(naLinha39(linhas39(F.form)[0], 'qtd'), '4');
+    const v = { reabrir: F.o.reabrir, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos: [], feito: true, aviso: 'Outro aparelho mudou o orçamento nº 9933 pouco antes.' };
+    F.sujo = false; fecharModal();
+    // o outro aparelho mudou só a observação, e o registro chega como o banco de verdade devolve (as chaves da conta em outra ordem)
+    const rec = byId('orcamentos', 'v25-orc-jsonb');
+    igualar(rec, { ...copia(rec), obs: 'Embrulhar para presente', itens: [copia(rec.itens[0]), { produtoId: '', descricao: 'Troféu', qtd: 3, precoUnit: 42.9, conta: jsonb }] });
+    const abriu = abrirDeNovo(v), fo = FORM && FORM.form;
+    const r = { abriu, aviso: norm39(($('#modal .form-voltou') || {}).textContent || ''), qtd: fo ? naLinha39(linhas39(fo)[0], 'qtd').value : null,
+      texto: fo ? naLinha39(linhas39(fo)[1], 'conta').value : null, canon: JSON.stringify(contaDoItem(jsonb)) };
+    fechar35(); rm('orcamentos', 'v25-orc-jsonb'); await pausa(100); await assenta35();
+    ok('Peça calculada (revisão): a conta vai para a coluna escondida sempre com as chaves na mesma ordem: com o registro como o banco de verdade devolve (as chaves do jsonb em outra ordem), a janela que volta não acha que o outro aparelho mudou os itens e mantém a quantidade digitada',
+      r.abriu && r.qtd === '4' && r.texto === r.canon && /O que mudou: Observações/.test(r.aviso) && !/Itens/.test(r.aviso) && JSON.stringify(jsonb) !== r.canon, r);
+  });
+
+  await tenta(['Peça calculada (revisão): a janela que volta com a lista de itens como está agora (o outro aparelho também mudou os itens) mostra embaixo da lista a peça calculada que ficou de fora, já cadastrada em Produtos, e "Pôr na lista" a põe de volta com a conta e o produto, sem cadastrar de novo'], async () => {
+    fechar35(); limparAvisos();
+    put('orcamentos', { id: 'v25-orc-fora', numero: 9934, data: hoje(), validade: hoje(), clienteNome: 'Mateus', prazo: '', pagamento: '', status: 'aberto', obs: '', desconto: 0, sinalPct: 0, ordensGeradas: false,
+      itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 2, precoUnit: 40 }] });
+    await pausa(150); await assenta35();
+    comEditarOrcamento('v25-orc-fora'); await pausa(200);
+    const F = FORM;
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Troféu do campeonato'); digita39(campo39(fc, 'qtd'), '2'); pecaNaCalc39(fc, 'v25-fil', '85', '3');
+    campo39(fc, 'cadastrar').checked = true;
+    fc.requestSubmit(); await pausa(200);
+    const prod = S.produtos.find(p => p.nome === 'Troféu do campeonato'), nProd = S.produtos.filter(p => p.nome === 'Troféu do campeonato').length;
+    const v = { reabrir: F.o.reabrir, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos: [], feito: true, aviso: 'Outro aparelho mudou o orçamento nº 9934 pouco antes.' };
+    F.sujo = false; fecharModal();
+    // o outro aparelho mudou a quantidade do Vaso (a lista de itens) e gravou antes
+    const rec = byId('orcamentos', 'v25-orc-fora');
+    igualar(rec, { ...copia(rec), itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 3, precoUnit: 40 }] });
+    const abriu = abrirDeNovo(v), fo = FORM && FORM.form;
+    const aviso = norm39(($('#modal .form-voltou') || {}).textContent || ''), fora = fo ? $$('.com-fora [data-fora]', fo).map(x => norm39(x.textContent)) : [];
+    const itens0 = fo ? linhas39(fo).map(x => naLinha39(x, 'descricao').value) : [];
+    const b = fo && fo.querySelector('.com-fora button');
+    if (b) b.click();
+    await pausa(100);
+    const linhas = fo ? linhas39(fo) : [], t = linhas.find(x => naLinha39(x, 'descricao').value === 'Troféu do campeonato');
+    const r = { abriu, aviso, fora, itens0, depois: linhas.map(x => naLinha39(x, 'descricao').value), produto: t ? naLinha39(t, 'produtoId').value : null,
+      conta: t ? contaDoItem(naLinha39(t, 'conta').value) : null, sobrou: fo ? !!fo.querySelector('.com-fora') : true, nProd2: S.produtos.filter(p => p.nome === 'Troféu do campeonato').length };
+    fechar35();
+    if (prod) rm('produtos', prod.id);
+    rm('orcamentos', 'v25-orc-fora'); await pausa(100); await assenta35();
+    ok('Peça calculada (revisão): a janela que volta com a lista de itens como está agora (o outro aparelho também mudou os itens) mostra embaixo da lista a peça calculada que ficou de fora, já cadastrada em Produtos, e "Pôr na lista" a põe de volta com a conta e o produto, sem cadastrar de novo',
+      !!prod && nProd === 1 && r.abriu && /Itens: o outro aparelho também mudou/.test(aviso) && aviso.includes('A peça calculada “Troféu do campeonato” ficou logo abaixo da lista') && aviso.includes('Ela já está em Produtos.') &&
+      fora.length === 1 && fora[0].includes('Troféu do campeonato') && fora[0].includes('já está em Produtos') && iguais(itens0, ['Vaso 25']) && iguais(r.depois, ['Vaso 25', 'Troféu do campeonato']) &&
+      r.produto === prod.id && !!r.conta && r.conta.materiais[0].pesoG === 85 && !r.sobrou && r.nProd2 === 1, r);
+  });
+
+  await tenta(['Peça calculada (revisão): o nome da peça que ficou de fora da lista aparece como texto, embaixo da lista e no aviso (nada do que foi digitado vira HTML)'], async () => {
+    const box = document.createElement('form'), mal = '<img src=x onerror="window.__inj39=1">';
+    box.innerHTML = '<div data-rows="itens"><div class="rows-body"></div></div>';
+    const aviso = comPecasDeFora([{ produtoId: '', descricao: mal, qtd: '1', precoUnit: '10', conta: JSON.stringify(contaDoItem({ materiais: [{ filamentoId: 'v25-fil', pesoG: 5 }], custo: 2 })) }], box);
+    const voltou = document.createElement('div');
+    voltou.innerHTML = `<p>${esc(aviso)}</p>`;                    // o aviso entra na janela que voltou com esc(), como os outros (abrirDeNovo)
+    await pausa(50);
+    const fora = box.querySelector('.com-fora');
+    ok('Peça calculada (revisão): o nome da peça que ficou de fora da lista aparece como texto, embaixo da lista e no aviso (nada do que foi digitado vira HTML)',
+      !!fora && !fora.querySelector('img') && fora.textContent.includes(mal) && !voltou.querySelector('img') && voltou.textContent.includes(mal) && !window.__inj39, { html: fora && fora.innerHTML.slice(0, 300) });
+  });
+
+  await tenta(['Peça calculada (revisão): o orçamento excluído no outro aparelho depois de a calculadora cadastrar o produto: nada do orçamento é gravado, e o aviso diz que o produto continua em Produtos (e não "Nada foi gravado")'], async () => {
+    fechar35(); limparAvisos();
+    put('orcamentos', { id: 'v25-orc-exc', numero: 9935, data: hoje(), validade: hoje(), clienteNome: 'Mateus', prazo: '', pagamento: '', status: 'aberto', obs: '', desconto: 0, sinalPct: 0, ordensGeradas: false,
+      itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 1, precoUnit: 40 }] });
+    await pausa(150); await assenta35();
+    comEditarOrcamento('v25-orc-exc'); await pausa(200);
+    const fo = FORM.form;
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Porta-retrato 25'); pecaNaCalc39(fc, 'v25-fil', '60', '2');
+    campo39(fc, 'cadastrar').checked = true;
+    fc.requestSubmit(); await pausa(200);
+    // a exclusão do orçamento (a do outro aparelho) já chegou aqui
+    novoGrupo(); rm('orcamentos', 'v25-orc-exc'); novoGrupo(); await pausa(150); await assenta35();
+    limparAvisos();
+    fo.requestSubmit(); await pausa(250);
+    const avisos = $$('#toasts .toast').map(x => norm39(x.textContent)), prod = S.produtos.find(p => p.nome === 'Porta-retrato 25');
+    const r = { avisos, aberto: !!$('#modal.open'), prod: !!prod, orc: !!byId('orcamentos', 'v25-orc-exc') };
+    fechar35(); limparAvisos();
+    if (prod) rm('produtos', prod.id);
+    await pausa(100); await assenta35();
+    ok('Peça calculada (revisão): o orçamento excluído no outro aparelho depois de a calculadora cadastrar o produto: nada do orçamento é gravado, e o aviso diz que o produto continua em Produtos (e não "Nada foi gravado")',
+      r.prod && !r.orc && !r.aberto && avisos.some(a => a.includes('Outro aparelho excluiu o orçamento nº 9935 enquanto ele estava aberto aqui. O orçamento não foi gravado, mas o produto “Porta-retrato 25” já tinha entrado em Produtos e continua lá.')) &&
+      !avisos.some(a => a.includes('Nada foi gravado')), r);
+  });
+
+  // 39c. correções da 2ª revisão da versão 25: na janela do orçamento que volta, só ficam de fora as peças postas ou recalculadas aqui, e a que
+  // a lista de agora já tem (o mesmo nome) vem com "Trocar na lista" (a peça não fica duas vezes nem com o total errado); os produtos que a
+  // calculadora cadastrou voltam com a janela; o % do sinal com as casas na venda; o nome igual sem acento e com espaço duplo; a pergunta do
+  // nome igual com os botões grandes (o Enter em "Não cadastrar"); "Conferir depois" com a caixa já marcada; o link Conferir que continua o
+  // mesmo ao sair do valor vazio; o valor un. com fração de centavo; a mesma peça em duas linhas do pedido; o lucro que fecha com as linhas
+  // mostradas; a Configuração que não pula quando o quadro some ou volta pelo outro aparelho.
+  fechar35(); limparAvisos();
+  const conta39c = (g, em = hoje()) => contaDoItem({ materiais: [{ filamentoId: 'v25-fil', pesoG: g }], horas: 3, maoObra: [{ etapa: 'Preparo e embalagem', pessoaId: '', minutos: 10 }], insumos: [], extras: 0, custo: 17.01, em });
+  const orc39c = (id, numero, itens) => put('orcamentos', { id, numero, data: hoje(), validade: hoje(), clienteNome: 'Mateus', prazo: '', pagamento: '', status: 'aberto', obs: '', desconto: 0, sinalPct: 0, ordensGeradas: false, itens });
+  const linhasTxt39c = fo => linhas39(fo).map(x => { const c = contaDoItem(naLinha39(x, 'conta').value); return { d: naLinha39(x, 'descricao').value, q: naLinha39(x, 'qtd').value, p: naLinha39(x, 'precoUnit').value, g: c ? c.materiais[0].pesoG : 0 }; });
+  const totalJanela39c = fo => totalOrcamento({ itens: comItensOrc(lerCampos(fo, FORM.o.fields).itens) }).total;
+  const trofeus39c = l => l.filter(x => x.d === 'Troféu');
+  // O orçamento com o Vaso 25 (2 × R$ 40) e a peça calculada Troféu (2 × R$ 45, 85 g). A janela daqui faz aqui(F); o outro aparelho muda o
+  // registro com outro(r) e grava antes (chega aqui); a janela volta como na recusa (abrirDeNovo). Devolve o aviso, o que ficou de fora, os
+  // rótulos dos botões e as linhas antes e depois de tocar no primeiro botão.
+  const volta39c = async ({ id, numero, emConta = hoje(), aqui, outro }) => {
+    fechar35(); limparAvisos();
+    orc39c(id, numero, [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 2, precoUnit: 40 }, { produtoId: '', descricao: 'Troféu', qtd: 2, precoUnit: 45, conta: conta39c(85, emConta) }]);
+    await pausa(150); await assenta35();
+    comEditarOrcamento(id); await pausa(200);
+    const F = FORM;
+    await aqui(F);
+    const v = { reabrir: F.o.reabrir, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos: [], feito: true, aviso: `Outro aparelho mudou o orçamento nº ${numero} pouco antes.` };
+    F.sujo = false; fecharModal();
+    const rec = byId('orcamentos', id);
+    igualar(rec, outro(copia(rec)));
+    const abriu = abrirDeNovo(v), fo = FORM && FORM.form;
+    const r = { abriu, aviso: norm39(($('#modal .form-voltou') || {}).textContent || ''), fora: fo ? $$('.com-fora [data-fora]', fo).map(x => norm39(x.textContent).trim()) : [],
+      botoes: fo ? $$('.com-fora button', fo).map(b => b.textContent.trim()) : [], antes: fo ? linhasTxt39c(fo) : [] };
+    const b = fo && fo.querySelector('.com-fora button');
+    if (b) b.click();
+    await pausa(100);
+    r.depois = fo ? linhasTxt39c(fo) : []; r.total = fo ? totalJanela39c(fo) : null;
+    fechar35(); rm('orcamentos', id); await pausa(100); await assenta35();
+    return r;
+  };
+  // "Mudar a conta" do Troféu (a 2ª linha) na janela F: muda o peso e/ou o valor por peça e usa
+  const mudarTrofeu39c = async (F, { g, preco }) => {
+    comCalcularPeca(linhas39(F.form)[1].querySelector('.row-extra button')); await pausa(150);
+    const fc = FORM.form;
+    if (g !== undefined) digita39(naLinha39(fc.querySelector('[data-rows="materiais"] .row'), 'pesoG'), String(g));
+    if (preco !== undefined) digita39(campo39(fc, 'precoUnit'), String(preco));
+    fc.requestSubmit(); await pausa(150);
+  };
+  const qtdVaso39c = r => ({ ...r, itens: [{ ...r.itens[0], qtd: 3 }, ...r.itens.slice(1)] });
+  const semConta39c = r => ({ ...r, itens: r.itens.map(i => { const x = { ...i }; delete x.conta; return x; }) });     // uma aba na versão 24 regravou a lista
+  const vaso4_39c = async F => { digita39(naLinha39(linhas39(F.form)[0], 'qtd'), '4'); };
+
+  await tenta(['Peça calculada (revisão 2): a conta recalculada aqui de uma peça que a lista que voltou já tem (o mesmo nome) vem com "Trocar na lista", que troca aquela linha no mesmo lugar: a peça fica uma vez só e o total é o certo (o outro aparelho mudou o Vaso; ou os dois recalcularam a peça)',
+    'Peça calculada (revisão 2): também "Trocar na lista" com a conta de ontem em que só o valor por peça mudou (45 → 50) e com a lista que uma aba da versão 24 regravou sem a conta: a peça fica uma vez só'], async () => {
+    const r1 = await volta39c({ id: 'v25-orc-tr1', numero: 9936, aqui: F => mudarTrofeu39c(F, { g: 100 }), outro: qtdVaso39c });
+    const r2 = await volta39c({ id: 'v25-orc-tr2', numero: 9937, aqui: F => mudarTrofeu39c(F, { g: 100 }), outro: r => ({ ...r, itens: [r.itens[0], { ...r.itens[1], conta: conta39c(120) }] }) });
+    const certo = r => r.abriu && r.fora.length === 1 && iguais(r.botoes, ['Trocar na lista']) && r.fora[0].includes('A lista já tem uma linha com este nome') &&
+      r.aviso.includes('o botão Trocar na lista põe a sua conta no lugar dela') && !r.aviso.includes('com o botão Pôr na lista') && trofeus39c(r.depois).length === 1 &&
+      !!r.depois[1] && r.depois[1].d === 'Troféu' && r.depois[1].g === 100 && r.depois[1].p === '45';
+    ok('Peça calculada (revisão 2): a conta recalculada aqui de uma peça que a lista que voltou já tem (o mesmo nome) vem com "Trocar na lista", que troca aquela linha no mesmo lugar: a peça fica uma vez só e o total é o certo (o outro aparelho mudou o Vaso; ou os dois recalcularam a peça)',
+      certo(r1) && r1.depois[0].q === '3' && r1.total === 3 * 40 + 2 * 45 && certo(r2) && r2.total === 2 * 40 + 2 * 45, { r1, r2 });
+    const r3 = await volta39c({ id: 'v25-orc-tr3', numero: 9938, emConta: addDias(hoje(), -1), aqui: F => mudarTrofeu39c(F, { preco: 50 }), outro: qtdVaso39c });
+    const r4 = await volta39c({ id: 'v25-orc-tr4', numero: 9939, aqui: F => mudarTrofeu39c(F, { g: 100 }), outro: r => ({ ...semConta39c(r), obs: 'Entregar na escola' }) });
+    ok('Peça calculada (revisão 2): também "Trocar na lista" com a conta de ontem em que só o valor por peça mudou (45 → 50) e com a lista que uma aba da versão 24 regravou sem a conta: a peça fica uma vez só',
+      r3.abriu && iguais(r3.botoes, ['Trocar na lista']) && trofeus39c(r3.depois).length === 1 && r3.depois[1].p === '50' && r3.depois[1].g === 85 && r3.total === 3 * 40 + 2 * 50 &&
+      r4.abriu && iguais(r4.botoes, ['Trocar na lista']) && trofeus39c(r4.depois).length === 1 && r4.depois[1].g === 100 && r4.total === 2 * 40 + 2 * 45, { r3, r4 });
+  });
+
+  await tenta(['Peça calculada (revisão 2): a peça que a janela não mexeu não volta oferecida como "de fora": nem a que o outro aparelho tirou da lista (pôr de volta desfazia a exclusão dele), nem a que ele recalculou, nem a que uma aba da versão 24 regravou sem a conta'], async () => {
+    const s1 = await volta39c({ id: 'v25-orc-nm1', numero: 9940, aqui: vaso4_39c, outro: r => ({ ...r, itens: [r.itens[0]] }) });
+    const s2 = await volta39c({ id: 'v25-orc-nm2', numero: 9941, aqui: vaso4_39c, outro: r => ({ ...r, itens: [r.itens[0], { ...r.itens[1], conta: conta39c(120) }] }) });
+    const s3 = await volta39c({ id: 'v25-orc-nm3', numero: 9942, aqui: vaso4_39c, outro: r => ({ ...semConta39c(r), obs: 'Ligar antes' }) });
+    const nada = r => r.abriu && !r.fora.length && !/logo abaixo da lista/.test(r.aviso) && /a lista voltou como está agora/.test(r.aviso);
+    ok('Peça calculada (revisão 2): a peça que a janela não mexeu não volta oferecida como "de fora": nem a que o outro aparelho tirou da lista (pôr de volta desfazia a exclusão dele), nem a que ele recalculou, nem a que uma aba da versão 24 regravou sem a conta',
+      nada(s1) && iguais(s1.depois.map(x => x.d), ['Vaso 25']) && nada(s2) && trofeus39c(s2.depois).length === 1 && s2.depois[1].g === 120 && nada(s3) && trofeus39c(s3.depois).length === 1, { s1, s2, s3 });
+  });
+
+  // controle (passa também antes da correção): a peça nova com o nome de um item que continua na lista entra numa linha nova
+  await tenta(['Peça calculada (revisão 2): a peça nova com o nome de um item que a janela manteve na lista vem com "Pôr na lista" e entra numa linha nova (o item que estava fica)'], async () => {
+    const r = await volta39c({ id: 'v25-orc-nova', numero: 9943, outro: qtdVaso39c, aqui: async () => {
+      comCalcularPeca(); await pausa(150);
+      const fc = FORM.form;
+      digita39(campo39(fc, 'nome'), 'Vaso 25'); pecaNaCalc39(fc, 'v25-fil', '30', '1');
+      fc.requestSubmit(); await pausa(150);
+    } });
+    ok('Peça calculada (revisão 2): a peça nova com o nome de um item que a janela manteve na lista vem com "Pôr na lista" e entra numa linha nova (o item que estava fica)',
+      r.abriu && iguais(r.botoes, ['Pôr na lista']) && r.depois.filter(x => x.d === 'Vaso 25').length === 2 && r.depois[0].q === '3' && r.depois.some(x => x.d === 'Vaso 25' && x.g === 30) && trofeus39c(r.depois).length === 1, r);
+  });
+
+  await tenta(['Peça calculada (revisão 2): depois de a janela do orçamento voltar uma vez, o orçamento excluído no outro aparelho ainda avisa que o produto cadastrado pela calculadora continua em Produtos (e não "Nada foi gravado")'], async () => {
+    fechar35(); limparAvisos();
+    orc39c('v25-orc-leva', 9945, [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 1, precoUnit: 40 }]);
+    await pausa(150); await assenta35();
+    comEditarOrcamento('v25-orc-leva'); await pausa(200);
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Porta-retrato 25c'); pecaNaCalc39(fc, 'v25-fil', '60', '2');
+    campo39(fc, 'cadastrar').checked = true;
+    fc.requestSubmit(); await pausa(200); await assenta35();
+    // o outro aparelho muda só a observação e grava antes (ainda não chegou aqui): o salvar daqui volta recusado e a janela volta (de verdade)
+    doOutro37([{ c: 'orcamentos', i: 'v25-orc-leva', t: 'mudar', p: [{ s: { obs: 'Embrulhar para presente' } }] }], false);
+    await enviar37();
+    const voltou = { aberta: titulo35(), nota: txt35($('#modal .form-voltou')) };
+    // depois o outro aparelho exclui o orçamento (a exclusão chega aqui), e esta janela salva de novo
+    doOutro37([{ c: 'orcamentos', i: 'v25-orc-leva', t: 'apagar', p: [] }]);
+    await pausa(100); limparAvisos();
+    if ($('#modal.open form')) { $('#modal form').requestSubmit(); await pausa(250); }
+    const avisos = $$('#toasts .toast').map(t => norm39(t.textContent)), prod = S.produtos.find(p => p.nome === 'Porta-retrato 25c');
+    fechar35(); limparAvisos();
+    if (prod) rm('produtos', prod.id);
+    await pausa(100); await assenta35();
+    ok('Peça calculada (revisão 2): depois de a janela do orçamento voltar uma vez, o orçamento excluído no outro aparelho ainda avisa que o produto cadastrado pela calculadora continua em Produtos (e não "Nada foi gravado")',
+      voltou.aberta === 'Orçamento nº 9945' && /a janela voltou com o que você digitou/.test(voltou.nota) && !!prod && !byId('orcamentos', 'v25-orc-leva') &&
+      avisos.some(a => a.includes('O orçamento não foi gravado, mas o produto “Porta-retrato 25c” já tinha entrado em Produtos e continua lá.')) && !avisos.some(a => a.includes('Nada foi gravado')), { voltou, avisos });
+  });
+
+  await tenta(['Registrar a venda do orçamento (revisão 2): o % do sinal combinado aparece com as casas que entram na conta (33,33%), como no PDF e no WhatsApp'], async () => {
+    fechar35(); limparAvisos();
+    put('orcamentos', { id: 'v25-orc-sinal', numero: 9944, data: hoje(), validade: hoje(), clienteNome: 'Elis', prazo: '', pagamento: '', status: 'aprovado', obs: '', desconto: 0, sinalPct: 33.33, ordensGeradas: false,
+      itens: [{ produtoId: '', descricao: 'Peça grande', qtd: 1, precoUnit: 1000 }] });
+    await pausa(150); await assenta35();
+    comFaturarOrcamento('v25-orc-sinal'); await pausa(200);
+    const prev = norm39(($('#modal.open #preview') || {}).textContent || '');
+    fechar35(); rm('orcamentos', 'v25-orc-sinal'); await pausa(100); await assenta35();
+    ok('Registrar a venda do orçamento (revisão 2): o % do sinal combinado aparece com as casas que entram na conta (33,33%), como no PDF e no WhatsApp',
+      prev.includes('Sinal combinado (33,33%)') && prev.includes(norm39(brl(333.3))) && !prev.includes('(33,3%)'), { prev: prev.slice(-400) });
+  });
+
+  await tenta(['Calculadora (revisão 2): o nome igual ao de um produto sem o acento, com espaço duplo ou em maiúsculas pergunta antes de cadastrar (nas listas os dois apareciam iguais)',
+    'Calculadora (revisão 2): a pergunta do nome igual é a do sistema, com o cursor em "Não cadastrar" (o 2º Enter de quem apertou duas vezes no Usar não cadastra), e não a do navegador: "Não cadastrar" desmarca a caixa e volta para a conta; "Cadastrar outro com o mesmo nome" cadastra uma vez e a linha aponta para ele'], async () => {
+    fechar35(); limparAvisos();
+    put('produtos', { id: 'v25-lua', nome: 'Luminária lua 25', materiais: [{ filamentoId: 'v25-fil', pesoG: 40 }], horas: 2, estoque: 0, precos: { direta: 60 } });
+    await pausa(150); await assenta35();
+    const nativas = [], conf0 = window.confirm, res = {};
+    window.confirm = m => { nativas.push(m); return true; };
+    try {
+      for (const nome of ['Luminaria lua 25', 'Luminária  lua 25', 'LUMINÁRIA LUA 25']) {
+        comEditarOrcamento(); await pausa(200);
+        comCalcularPeca(); await pausa(150);
+        const fc = FORM.form, n0 = S.produtos.length;
+        digita39(campo39(fc, 'nome'), nome); pecaNaCalc39(fc, 'v25-fil', '40', '2');
+        campo39(fc, 'cadastrar').checked = true;
+        fc.requestSubmit(); await pausa(150);
+        const pq = pergunta33();
+        res[nome] = { pq, foco: document.activeElement ? document.activeElement.textContent : '', n: S.produtos.length - n0 };
+        if (nome === 'Luminaria lua 25' && pq) {
+          resposta33('Não cadastrar'); await pausa(80);
+          res.nao = { calc: !!FORM && FORM.form === fc && !fc.hidden && !!FORM.baixo, caixa: campo39(fc, 'cadastrar').checked, n: S.produtos.length - n0 };
+          campo39(fc, 'cadastrar').checked = true;
+          fc.requestSubmit(); await pausa(150);
+          if (pergunta33()) resposta33('Cadastrar outro com o mesmo nome');
+          await pausa(200);
+          const novos = S.produtos.filter(p => p.nome === 'Luminaria lua 25');
+          res.sim = { n: novos.length, item: !!FORM && !!FORM.form && !!novos[0] && linhas39(FORM.form).some(x => naLinha39(x, 'produtoId').value === novos[0].id) };
+          novos.forEach(p => rm('produtos', p.id));
+        }
+        S.produtos.filter(p => p.id !== 'v25-lua' && /^lumin/i.test(p.nome)).forEach(p => rm('produtos', p.id));     // (o código de antes cadastrava)
+        fechar35();
+      }
+    } finally { window.confirm = conf0; }
+    rm('produtos', 'v25-lua'); await pausa(100); await assenta35();
+    const perguntou = nome => !!res[nome] && !!res[nome].pq && res[nome].pq.titulo === 'Produto com o mesmo nome' && res[nome].n === 0;
+    ok('Calculadora (revisão 2): o nome igual ao de um produto sem o acento, com espaço duplo ou em maiúsculas pergunta antes de cadastrar (nas listas os dois apareciam iguais)',
+      perguntou('Luminaria lua 25') && perguntou('Luminária  lua 25') && perguntou('LUMINÁRIA LUA 25'), res);
+    const a = res['Luminaria lua 25'] || {};
+    ok('Calculadora (revisão 2): a pergunta do nome igual é a do sistema, com o cursor em "Não cadastrar" (o 2º Enter de quem apertou duas vezes no Usar não cadastra), e não a do navegador: "Não cadastrar" desmarca a caixa e volta para a conta; "Cadastrar outro com o mesmo nome" cadastra uma vez e a linha aponta para ele',
+      !nativas.length && !!a.pq && a.pq.botoes.join('|') === 'Cadastrar outro com o mesmo nome|Não cadastrar' && a.foco === 'Não cadastrar' && !!res.nao && res.nao.calc && res.nao.caixa === false &&
+      res.nao.n === 0 && !!res.sim && res.sim.n === 1 && res.sim.item, { nativas, res });
+  });
+
+  await tenta(['Conferir os valores do custo (revisão 2): "Conferir depois" com a caixa "Conferi" já marcada deixa a caixa à vista na linha recolhida, e o Salvar grava a marca (não diz "Nada mudou")'], async () => {
+    fechar35(); limparAvisos();
+    gesConferirDepois = false; gesRascunho = null;
+    Object.assign(S.config, { custoConferido: false }); saveMeta('config'); await pausa(100); await assenta35();
+    ir('config'); await pausa(350); render(); await pausa(80);
+    $('#main #ges-conferir [name="custoConferido"]').click();
+    const b1 = $$('#main #ges-conferir button').find(b => b.textContent.trim() === 'Conferir depois');
+    b1.click(); await pausa(80);
+    const mini = $('#main #ges-conferir-mini'), caixa = mini && mini.querySelector('[name="custoConferido"]');
+    const r1 = { mini: !!mini, caixa: !!caixa && caixa.checked, aviso: !$('#main form > .actions [data-ges-rascunho]').hidden };
+    limparAvisos();
+    $('#main form').requestSubmit(); await pausa(250); await assenta35();
+    const avisos = $$('#toasts .toast').map(t => t.textContent), r2 = { conferido: S.config.custoConferido, banco: (noBanco('meta', 'config') || {}).custoConferido, avisos };
+    gesConferirDepois = false; gesRascunho = null; Object.assign(S.config, { custoConferido: false }); saveMeta('config'); render();
+    await pausa(100); await assenta35();
+    ok('Conferir os valores do custo (revisão 2): "Conferir depois" com a caixa "Conferi" já marcada deixa a caixa à vista na linha recolhida, e o Salvar grava a marca (não diz "Nada mudou")',
+      r1.mini && r1.caixa && r1.aviso && r2.conferido === true && r2.banco === true && avisos.some(t => t.startsWith('Configuração salva.')) && !avisos.some(t => t.startsWith('Nada mudou')), { r1, r2 });
+  });
+
+  await tenta(['Calculadora (revisão 2): sair do valor por peça vazio põe a sugestão só no campo; o link "Conferir" da prévia continua o mesmo (antes a prévia era redesenhada no meio do clique e o 1º toque nele se perdia)'], async () => {
+    fechar35(); limparAvisos();
+    Object.assign(S.config, { custoConferido: false }); saveMeta('config'); await pausa(80);
+    comEditarOrcamento(); await pausa(200);
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form;
+    digita39(campo39(fc, 'nome'), 'Suporte'); digita39(campo39(fc, 'qtd'), '2'); pecaNaCalc39(fc, 'v25-fil', '60', '3');
+    const preco = campo39(fc, 'precoUnit'), sug = preco.value;
+    preco.focus(); digita39(preco, '');
+    const link = fc.querySelector('#preview .aviso-custo a');
+    preco.blur(); await pausa(30);
+    const r = { sug, link: !!link, mesmo: !!link && link.isConnected && fc.querySelector('#preview .aviso-custo a') === link, campo: preco.value };
+    fechar35();
+    ok('Calculadora (revisão 2): sair do valor por peça vazio põe a sugestão só no campo; o link "Conferir" da prévia continua o mesmo (antes a prévia era redesenhada no meio do clique e o 1º toque nele se perdia)',
+      numTexto(sug) > 0 && r.link && r.mesmo && r.campo === sug, r);
+  });
+
+  await tenta(['Centavos (revisão 2): o valor un. com fração de centavo (0,035) fica no campo como entra na conta (0,04) quando o cursor sai dele, e a prévia avisa enquanto se digita; o preço do catálogo com 3 casas entra em centavos (1,26)'], async () => {
+    fechar35(); limparAvisos();
+    put('produtos', { id: 'v25-quebrado', nome: 'Etiqueta 25', materiais: [{ filamentoId: 'v25-fil', pesoG: 1 }], horas: 0.1, estoque: 0, precos: { direta: 1.255 } });
+    await pausa(150); await assenta35();
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form, r0 = linhas39(fo)[0];
+    naLinha39(r0, 'descricao').value = 'Etiqueta adesiva'; digita39(naLinha39(r0, 'qtd'), '2000');
+    const pu = naLinha39(r0, 'precoUnit');
+    pu.focus(); digita39(pu, '0,035');
+    const prev = norm39($('#preview', fo).textContent), campoAntes = pu.value;
+    pu.blur(); await pausa(30);
+    const campoDepois = pu.value;
+    $('[data-add-row="itens"]', fo).click(); await pausa(50);
+    const r1 = linhas39(fo)[1], sel = naLinha39(r1, 'produtoId');
+    sel.value = 'v25-quebrado'; sel.dispatchEvent(new Event('input', { bubbles: true })); await pausa(30);
+    const catalogo = naLinha39(r1, 'precoUnit').value, total = totalJanela39c(fo);
+    fechar35(); rm('produtos', 'v25-quebrado'); await pausa(100); await assenta35();
+    ok('Centavos (revisão 2): o valor un. com fração de centavo (0,035) fica no campo como entra na conta (0,04) quando o cursor sai dele, e a prévia avisa enquanto se digita; o preço do catálogo com 3 casas entra em centavos (1,26)',
+      campoAntes === '0,035' && prev.includes(norm39('O valor un. vale só com centavos: Etiqueta adesiva fica em ' + brl(0.04) + '.')) && campoDepois === '0,04' && catalogo === '1,26' && total === 81.26,
+      { prev: prev.slice(-300), campoAntes, campoDepois, catalogo, total });
+  });
+
+  await tenta(['Pedido do orçamento (revisão 2): a mesma peça em duas linhas do pedido (uma com 1 centavo a menos) conta como um item só no nome curto, e a devolução diz o valor un. de cada linha e onde estão as outras peças'], async () => {
+    fechar35(); limparAvisos();
+    const itens = comItensParaVenda({ itens: [{ produtoId: 'v25-prod', descricao: 'Vaso 25', qtd: 3, precoUnit: 40 }], desconto: 0.01 });
+    const v = registrarVenda({ data: hoje(), canalId: 'direta', frete: 0, itens: itens.map(i => ({ produtoId: i.produtoId, produtoNome: i.descricao, qtd: i.qtd, precoUnit: i.precoUnit })) });
+    const resumo = resumoItensVenda(v), resumo2 = resumoItensVenda({ itens: [...v.itens, { produtoId: '', produtoNome: 'Caixa de presente', qtd: 1, precoUnit: 5 }] });
+    await pausa(100); await assenta35();
+    comNovaDevolucao(v.id); await pausa(150);
+    const fo = FORM && FORM.form, sel = fo && campoDoForm(fo, 'itemDevolvido'), opcoes = sel ? [...sel.options].map(o => o.textContent) : [];
+    let aviso = '';
+    if (sel) { sel.value = sel.options[1].value; sel.dispatchEvent(new Event('input', { bubbles: true })); digita39(campoDoForm(fo, 'qtd'), '3'); aviso = norm39($('#preview', fo).textContent); }
+    fechar35();
+    excluirVenda(byId('vendas', v.id)); await pausa(100); await assenta35();
+    ok('Pedido do orçamento (revisão 2): a mesma peça em duas linhas do pedido (uma com 1 centavo a menos) conta como um item só no nome curto, e a devolução diz o valor un. de cada linha e onde estão as outras peças',
+      iguais(itens.map(i => [i.qtd, i.precoUnit]), [[1, 39.99], [2, 40]]) && resumo === 'Vaso 25' && resumo2 === 'Vaso 25 + 1 item' &&
+      iguais(opcoes, ['— escolha o item —', 'Vaso 25 (1 vendida a ' + brl(39.99) + ')', 'Vaso 25 (2 vendidas a ' + brl(40) + ')']) &&
+      aviso.includes('Informe quantas peças voltaram: de 1 a 1. As outras 2 de Vaso 25 estão em outra linha do pedido'), { itens, resumo, resumo2, opcoes, aviso });
+  });
+
+  await tenta(['Lucro (revisão 2): na calculadora, valor por peça − imposto − custo de uma peça = lucro por peça com os centavos mostrados, em 150 contas sorteadas (antes errava 1 centavo em cerca de 1 de cada 4)',
+    'Lucro (revisão 2): na prévia do orçamento, total − custo estimado − imposto = lucro estimado com os centavos mostrados, em 150 orçamentos sorteados; o custo estimado continua o exato (o do pedido)'], async () => {
+    fechar35(); limparAvisos();
+    const cts = t => Math.round(reais39(t) * 100);
+    const linhas = box => (box ? $$('div', box) : []).filter(d => d.querySelector(':scope > span') && d.querySelector(':scope > b')).map(d => [norm39(d.querySelector(':scope > span').textContent).trim(), d.querySelector(':scope > b').textContent]);
+    comEditarOrcamento(); await pausa(200);
+    comCalcularPeca(); await pausa(150);
+    const fc = FORM.form, errosC = [];
+    digita39(campo39(fc, 'nome'), 'Peça sorteada');
+    for (let n = 0; n < 150; n++) {
+      pecaNaCalc39(fc, 'v25-fil', paraCampo(entre39(1, 4000) / 10), paraCampo(entre39(1, 120) / 10));
+      if (sorte39() < 0.5) digita39(campo39(fc, 'precoUnit'), paraCampo(entre39(100, 50000) / 100)); else comCalcUsarSugerido();
+      const L = linhas($('#preview .com-calc-preco', fc)), iv = L.findIndex(x => x[0] === 'Valor por peça'), il = L.findIndex(x => x[0] === 'Lucro por peça');
+      if (iv < 0 || il < 0) { errosC.push({ n, L }); continue; }
+      const soma = L.slice(iv, il).reduce((s, x) => s + cts(x[1]), 0), lucro = cts(L[il][1].split('·')[0]);
+      if (soma !== lucro) errosC.push({ n, L });
+    }
+    fechar35();
+    comEditarOrcamento(); await pausa(200);
+    const fo = FORM.form, r0 = linhas39(fo)[0], sel = naLinha39(r0, 'produtoId'), p = byId('produtos', 'v25-prod'), custo1 = custoProduto(p).custo, errosO = [];
+    sel.value = 'v25-prod'; sel.dispatchEvent(new Event('input', { bubbles: true }));
+    for (let n = 0; n < 150; n++) {
+      const q = entre39(1, 30);
+      digita39(naLinha39(r0, 'qtd'), String(q)); digita39(naLinha39(r0, 'precoUnit'), paraCampo(entre39(500, 30000) / 100));
+      const L = Object.fromEntries(linhas($('#preview .calc', fo))), lk = Object.keys(L).find(k => k.startsWith('Lucro estimado')), ik = Object.keys(L).find(k => k.startsWith('Imposto'));
+      const certo = !!lk && !!ik && cts(L['Total do orçamento']) - cts(L['Custo estimado']) - cts(L[ik]) === cts(L[lk]) && L['Custo estimado'] === brl(custo1 * q);
+      if (!certo) errosO.push({ q, L });
+    }
+    fechar35();
+    ok('Lucro (revisão 2): na calculadora, valor por peça − imposto − custo de uma peça = lucro por peça com os centavos mostrados, em 150 contas sorteadas (antes errava 1 centavo em cerca de 1 de cada 4)',
+      !errosC.length, { quantos: errosC.length, exemplos: errosC.slice(0, 2) });
+    ok('Lucro (revisão 2): na prévia do orçamento, total − custo estimado − imposto = lucro estimado com os centavos mostrados, em 150 orçamentos sorteados; o custo estimado continua o exato (o do pedido)',
+      !errosO.length, { quantos: errosO.length, exemplos: errosO.slice(0, 2) });
+  });
+
+  await tenta(['Conferir os valores do custo (revisão 2): quando o outro aparelho marca "Conferi" (o quadro some) e depois desmarca (o quadro volta), o painel que estava à vista na Configuração fica no mesmo lugar da tela'], async () => {
+    fechar35(); limparAvisos();
+    gesConferirDepois = false; gesRascunho = null;
+    Object.assign(S.config, { custoConferido: false }); saveMeta('config'); await pausa(100); await assenta35();
+    ir('config'); await pausa(350); render(); await pausa(80);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const energia = () => $$('#main .panel h2').find(x => /Energia e impressora/.test(x.textContent));
+    const topo = () => { const h = energia(); return h ? Math.round(h.getBoundingClientRect().top) : null; };
+    window.scrollTo(0, energia().getBoundingClientRect().top + scrollY - 80); await pausa(80);
+    const antes = topo(), q0 = !!$('#main #ges-conferir');
+    doOutro37([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { custoConferido: true } }] }]);
+    await pausa(700);
+    const depois = topo(), q1 = !!$('#main #ges-conferir');
+    doOutro37([{ c: 'meta', i: 'config', t: 'mesclar', p: [{ s: { custoConferido: false } }] }]);
+    await pausa(700);
+    const volta = topo(), q2 = !!$('#main #ges-conferir');
+    window.scrollTo(0, 0);
+    ok('Conferir os valores do custo (revisão 2): quando o outro aparelho marca "Conferi" (o quadro some) e depois desmarca (o quadro volta), o painel que estava à vista na Configuração fica no mesmo lugar da tela',
+      q0 && !q1 && q2 && antes !== null && depois !== null && volta !== null && Math.abs(depois - antes) <= 2 && Math.abs(volta - antes) <= 2, { antes, depois, volta, q0, q1, q2 });
+  });
+
+  fechar35(); limparAvisos();
+  if (direta39) put('canais', direta39);
+  await pausa(150); await assenta35();
+  window.confirm = confirma39;
   await carregarTudo();
 
   // 29. persistência

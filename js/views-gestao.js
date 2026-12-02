@@ -415,7 +415,10 @@ const gesPaineisConfig = [
     { k: 'socio2Pct', type: 'number', label: 'Parte do sócio 2 no resultado (%)' },
   ] },
 ];
-const gesCamposConfig = gesPaineisConfig.flatMap(p => p.campos);
+/* "Conferi os valores do custo" (config.custoConferido): enquanto não está marcada, a caixa fica no quadro do alto (gesQuadroConferir); depois,
+   no painel Mão de obra e gastos fixos (para desmarcar, se precisar). Ela grava como os outros campos (só o que a pessoa mexeu). */
+const gesCampoConferido = { k: 'custoConferido', type: 'check', full: true, label: 'Conferi os valores do custo' };
+const gesCamposConfig = [...gesPaineisConfig.flatMap(p => p.campos), gesCampoConferido];
 /* Valor do formulário igual ao salvo? Sim/não compara ligado com desligado, número compara o valor e texto compara o texto. */
 const gesIgualCampo = (f, a, b) => (f.type === 'check' ? !!a === !!b : f.type === 'number' ? num(a) === num(b) : String(a ?? '') === String(b ?? ''));
 /* Aviso quando as partes dos sócios não somam 100% ('' quando somam). */
@@ -440,12 +443,15 @@ VIEWS.config = function () {
     metas: '<p class="hint" style="margin-top:10px">As metas aparecem no Painel, comparadas com as vendas do mês. Deixe 0 para não usar.</p>',
     socios: `<p class="aviso txt-sm mt" data-ges-soma-socios${somaSocios ? '' : ' hidden'}>${esc(somaSocios)}</p>
       <p class="hint" style="margin-top:10px">A parte de cada sócio no resultado do caixa aparece no Financeiro, junto com o que cada um já retirou.</p>`,
+    fixos: S.config.custoConferido ? `<div class="grid3 mt">${campo(gesCampoConferido, valores.custoConferido)}</div>` : '',
   };
-  const paineis = gesPaineisConfig.map(p => `<div class="panel"><h2>${esc(p.titulo)}</h2>
+  // cada painel com um id: a parte que estava à vista fica no lugar quando a tela é redesenhada (VIEWS.config.ancora)
+  const paineis = gesPaineisConfig.map(p => `<div class="panel" id="ges-p-${p.id}"><h2>${esc(p.titulo)}</h2>
       <div class="grid3" style="${p.grade || gesGradeConfig}">${p.campos.map(f => campo(dicas[f.k] ? { ...f, hint: dicas[f.k] } : f, valores[f.k])).join('')}</div>${extras[p.id] || ''}</div>`).join('');
   const oculto = gesRascunho ? '' : ' hidden';
   return head('Configuração', 'Tudo que entra no cálculo de custo e lucro') + `
     <form onsubmit="gesSalvarConfig(event)" oninput="gesRascunhar(this, event)" style="margin-bottom:22px">
+      ${gesQuadroConferir(valores)}
       ${paineis}
       ${gesResumoHora()}
       <div class="actions">
@@ -459,6 +465,132 @@ VIEWS.config = function () {
     ${gesPainelCanais()}
     ${typeof shopeePainelConfig === 'function' ? shopeePainelConfig() : ''}`;
 };
+/* Quando a Configuração é redesenhada sem toque (o que chega do outro aparelho; render), o primeiro painel à vista fica no mesmo lugar da tela:
+   o quadro "Conferir os valores do custo" some quando o outro aparelho marca "Conferi" (e volta quando ele desmarca), e tudo o que vinha embaixo
+   dele pulava 1.396 px no celular e 615 px no computador. Se o que está à vista é o próprio quadro (ou a linha dele), nada fica preso: é ele
+   que muda. No celular conta só o que fica abaixo da barra presa do alto. */
+VIEWS.config.ancora = () => {
+  const barra = $('.topbar'), b = barra && barra.getClientRects().length ? barra.getBoundingClientRect() : null, alto = b && getComputedStyle(barra).position !== 'static' ? b.height : 0;
+  const ps = $$('#main .panel').filter(p => p.getClientRects().length), i = ps.findIndex(p => p.getBoundingClientRect().bottom > alto + 1);
+  if (i < 0 || /^ges-conferir/.test(ps[i].id)) return '';
+  const p = ps.slice(i).find(x => x.id && x.getBoundingClientRect().top < innerHeight);
+  return p ? p.id : '';
+};
+
+/* ---------- Conferir os valores do custo ----------
+   No alto da Configuração, enquanto ninguém marcou "Conferi os valores do custo": o custo de cada peça usa estes números e, quando eles ainda
+   são os de fábrica (CONFIG_PADRAO), são os de exemplo do sistema. Cada valor tem uma ajuda para achar o número certo (uma conta pequena com
+   os números da conta de luz, da tomada medidora ou do quanto quer ganhar; o custo real medido da manutenção; as horas impressas nos últimos
+   30 dias, só quando o sistema já tem 30 dias de impressões). "Usar" põe o número no campo da tela, que só vai ao banco ao salvar a
+   configuração, como qualquer campo. Nada muda na conta do custo: só ajuda a pôr os números certos. "Conferir depois" recolhe o quadro numa
+   linha até a página ser aberta de novo (no celular ele ocupa quase duas telas), sem marcar como conferido. */
+const GES_CONF_FMT = { kwh: v => brl(v) + ' por kWh', potencia: v => nf(v) + ' W', valorImpressora: v => brl(v), vidaUtil: v => nf(v) + ' h',
+  manutencaoHora: v => brl(v) + ' por hora', maoObraHora: v => brl(v) + ' por hora', custosFixos: v => brl(v) + ' por mês', horasMes: v => nf(v) + ' h por mês' };
+/* As contas pequenas: [rótulo do 1º número, rótulo do 2º, a conta, o que vem depois do 2º número]. */
+const GES_CONF_CONTAS = {
+  kwh: ['Valor da conta (R$)', 'kWh do mês', (a, b) => arredCentavo(a / b), ''],
+  potencia: ['kWh gastos', 'Horas de impressão', (a, b) => Math.round(a / b * 1000), '× 1000'],
+  maoObraHora: ['Quanto quer ganhar por mês (R$)', 'Horas trabalhadas no mês', (a, b) => arredCentavo(a / b), ''],
+};
+/* Resultado fora do possível: a conta não oferece Usar e diz para conferir (ex.: "2400" kWh em 20 h = 120.000 W). */
+const GES_CONF_LIMITE = {
+  kwh: { max: 5, msg: 'Deu mais de R$ 5 por kWh: confira os dois números da conta de luz.' },
+  potencia: { max: 3000, msg: 'Deu mais de 3.000 W, mais do que uma impressora gasta: confira os números.' },
+};
+let gesConferirDepois = false;
+function gesQuadroConferir(valores) {
+  if (S.config.custoConferido) return '';
+  // recolhido com a caixa "Conferi" já marcada e ainda não salva: ela continua à vista (e vale ao salvar). Sem ela, a tela dizia "Há
+  // alterações que ainda não foram salvas" e o Salvar respondia "Nada mudou na configuração", e a marca se perdia
+  if (gesConferirDepois) return `<div class="panel ges-conf-mini" id="ges-conferir-mini"><p class="muted">O custo das peças usa valores da Configuração ainda não conferidos.</p>
+    ${valores.custoConferido ? campo(gesCampoConferido, true) : ''}<button type="button" class="btn ghost sm" onclick="gesConferirAgora()">Conferir agora</button></div>`;
+  const mr = manutencaoRealHora(), h30 = Math.round(horasImpressas30()), real = mr.horas > 0 && mr.custo > 0 ? arredCentavo(mr.porHora) : null;
+  // as horas dos últimos 30 dias só valem como horas por mês com 30 dias de impressões: com menos, o quadro diz quantos dias são e não propõe
+  const dias = diasDeImpressao(), mes = h30 > 0 && dias >= 30;
+  const horasTxt = mes ? ` Nos últimos 30 dias, a impressora imprimiu ${esc(nf(h30))} h.`
+    : h30 > 0 ? ` Até agora a impressora imprimiu ${esc(nf(h30))} h, ${dias < 1 ? 'só hoje' : `em ${esc(nf(dias))} ${dias === 1 ? 'dia' : 'dias'}`}. Com 30 dias de uso, as horas do mês aparecem aqui.` : '';
+  // hoje (o salvo, "de exemplo" quando é o de fábrica) e, quando o campo já tem outro número ainda sem salvar, "→ o novo (falta salvar)"
+  const atual = k => { const novo = num(valores[k]) !== num(S.config[k]);
+    return `<span class="ges-conf-hoje">hoje <b>${esc(GES_CONF_FMT[k](S.config[k]))}</b><small${num(S.config[k]) === num(CONFIG_PADRAO[k]) ? '' : ' hidden'}> · de exemplo</small><span class="ges-conf-novo" data-conf-novo="${k}"${novo ? '' : ' hidden'}> → <b>${esc(GES_CONF_FMT[k](valores[k]))}</b> (falta salvar)</span></span>`; };
+  const entrada = (k, lado, rot) => `<label><span>${rot}</span><input type="text" inputmode="decimal" autocomplete="off" data-conf-${lado}="${k}" oninput="gesConfConta('${k}')" onkeydown="if (event.key === 'Enter') event.preventDefault()"></label>`;
+  const conta = k => { const [a, b, , depois] = GES_CONF_CONTAS[k]; return `<div class="ges-conf-conta" data-conf="${k}">
+      ${entrada(k, 'a', a)}<span class="ges-conf-op">÷</span>${entrada(k, 'b', b)}${depois ? `<span class="ges-conf-op">${depois}</span>` : ''}
+      <span class="ges-conf-op">=</span><b class="ges-conf-r" data-conf-r="${k}">—</b>
+      <button type="button" class="btn ghost sm" data-conf-usar="${k}" hidden onclick="gesConfUsar('${k}')">Usar</button></div>
+      <p class="aviso txt-sm ges-conf-msg" data-conf-msg="${k}" hidden></p>`; };
+  const botao = (k, v, rot) => `<div class="ges-conf-conta"><button type="button" class="btn ghost sm" data-conf-por="${k}" data-valor="${v}" onclick="gesConfPor('${k}', this.dataset.valor)">${rot}</button></div>`;
+  const item = (titulo, ks, ajuda, extra = '') => `<li><div class="ges-conf-t"><b>${titulo}</b>${ks.map(atual).join('')}</div><p class="hint">${ajuda}</p>${extra}</li>`;
+  return `<div class="panel ges-conferir" id="ges-conferir"><div class="ges-conf-topo"><h2>Conferir os valores do custo</h2>
+    <button type="button" class="btn ghost sm" onclick="gesConferirMaisTarde()">Conferir depois</button></div>
+    <p class="muted">O custo de cada peça usa os números abaixo. ${custoDeExemplo() ? 'Eles ainda são os de exemplo do sistema: troque pelos da sua oficina.' : 'Confira se eles são os da sua oficina.'}
+    O que você usar aqui vai para o campo lá embaixo e vale ao salvar.</p>
+    <ol class="ges-conf-lista">
+      ${item('Energia (R$ por kWh)', ['kwh'], 'Na conta de luz: o valor total ÷ os kWh consumidos no mês. Os dois números estão na conta.', conta('kwh'))}
+      ${item('Consumo médio da impressora (W)', ['potencia'], 'Com uma tomada medidora: os kWh gastos ÷ as horas de impressão × 1000. Sem medidor, pode deixar o valor de hoje.', conta('potencia'))}
+      ${item('Valor da impressora e vida útil', ['valorImpressora', 'vidaUtil'], 'O valor é o que você pagou nela, com frete e acessórios. A vida útil é quantas horas você espera que ela trabalhe.')}
+      ${item('Manutenção (R$ por hora)', ['manutencaoHora'], real !== null ? `O custo real medido é de ${esc(brl(real))} por hora (${esc(brl(mr.custo))} em ${esc(horasFmt(mr.horas))} de impressão).` : 'Quando houver manutenções registradas com custo, o custo real por hora aparece aqui.',
+        real !== null ? botao('manutencaoHora', real, 'Usar o custo real medido') : '')}
+      ${item('Mão de obra (R$ por hora)', ['maoObraHora'], 'Quanto quer ganhar por mês ÷ as horas trabalhadas no mês.', conta('maoObraHora'))}
+      ${item('Gastos fixos e horas de impressão por mês', ['custosFixos', 'horasMes'], `Os gastos fixos do mês ficam no <a href="#financeiro">Financeiro</a>, que oferece usar o total do mês aqui no rateio.${horasTxt}`,
+        mes ? botao('horasMes', h30, `Usar ${esc(nf(h30))} h por mês`) : '')}
+    </ol>
+    <div class="ges-conf-fim">${campo(gesCampoConferido, valores.custoConferido)}
+      <span class="aviso txt-sm" data-ges-rascunho${gesRascunho ? '' : ' hidden'}>Há alterações que ainda não foram salvas.</span>
+      <button class="btn">Salvar configuração</button></div>
+  </div>`;
+}
+/* Um número de uma conta pequena: aceita a unidade junto ("350 kWh", "R$ 312,45", "120 horas", "2h30" nas horas de impressão) e, na leitura
+   da tomada medidora (os kWh gastos), o ponto com 3 casas é a vírgula do visor: "2.405" kWh = 2,405 (numTexto leria 2.405 como milhar, e a
+   conta dava 120.250 W). NaN quando não é um número. */
+function gesConfNum(k, lado, texto) {
+  let s = String(texto ?? '').trim().toLowerCase().replace(/r\$/g, '').replace(/\s*(kwh|kw|watts?|reais|horas?|hrs?)\.?\s*$/, '').trim();
+  if (!s) return NaN;
+  if (lado === 'b' && k !== 'kwh') return numTexto(s, 'h');               // horas: "20 h", "2h30"
+  if (k === 'potencia' && lado === 'a' && /^\d+\.\d{3}$/.test(s)) s = s.replace('.', ',');
+  return numTexto(s);
+}
+/* A conta pequena de um valor (energia, consumo, mão de obra) enquanto a pessoa digita: o resultado e o Usar, quando os dois números valem.
+   Número que não é entendido ou resultado fora do possível: uma frase curta embaixo, e sem Usar. */
+function gesConfConta(k) {
+  const c = GES_CONF_CONTAS[k], txt = lado => { const el = $(`[data-conf-${lado}="${k}"]`); return el ? el.value.trim() : ''; };
+  const ta = txt('a'), tb = txt('b'), a = gesConfNum(k, 'a', ta), b = gesConfNum(k, 'b', tb);
+  const v = c && a > 0 && b > 0 ? c[2](a, b) : NaN, lim = GES_CONF_LIMITE[k];
+  const msg = (ta && !(a > 0)) || (tb && !(b > 0)) ? 'Digite só os números, como 312,45.' : isFinite(v) && lim && v > lim.max ? lim.msg : '';
+  const ok = !msg && isFinite(v) && v > 0;
+  const r = $(`[data-conf-r="${k}"]`), u = $(`[data-conf-usar="${k}"]`), m = $(`[data-conf-msg="${k}"]`);
+  if (r) r.textContent = ok ? GES_CONF_FMT[k](v) : '—';
+  if (u) { u.hidden = !ok; u.dataset.valor = ok ? String(v) : ''; }
+  if (m) { m.textContent = msg; m.hidden = !msg; }
+}
+/* "Conferir depois": o quadro vira uma linha com "Conferir agora" até a página ser aberta de novo (o aviso de Precisa de atenção continua). */
+function gesConferirMaisTarde() { gesConferirDepois = true; render(); }
+/* "Conferir agora": o quadro volta no lugar da linha. A página só rola quando o alto do quadro não está à vista, e então ele para logo abaixo da
+   barra presa do alto do celular (com scrollIntoView, o título e metade do "Conferir depois" ficavam embaixo dela). */
+function gesConferirAgora() {
+  gesConferirDepois = false; render();
+  const q = $('#main #ges-conferir');
+  if (!q) return;
+  const barra = $('.topbar'), b = barra && barra.getClientRects().length ? barra.getBoundingClientRect() : null, alto = b && getComputedStyle(barra).position !== 'static' ? b.height : 0;
+  const topo = q.getBoundingClientRect().top;
+  if (topo < alto + 4 || topo > innerHeight - 120) window.scrollTo(0, Math.max(0, topo + scrollY - alto - 8));
+}
+function gesConfUsar(k) { const u = $(`[data-conf-usar="${k}"]`); if (u && u.dataset.valor) gesConfPor(k, u.dataset.valor); }
+/* Põe o número no campo da Configuração, como se a pessoa tivesse digitado: entra no rascunho e só vale ao salvar. */
+function gesConfPor(k, valor) {
+  const el = $(`#main form [name="${k}"]`), v = num(valor);
+  if (!el || !(v >= 0)) return;
+  el.value = paraCampo(v);
+  validarNumero(el);
+  el.dispatchEvent(new Event('input', { bubbles: true }));   // sem aviso por cima: o quadro mostra "→ o novo (falta salvar)" ao lado do de hoje
+}
+/* Ao lado do de hoje, o número que está no campo e ainda não foi salvo (digitado lá embaixo ou posto pelo Usar). */
+function gesConfAtuais(form, v) {
+  $$('[data-conf-novo]', form).forEach(el => {
+    const k = el.dataset.confNovo, b = el.querySelector('b');
+    el.hidden = !GES_CONF_FMT[k] || num(v[k]) === num(S.config[k]);
+    if (b && GES_CONF_FMT[k]) b.textContent = GES_CONF_FMT[k](v[k]);
+  });
+}
 
 /* Taxa de falhas medida hoje e qual das duas (medida ou fixa) está valendo no custo. */
 function gesTextoFalha() {
@@ -504,6 +636,7 @@ function gesRascunhar(form, ev) {
     gesRascunho = Object.keys(dif).length ? dif : null;
   }
   $$('[data-ges-rascunho]', form).forEach(el => { el.hidden = !gesRascunho; });
+  gesConfAtuais(form, v);
   const imposto = $('[data-ges-aviso-imposto]', form), somaEl = $('[data-ges-soma-socios]', form), txt = gesTextoSomaSocios(v);
   if (imposto) imposto.hidden = !!v.impostoConfirmado;
   if (somaEl) { somaEl.textContent = txt; somaEl.hidden = !txt; }
@@ -558,7 +691,7 @@ function gesPainelPessoas() {
       <td class="right num">${num(p.valorHora) > 0 ? brl(p.valorHora) : `<span class="muted">valor geral (${geral})</span>`}</td>
       <td><div class="rowbtns">${gesBotao('Editar', 'gesEditarPessoa', p.id)}${gesBotao('Excluir', 'gesExcluirPessoa', p.id, 'danger')}</div></td></tr>`;
   }).join('');
-  return `<div class="panel">
+  return `<div class="panel" id="ges-pessoas">
       <div class="panel-head"><h2>Pessoas da mão de obra</h2><button type="button" class="btn sm" onclick="gesEditarPessoa()">+ Nova pessoa</button></div>
       ${pessoas.length
         ? tabela(['Pessoa', { t: 'Valor da hora', r: 1 }, ''], linhas)
@@ -623,7 +756,7 @@ function gesPainelCanais() {
       <td class="right num">${pct(margemDoCanal(c))}${num(c.margem) > 0 ? '' : ' <span class="muted">(geral)</span>'}</td>
       <td><div class="rowbtns">${gesBotao('Editar', 'gesEditarCanal', c.id)}${gesBotao('Excluir', 'gesExcluirCanal', c.id, 'danger')}</div></td></tr>`;
   }).join('');
-  return `<div class="panel">
+  return `<div class="panel" id="ges-canais">
       <div class="panel-head"><h2>Canais de venda e taxas</h2><button type="button" class="btn sm" onclick="gesEditarCanal()">+ Novo canal</button></div>
       ${canais.length
         ? tabela(['Canal', { t: 'Comissão (%)', r: 1 }, { t: 'Taxa fixa por unidade', r: 1 }, { t: 'Frete pago por pedido', r: 1 }, { t: 'Margem', r: 1 }, ''], linhas)

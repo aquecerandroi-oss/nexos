@@ -51,6 +51,13 @@ const horasFmt = h => {
 };
 const soma = (arr, f) => (arr || []).reduce((s, x) => s + num(typeof f === 'function' ? f(x) : x[f]), 0);
 const arred = (v, d = 0) => { const m = 10 ** d; return Math.round(num(v) * m) / m; };
+/* Dinheiro em centavos exatos. centavos(v): o valor em reais vira centavos inteiros, arredondado ao centavo mais próximo pelo número como ele
+   é escrito (1,005 → 101; 2,675 → 268; 51,665 → 5167). toFixed(2) e Math.round(v * 100) erram nesses casos, porque o número guardado fica um
+   fio abaixo (1,00499…): aqui o "ruído" da conta em ponto flutuante sai antes (toPrecision(15)), e o meio centavo vai para longe do zero.
+   redondo(x): o mesmo para chegar a um número inteiro (ex.: centavos × uma quantidade quebrada). arredCentavo(v): o valor já em reais. */
+const redondo = x => { const n = num(x), a = Math.round(Number(Math.abs(n).toPrecision(15))); return n < 0 && a ? -a : a; };
+const centavos = v => redondo(num(v) * 100);
+const arredCentavo = v => centavos(v) / 100;
 
 const dataLocal = d => { const z = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 const hoje = () => dataLocal(new Date());
@@ -78,6 +85,7 @@ const CONFIG_PADRAO = {
   maoObraHora: 20, falha: 5, falhaAuto: true, imposto: 6, impostoConfirmado: false, margem: 40,
   custosFixos: 0, horasMes: 200, alertaEstoque: 200, horimetroInicial: 0, metaFat: 0, metaLucro: 0,
   socio1Nome: 'Sócio 1', socio1Pct: 50, socio2Nome: 'Sócio 2', socio2Pct: 50, impressoras: 1,
+  custoConferido: false,      // "Conferi os valores do custo" (Configuração): até marcar, o sistema lembra de conferir (CAMPOS_CUSTO, em calc.js)
 };
 const PERFIL_PADRAO = { empresa: 'Nexos', responsavel: '', cnpj: '', email: '', telefone: '', cidade: '', logo: '' };
 const CANAIS_PADRAO = [
@@ -556,8 +564,9 @@ function putConferindo(col, rec, esperado) {
    número do pedido na conta. A janela passa a esperar a versão que esse grupo vai gravar, para não ver a mudança do
    próprio aparelho como se fosse de outro. */
 function acompanharJanela(k, g) {
-  if (FORM && FORM.registro && FORM.registro.k === k && FORM_SALVANDO !== FORM.registro && FORM.registro.pre && g.ops.has(k)) {
-    FORM.registro.pre = { seGrupo: g.n };
+  // a janela aberta e, com uma janela por cima (openForm com sobre), também a de baixo, que espera escondida
+  for (let F = FORM; F; F = F.baixo) {
+    if (F.registro && F.registro.k === k && FORM_SALVANDO !== F.registro && F.registro.pre && g.ops.has(k)) F.registro.pre = { seGrupo: g.n };
   }
 }
 function rm(col, id) {
@@ -613,7 +622,7 @@ function dividirGrupo(g) {
   FILA.splice(i, 1, p1, p2);
   // quem esperava o grupo inteiro passa a esperar a parte que tem o seu registro
   FILA.forEach(h => h.ops.forEach((op, k) => { if (op.seGrupo === g.n) op.seGrupo = qual(k); }));
-  if (FORM && FORM.registro && FORM.registro.pre && FORM.registro.pre.seGrupo === g.n) FORM.registro.pre = { seGrupo: qual(FORM.registro.k) };
+  for (let F = FORM; F; F = F.baixo) if (F.registro && F.registro.pre && F.registro.pre.seGrupo === g.n) F.registro.pre = { seGrupo: qual(F.registro.k) };
 }
 async function descarregar() {
   flushTimer = null;
@@ -908,7 +917,7 @@ function aoCairAoVivo() {
   if (!pollTimer) pollTimer = setInterval(() => { if (!aoVivo && !document.hidden) conferirMudancas(); }, 60000);
 }
 window.addEventListener('online', () => { if (FILA.length) descarregar(); conferirMudancas(); });
-window.addEventListener('beforeunload', e => { if (!saindoSemAcesso && (temPendencias() || (FORM && FORM.sujo))) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (!saindoSemAcesso && (temPendencias() || formSujo())) { e.preventDefault(); e.returnValue = ''; } });
 
 /* Confere o que outro aparelho gravou ou excluiu desde a última leitura (com folga de 15 s): na conexão do canal ao
    vivo (o que mudou antes dela não chega por ele), ao voltar para a aba, a cada 5 minutos e, com o canal fora do ar,
@@ -1114,7 +1123,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 24;
+const VERSAO = 25;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1141,8 +1150,8 @@ function adiarVersao(botao) {
 }
 function atualizarVersao() {
   if (temPendencias()) { toast('Aguarde um instante: ainda há dados sendo salvos.'); descarregar(); return; }
-  if (FORM && FORM.sujo && !confirmar('Há um formulário preenchido e ainda não salvo. Atualizar mesmo assim?')) return;
-  if (FORM) FORM.sujo = false;
+  if (formSujo() && !confirmar('Há um formulário preenchido e ainda não salvo. Atualizar mesmo assim?')) return;
+  for (let F = FORM; F; F = F.baixo) F.sujo = false;
   location.reload();
 }
 let recarregarDepois = false, recarregando = false, recarregarDeNovo = false;
@@ -1257,8 +1266,15 @@ function ir(pg) { if (paginaAtual() === pg) render(); else location.hash = pg; }
 window.addEventListener('hashchange', e => {
   document.body.classList.remove('nav-open');
   if ($('#modal.open')) {
+    // com uma janela por cima de outra (a calculadora da peça por cima do orçamento), o Voltar faz o mesmo que o ✕: fecha só a de cima, com a
+    // pergunta dela, e a de baixo continua aberta como estava, na mesma tela (antes, as duas fechavam e o orçamento digitado se perdia)
+    if (FORM && FORM.baixo) {
+      if (e.oldURL) history.pushState(null, '', e.oldURL);
+      if (PERGUNTA) responder(-1); else fecharForm();
+      return;
+    }
     // Voltar do navegador (ou link dentro da janela) com formulário preenchido: pergunta antes de descartar
-    if (FORM && FORM.sujo && !confirmar('Descartar o que foi preenchido?')) {
+    if (formSujo() && !confirmar('Descartar o que foi preenchido?')) {
       if (e.oldURL) history.pushState(null, '', e.oldURL);   // devolve a tela do formulário ao topo do histórico
       return;
     }
@@ -1384,7 +1400,13 @@ function render() {
   // a parte da tela onde foi o toque (a lista, a fila) fica no mesmo lugar depois do redesenho; a folga dela vale só o instante do
   // toque, e nesse instante ela é a parte que fica no lugar mesmo sem toque novo (o Desfazer no aviso, o que chega do outro aparelho)
   if (folgaTela && (trocou || folgaTela.pg !== pg || Date.now() >= folgaTela.ate)) folgaTela = null;
-  const idAncora = !trocou && toqueNaTela.id && Date.now() - toqueNaTela.t < 1500 ? toqueNaTela.id : folgaTela ? folgaTela.id : '';
+  let idAncora = !trocou && toqueNaTela.id && Date.now() - toqueNaTela.t < 1500 ? toqueNaTela.id : folgaTela ? folgaTela.id : '';
+  // sem toque recente, a tela pode dizer qual parte à vista fica no lugar (VIEWS[pg].ancora devolve o id dela, ou ''): na Configuração, o quadro
+  // "Conferir os valores do custo" some ou aparece quando o outro aparelho marca ou desmarca a caixa, e tudo embaixo dele pulava quase duas telas
+  if (!idAncora && !trocou && typeof VIEWS[pg].ancora === 'function') { try { idAncora = VIEWS[pg].ancora() || ''; } catch (e) { console.error(e); } }
+  // a mesma tela redesenhada não entra animada de novo (visual.js tira a classe "entra" logo depois): ela sai antes de medir, porque a entrada
+  // desloca as partes até 14 px e a parte que fica no lugar parava 14 px fora (no 1,75 s depois de abrir a tela)
+  if (!trocou && idAncora) $('#main').classList.remove('entra');
   const ancora = idAncora ? document.getElementById(idAncora) : null;
   const topoAncora = ancora && $('#main').contains(ancora) ? ancora.getBoundingClientRect().top : null;
   $('#main').innerHTML = html;
@@ -1426,6 +1448,11 @@ function seletorMes(valor, fn, rotulo = 'Mês') {
   return `<div><label for="mes_${fn}">${esc(rotulo)}</label><select id="mes_${fn}" onchange="${fn}(this.value)">${meses.map(m =>
     `<option value="${m}"${m === valor ? ' selected' : ''}>${esc(nomeMesLongo(m))}</option>`).join('')}</select></div>`;
 }
+/* A linha discreta da prévia do custo (do produto, da peça sob encomenda e do orçamento) enquanto ninguém conferiu os valores da Configuração
+   que entram no custo (custoAConferir, em calc.js); '' depois de conferido. O link fecha a janela (perguntando se pode descartar o que foi
+   digitado) e abre a Configuração, onde fica o quadro "Conferir os valores do custo". */
+const avisoConferirCusto = () => (typeof custoAConferir === 'function' && custoAConferir()
+  ? `<p class="hint aviso-custo">${custoDeExemplo() ? 'O custo usa os valores de exemplo da Configuração.' : 'O custo usa valores da Configuração ainda não conferidos.'} <a href="#config" onclick="sairPara('config'); return false">Conferir</a></p>` : '');
 /* medidor(72) — barra de progresso; tipo: '' | 'warn' | 'bad' | 'ok' */
 const medidor = (p, tipo = '') => `<div class="meter ${tipo}" role="img" aria-label="${pct(p)}"><i style="width:${Math.max(0, Math.min(100, num(p)))}%"></i></div>`;
 
@@ -1583,6 +1610,8 @@ document.addEventListener('click', e => {
 
 /* ---------- Janela (modal) e formulários ---------- */
 let FORM = null;
+/* Há algo preenchido e não salvo na janela aberta ou, com uma janela por cima de outra (openForm com sobre), na de baixo? */
+function formSujo() { for (let F = FORM; F; F = F.baixo) if (F.sujo) return true; return false; }
 /* Faz a janela se comportar como diálogo: o resto da tela fica inerte (teclado e leitor de tela não passam por trás)
    e o foco volta para onde estava quando ela fecha. */
 let focoAntes = null, janelaAbertaEm = 0;
@@ -1613,6 +1642,8 @@ function fecharModal() {
   if (VOLTAS.length) setTimeout(voltarPendente, 0);    // a janela que voltou com o que foi digitado esperava esta fechar (voltarJanela)
 }
 function controle(f, v, attr) {
+  // escondido (uma coluna de linha que guarda dados, como a conta da peça no item do orçamento): objeto vai como texto JSON
+  if (f.type === 'hidden') return `<input ${attr} type="hidden" value="${esc(v && typeof v === 'object' ? JSON.stringify(v) : v ?? '')}">`;
   const a = attr + (f.req ? ' required' : '') + (f.ph ? ` placeholder="${esc(f.ph)}"` : '');
   if (f.type === 'select') {
     return `<select ${a}>${(f.options || []).map(([val, lab]) => `<option value="${esc(val)}"${String(val) === String(v ?? '') ? ' selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
@@ -1626,15 +1657,19 @@ function controle(f, v, attr) {
   const faixa = f.type === 'date' ? ' min="2000-01-01" max="2099-12-31"' : '';      // sem isto o navegador aceita ano 0026 ou 20266
   return `<input ${a} type="${esc(f.type || 'text')}"${faixa} value="${esc(v ?? '')}">`;
 }
+/* Uma linha de um campo de linhas. Coluna com type 'hidden' guarda dados sem aparecer (não ocupa lugar na grade); f.extra(r) devolve o HTML
+   de uma faixa embaixo da linha (div.row-extra, a linha inteira), ou '' (ex.: "Peça calculada · Mudar a conta" no item do orçamento). */
 function linhaHTML(f, r) {
-  return `<div class="row" style="--cols:${f.cols.map(c => c.w || '1fr').join(' ')}">
-    ${f.cols.map(c => `<div><label aria-hidden="true">${esc(c.label)}</label>${controle(c, (r || {})[c.k], `data-col="${esc(c.k)}" aria-label="${esc(c.label)}"`)}</div>`).join('')}
-    <button type="button" class="btn danger sm" data-del-row title="Remover linha" aria-label="Remover linha">✕</button></div>`;
+  const vis = f.cols.filter(c => c.type !== 'hidden'), ocultas = f.cols.filter(c => c.type === 'hidden');
+  return `<div class="row" style="--cols:${vis.map(c => c.w || '1fr').join(' ')}">
+    ${vis.map(c => `<div><label aria-hidden="true">${esc(c.label)}</label>${controle(c, (r || {})[c.k], `data-col="${esc(c.k)}" aria-label="${esc(c.label)}"`)}</div>`).join('')}
+    <button type="button" class="btn danger sm" data-del-row title="Remover linha" aria-label="Remover linha">✕</button>${ocultas.map(c => controle(c, (r || {})[c.k], `data-col="${esc(c.k)}"`)).join('')}${f.extra ? f.extra(r || {}) : ''}</div>`;
 }
+/* f.botoes (opcional): HTML de outros botões ao lado do "+ Adicionar" (ex.: "Calcular peça sob encomenda" nos itens do orçamento). */
 function linhasHTML(f, v) {
   const linhas = Array.isArray(v) && v.length ? v : (f.min ? [f.novo ? f.novo() : {}] : []);
   return `<div class="rows" data-rows="${f.k}"><div class="rows-body">${linhas.map(r => linhaHTML(f, r)).join('')}</div>
-    <button type="button" class="btn ghost sm" data-add-row="${f.k}">${esc(f.add || '+ Adicionar')}</button></div>`;
+    <button type="button" class="btn ghost sm" data-add-row="${f.k}">${esc(f.add || '+ Adicionar')}</button>${f.botoes || ''}</div>`;
 }
 function arquivoHTML(f, v) {
   const tem = v && v.path;
@@ -1704,12 +1739,19 @@ function lerCampos(form, fields) {
      desse tempo (o segundo de dois Enter seguidos, que abriu a janela e grava sem ela ser vista) não salva, nem o Enter segurado
      (a repetição da tecla). Quem leu aperta de novo. Toda janela aberta por um Enter (o do Buscar ou fazer, o do Vender, o de um
      botão apertado pelo teclado) espera assim pelo menos 500 ms: a venda, a ordem, o pagamento e a manutenção que ela já traz
-     preenchidos não são gravados pelo Enter seguinte nem pela tecla segurada. */
+     preenchidos não são gravados pelo Enter seguinte nem pela tecla segurada.
+   - sobre: true abre esta janela POR CIMA da janela aberta (ex.: a calculadora da peça sob encomenda, por cima do orçamento). A de baixo fica
+     inteira, só escondida (o que foi digitado, o registro que ela edita e o que a pessoa mexeu nela), e volta como estava quando esta fecha:
+     Cancelar, ✕, Esc, o Voltar do navegador, tocar fora ou depois de salvar (voltarParaBaixo; o save de cima chama voltarParaBaixo para
+     mexer na de baixo). o.descartar: a pergunta antes de fechar com algo preenchido (sem ela, "Descartar o que foi preenchido?"); o.sair: o
+     texto da pergunta única de um link que fecha as duas janelas (sairPara). */
 let ultimoEnterEm = 0;
 document.addEventListener('keydown', e => { if (e.key === 'Enter') ultimoEnterEm = Date.now(); }, true);
 function openForm(o) {
   const m = $('#modal'), vals = o.vals || {}, abertaEm = Date.now(), esperaEnter = Math.max(Number(o.esperaEnter) || 0, abertaEm - ultimoEnterEm < 150 ? 500 : 0);
-  FORM = { o, files: {}, orig: [], novos: [], sujo: false, enviando: 0 };
+  const baixo = o.sobre && FORM && FORM.form && !FORM.form.hidden && m.classList.contains('open') && m.contains(FORM.form) ? FORM : null;
+  const focoVolta = baixo && baixo.form.contains(document.activeElement) ? document.activeElement : null;
+  FORM = { o, files: {}, orig: [], novos: [], sujo: false, enviando: 0, ...(baixo ? { baixo, focoVolta } : {}) };
   /* registro: [coleção, id] do registro que a janela edita. Ao salvar, só vai ao banco o que a pessoa mudou (o resto
      fica como estiver, mesmo que outro aparelho tenha mudado enquanto a janela estava aberta); pedido, ordem, conta e
      os outros movimentos só gravam se ninguém mudou o registro depois que a janela abriu; e se outro aparelho excluiu
@@ -1724,14 +1766,27 @@ function openForm(o) {
     FORM.files[f.k] = v && v.path ? v : null;
     if (v && v.path) FORM.orig.push(v.path);
   });
-  m.innerHTML = `<form class="caixa ${o.wide ? 'wide' : ''}" novalidate>
-    <div class="modal-head"><h3>${esc(o.title)}</h3><button type="button" class="x" onclick="fecharForm()" aria-label="Fechar">✕</button></div>
-    <div class="grid">${o.fields.map(f => campo(f, vals[f.k], 'm')).join('')}</div>
+  // por cima de outra: os campos ganham outro prefixo no id (o rótulo de um não aponta para o campo escondido da de baixo) e os botões de
+  // fechar e gravar outra chave do toque repetido (o 2º toque de um toque duplo não cai no botão igual da de baixo, que aparece no lugar)
+  const dk = baixo ? ' data-k="sobre"' : '';
+  const html = `<form class="caixa ${o.wide ? 'wide' : ''}" novalidate>
+    <div class="modal-head"><h3>${esc(o.title)}</h3><button type="button" class="x" onclick="fecharForm()" aria-label="Fechar"${dk}>✕</button></div>
+    <div class="grid">${o.fields.map(f => campo(f, vals[f.k], baixo ? 's' : 'm')).join('')}</div>
     <div id="preview"></div>
-    <div class="actions">${o.extra || ''}<button type="button" class="btn ghost" onclick="fecharForm()">Cancelar</button><button class="btn" type="submit">${esc(o.saveLabel || 'Salvar')}</button></div></form>`;
+    <div class="actions">${o.extra || ''}<button type="button" class="btn ghost" onclick="fecharForm()"${dk}>Cancelar</button><button class="btn" type="submit"${dk}>${esc(o.saveLabel || 'Salvar')}</button></div></form>`;
+  let form;
+  if (baixo) {
+    baixo.rolagem = m.scrollTop;
+    baixo.form.hidden = true;
+    m.insertAdjacentHTML('beforeend', html);
+    form = m.lastElementChild;
+    m.scrollTop = 0;
+  } else {
+    m.innerHTML = html;
+    form = $('form', m);
+  }
   m.classList.add('open'); document.body.classList.add('modal-aberto');
   marcarJanela(m, o.title);
-  const form = $('form', m);
   const atualizar = () => {
     if (!o.preview) return;
     try { $('#preview', form).innerHTML = o.preview(lerCampos(form, o.fields), form) || ''; } catch (e) { console.error(e); }
@@ -1742,6 +1797,12 @@ function openForm(o) {
       if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && (e.repeat || Date.now() - abertaEm < esperaEnter)) e.preventDefault();
     });
   }
+  // a janela de cima acabou de fechar por um Enter (o Usar da calculadora): o Enter repetido ou logo seguinte não vale nesta, que gravaria
+  // (ou abriria a de cima de novo) sem ser vista. Quem leu aperta de novo
+  form.addEventListener('keydown', e => {
+    const F = FORM;
+    if (e.key === 'Enter' && F && F.form === form && F.voltouEm && (e.repeat || Date.now() - F.voltouEm < 500)) e.preventDefault();
+  });
   form.addEventListener('input', e => {
     if (e.target.type === 'file') return;
     FORM.sujo = true; FORM.digitou = true;
@@ -1788,6 +1849,7 @@ function openForm(o) {
   });
   form.addEventListener('submit', async e => {
     e.preventDefault();
+    if (!FORM || FORM.form !== form) return;        // janela que já fechou (a de cima, depois do Usar): o envio repetido não vale
     if (FORM.enviando) return toast('Aguarde o envio do arquivo terminar.');
     // a validação é feita aqui (o formulário tem novalidate), para conferir de novo os campos preenchidos por código
     $$('[data-num]', form).forEach(validarNumero);
@@ -1852,7 +1914,9 @@ function openForm(o) {
    o.doEstado: campos que vêm do estado de agora e não voltam digitados quando o outro aparelho os mudou (o preço médio de depois do
    Corrigir, que era sobre o preço de antes); o.podeVoltar(valores): false quando o que o outro aparelho fez não deixa a janela voltar
    preenchida (a parte ou a devolução que ele já registrou: salvar de novo lançaria em dobro), e então vale o aviso de sempre (ou o da
-   ação); o.voltouTexto: o fim do aviso; o.semNotas: sem a lista do que mudou (o Acertar já diz o estoque de agora). O mesmo quando a
+   ação); o.voltouTexto: o fim do aviso; o.semNotas: sem a lista do que mudou (o Acertar já diz o estoque de agora); o.listaDeFora: o que
+   ficou de fora da lista que voltou como está agora, mostrado para pôr de volta (as peças calculadas do orçamento); o.levar: os nomes do que
+   a janela guarda em FORM e que volta com ela (os produtos que a calculadora do orçamento já cadastrou: produtosNovos). O mesmo quando a
    própria janela já sabe, ao salvar, que o registro mudou com ela aberta (voltarComDigitado). Um campo com data-volta volta pelo que ele
    é, e não pelo nome (as gramas de cada filamento no Falhou): se o produto da ordem mudou, as gramas de um filamento nunca caem no campo
    de outro. Com outra janela aberta quando a recusa chega, esta espera (VOLTAS) e volta sozinha quando a outra fechar. */
@@ -1905,11 +1969,14 @@ function campoNoAviso(form, k, valor) {
   txt = txt.trim() ? (txt.length > 60 ? txt.slice(0, 57) + '…' : txt) : 'em branco';
   return { rot: rot.replace(/\s*\(R\$\)\s*$/, ''), txt };
 }
+/* O que a janela guarda em FORM e volta com ela (o.levar), copiado: a janela que volta é outra (FORM novo), e sem isto ela esquecia, por
+   exemplo, que a calculadora já tinha cadastrado um produto (o aviso do orçamento excluído voltava a dizer "Nada foi gravado"). */
+const levarDoForm = F => Object.fromEntries(((F && F.o && F.o.levar) || []).filter(k => F[k] !== undefined).map(k => [k, Array.isArray(F[k]) ? [...F[k]] : F[k]]));
 /* Os grupos que o salvar de uma janela gravou (os de número maior que n0) levam o que foi digitado nela. */
 function guardarDigitado(F, n0) {
   const grupos = [...VOO, ...FILA].filter(g => g.n > n0 && g.ops.size);
   if (!grupos.length) return;
-  const v = { reabrir: F.o.reabrir, pode: F.o.podeVoltar, texto: F.o.voltouTexto, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos };
+  const v = { reabrir: F.o.reabrir, pode: F.o.podeVoltar, texto: F.o.voltouTexto, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, leva: levarDoForm(F), grupos };
   grupos.forEach(g => { g.voltar = v; });
 }
 const VOLTAS = [];               // janelas que voltam com o que foi digitado, esperando a janela aberta fechar
@@ -1943,6 +2010,7 @@ function abrirDeNovo(v) {
   try { v.reabrir(); } catch (e) { console.error(e); }
   const F = FORM;
   if (!F || !F.form || !$('#modal.open')) return false;           // o registro já não deixa abrir a janela (ex.: a conta foi paga)
+  Object.entries(v.leva || {}).forEach(([k, x]) => { F[k] = Array.isArray(x) ? [...x] : x; });   // o que a janela guardava (o.levar) volta com ela
   const agora = valoresDoForm(F.form), poe = {}, notas = [], mudou = [], doEstado = F.o.doEstado || [], ini = v.inicial || {}, mex = v.mexidos || {};
   const comNotas = !!F.o.registro && !F.o.semNotas;
   let sumiu = false;
@@ -1955,6 +2023,12 @@ function abrirDeNovo(v) {
       // fica como está agora: a lista inteira digitada apagaria o que o outro acrescentou; o preço digitado era sobre o preço de antes
       if (c) notas.push(k.startsWith('linhas:') ? `${c.rot}: o outro aparelho também mudou, e a lista voltou como está agora. Refaça nela a sua mudança.`
         : `${c.rot}: voltou com o de agora (${c.txt}), que mudou no outro aparelho. Confira.`);
+      // o.listaDeFora(campo, linhas digitadas, form, linhas com que a janela abriu): a janela pode mostrar o que ela pôs ou mudou e ficou de
+      // fora da lista que voltou, para pôr de volta sem refazer (a peça calculada do orçamento, com a conta dela), e devolve o aviso disso
+      // ('' quando nada ficou de fora). As linhas de quando ela abriu separam o que foi feito aqui do que o outro aparelho tirou
+      if (k.startsWith('linhas:') && typeof F.o.listaDeFora === 'function') {
+        try { const t = F.o.listaDeFora(k.slice(7), mex[k], F.form, ini[k]); if (t) notas.push(t); } catch (e) { console.error(e); }
+      }
       return;
     }
     poe[k] = mex[k];
@@ -1985,7 +2059,7 @@ function abrirDeNovo(v) {
 function voltarComDigitado(voltou, sem, reabrir) {
   const F = FORM, fn = reabrir || (F && F.o.reabrir);
   if (!F || typeof fn !== 'function') { toast(sem, 'bad'); return; }
-  const v = { reabrir: fn, pode: F.o.podeVoltar, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, grupos: [], feito: true, aviso: voltou };
+  const v = { reabrir: fn, pode: F.o.podeVoltar, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, leva: levarDoForm(F), grupos: [], feito: true, aviso: voltou };
   if (!podeVoltar(v)) { toast(sem, 'bad'); return; }
   F.sujo = false;
   fecharModal();
@@ -2016,9 +2090,47 @@ function limparArquivosDoForm(salvou) {
   removerArquivos([...new Set([...FORM.orig, ...FORM.novos])].filter(p => !manter.includes(p)));
 }
 function fecharForm() {
-  if (FORM && FORM.sujo && !confirmar('Descartar o que foi preenchido?')) return;
+  if (FORM && FORM.sujo && !confirmar(FORM.o.descartar || 'Descartar o que foi preenchido?')) return;
   limparArquivosDoForm(false);
-  fecharModal();
+  if (FORM && FORM.baixo) voltarParaBaixo(); else fecharModal();
+}
+/* Fecha a janela de cima (openForm com sobre) e mostra de novo a de baixo, como estava (o que foi digitado, a rolagem e o cursor no botão
+   que abriu a de cima). Devolve a de baixo, que volta a ser FORM (sem ela, fecha tudo e devolve null). fecharModal() fecha as duas. */
+function voltarParaBaixo() {
+  const F = FORM, B = F && F.baixo, m = $('#modal');
+  if (!B || !B.form || !m.contains(B.form)) { fecharModal(); return null; }
+  if (PERGUNTA) { if (PERGUNTA.caixa) PERGUNTA.caixa.remove(); PERGUNTA = null; }
+  if (F.form && F.form.parentNode) F.form.remove();
+  B.form.hidden = false;
+  FORM = B;
+  B.voltouEm = Date.now();
+  janelaAbertaEm = Date.now();                       // o mesmo toque que fechou a de cima não fecha esta tocando fora
+  m.setAttribute('aria-label', B.o.title || 'Janela');
+  m.scrollTop = B.rolagem || 0;
+  if (F.focoVolta && B.form.contains(F.focoVolta) && !('ontouchstart' in window)) focarDeNovo(F.focoVolta);
+  return B;
+}
+/* Link dentro de uma janela: fecha a janela, perguntando se pode descartar o que foi digitado, e só então troca de tela. Com uma janela por
+   cima de outra (a calculadora da peça por cima do orçamento), é UMA pergunta, que diz que as duas fecham e o que se perde (o.sair(baixoMexido)
+   da janela de cima: o texto, conforme a de baixo tem algo digitado ou não); sem nada digitado nas duas, não pergunta. Antes eram duas
+   perguntas, e a primeira prometia que o orçamento continuava. */
+function sairPara(pg) {
+  if (FORM && FORM.baixo) {
+    if (formSujo()) {
+      let baixoMexido = false;
+      for (let F = FORM.baixo; F; F = F.baixo) if (F.sujo) baixoMexido = true;
+      const tela = (NAV.flatMap(g => g[1]).find(x => x[0] === pg) || [])[1];
+      const txt = typeof FORM.o.sair === 'function' ? FORM.o.sair(baixoMexido) : 'O que foi digitado nas duas janelas ainda não foi salvo e vai ser descartado.';
+      if (!confirmar(`${tela ? `Abrir a tela ${tela}?` : 'Sair desta janela?'} ${txt}`)) return;
+    }
+    while (FORM) { limparArquivosDoForm(false); if (!FORM.baixo || !voltarParaBaixo()) break; }
+    fecharModal();
+    ir(pg);
+    return;
+  }
+  for (let i = 0; FORM && i < 4; i++) { const F = FORM; fecharForm(); if (FORM === F) return; }
+  if (!FORM && $('#modal.open')) fecharModal();
+  if (!$('#modal.open')) ir(pg);
 }
 /* setCampo('preco', 12.5): altera um campo do formulário aberto e recalcula a prévia. */
 function setCampo(nome, valor) {

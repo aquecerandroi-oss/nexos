@@ -534,11 +534,14 @@ function recalcularVenda(v) {
   v.devolvido = soma(its, 'devolvido'); v.perdaDevolucao = soma(its, 'perda'); v.custoDevolucao = soma(its, 'custoExtra');
   return v;
 }
-/* Nome curto do pedido: "Vaso" ou "Vaso + 2 itens". */
+/* Nome curto do pedido: "Vaso" ou "Vaso + 2 itens". A mesma peça em mais de uma linha conta como um item só (o pedido de um orçamento com
+   desconto separa numa linha própria as unidades que ficam com 1 centavo a mais: 3 Suportes eram "Suporte + 1 item"). */
 function resumoItensVenda(v) {
   const its = itensVenda(v), nome = i => (byId('produtos', i.produtoId) || {}).nome || i.produtoNome || 'Produto excluído';
   if (!its.length) return 'Pedido vazio';
-  return its.length === 1 ? nome(its[0]) : `${nome(its[0])} + ${its.length - 1} ${its.length === 2 ? 'item' : 'itens'}`;
+  const chave = i => (byId('produtos', i.produtoId) ? 'p:' + i.produtoId : 'n:' + String(nome(i)).trim().toLowerCase().replace(/\s+/g, ' '));
+  const n = new Set(its.map(chave)).size;
+  return n === 1 ? nome(its[0]) : `${nome(its[0])} + ${n - 1} ${n === 2 ? 'item' : 'itens'}`;
 }
 /* Devolução que vira perda: a venda dessas peças é desfeita (valor, taxa e imposto proporcionais saem da conta), a peça
    NÃO volta para o estoque e o custo dela fica como perda. custoExtra: frete de volta e outros gastos da devolução.
@@ -1213,13 +1216,67 @@ function consumoPorMaterial(ini, fim) {
 }
 
 /* ---------- Clientes e orçamentos ---------- */
-/* Total do orçamento, com o sinal (percentual do total) e o restante. */
+/* Total do orçamento, com o sinal (percentual do total) e o restante, em centavos exatos: a conta é feita em centavos inteiros (sem erro de
+   ponto flutuante). O valor un. vale com 2 casas; o total de cada linha é a quantidade × o valor un., arredondado ao centavo; o subtotal é a
+   soma das linhas já arredondadas; o desconto vale com 2 casas e no máximo o subtotal (o desconto maior que o subtotal mostrava "Subtotal
+   R$ 100,00, Desconto −R$ 150,00, Total R$ 0,00"; a janela do orçamento avisa); o total é o subtotal − o desconto; o sinal é o total × o %,
+   arredondado ao centavo; e o restante é o total − o sinal. Assim a soma das linhas mostradas bate com o subtotal, subtotal − desconto =
+   total e sinal + restante = total, sempre (a prévia, o PDF, a impressão, o WhatsApp, o sinal em Contas e a venda usam esta conta), e um
+   orçamento antigo guardado com o valor un. de mais casas aparece e soma já arredondado ao centavo em todos os lugares. linhas: o valor un.
+   e o total de cada item, na ordem de o.itens. */
 function totalOrcamento(o) {
-  const subtotal = soma(o.itens, i => num(i.qtd) * num(i.precoUnit)), desconto = num(o.desconto);
-  const total = Math.max(0, subtotal - desconto);
-  const sinalPct = Math.min(100, Math.max(0, num(o.sinalPct)));
-  const sinal = arred(total * sinalPct / 100, 2);
-  return { subtotal, desconto, total, sinalPct, sinal, restante: Math.max(0, total - sinal) };
+  const ls = (o.itens || []).map(i => { const u = centavos(i.precoUnit); return { u, t: redondo(num(i.qtd) * u) }; });
+  const sub = ls.reduce((s, l) => s + l.t, 0), desc = Math.min(centavos(o.desconto), sub), tot = Math.max(0, sub - desc);
+  const sinalPct = Math.min(100, Math.max(0, num(o.sinalPct))), sinal = redondo(tot * sinalPct / 100);
+  return { subtotal: sub / 100, desconto: desc / 100, total: tot / 100, sinalPct, sinal: sinal / 100, restante: (tot - sinal) / 100,
+    linhas: ls.map(l => ({ unit: l.u / 100, total: l.t / 100 })) };
+}
+/* Reparte total (centavos inteiros) entre as linhas na proporção de pesos (os centavos de cada linha), em centavos inteiros que somam o total:
+   cada linha fica com a sua parte arredondada, e os centavos que sobram (ou passam) do arredondamento ficam com a linha de maior peso (no
+   empate, a que vem antes), como o frete das compras (comFreteDividido); nenhuma linha fica negativa. Sem peso nenhum, em partes iguais.
+   Ex.: o total do orçamento, já com o desconto, repartido entre os itens do pedido (comItensParaVenda). */
+function repartirCentavos(pesos, total) {
+  const ps = (pesos || []).map(p => Math.max(0, Math.round(num(p)))), s0 = ps.reduce((s, p) => s + p, 0), alvo = Math.round(num(total));
+  if (!ps.length) return [];
+  const partes = ps.map(p => redondo(s0 > 0 ? alvo * p / s0 : alvo / ps.length));
+  const quem = ps.map((p, k) => k).filter(k => !(s0 > 0) || ps[k] > 0).sort((a, b) => (ps[b] - ps[a]) || a - b);
+  let sobra = alvo - partes.reduce((s, c) => s + c, 0);
+  if (sobra > 0) partes[quem[0]] += sobra;
+  while (sobra < 0) {                                                             // passou: tira 1 centavo de cada, sem ficar negativa
+    let tirou = false;
+    for (const k of quem) if (sobra < 0 && partes[k] > 0) { partes[k]--; sobra++; tirou = true; }
+    if (!tirou) break;
+  }
+  return partes;
+}
+/* A conta de uma peça sob encomenda, guardada no item do orçamento (a calculadora do orçamento): { materiais: [{ filamentoId, pesoG }],
+   horas, maoObra: [{ etapa, pessoaId, minutos }], insumos: [{ insumoId, qtd }], extras (outros custos), custo (de UMA peça, no dia da conta:
+   o custoProduto de então, inteiro: com 4 casas, 9,154993 virava 9,155 e o orçamento mostrava R$ 9,16 onde a calculadora mostrou R$ 9,15)
+   e em (o dia) }, tudo de uma peça. Serve para abrir a calculadora de novo com a mesma conta e para o custo do pedido. Aceita o objeto ou o
+   texto JSON (a coluna escondida da linha). Devolve a conta limpa, ou null: item sem conta (ou com uma conta torta, ou sem filamento) é item
+   avulso comum. A mesma conta limpa de novo dá a mesma conta, com as chaves sempre na mesma ordem (o texto da coluna escondida não muda
+   quando o banco devolve as chaves em outra ordem, como o jsonb do Postgres). */
+function contaDoItem(c) {
+  if (typeof c === 'string') { if (!c.trim()) return null; try { c = JSON.parse(c); } catch (e) { return null; } }
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  const lista = (v, f) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object' && !Array.isArray(x)).map(f);
+  const cod = v => (ID_OK.test(String(v ?? '')) ? String(v) : ''), pos = v => Math.max(0, num(v));
+  const materiais = lista(c.materiais, m => ({ filamentoId: cod(m.filamentoId), pesoG: pos(m.pesoG) })).filter(m => m.filamentoId && m.pesoG > 0);
+  if (!materiais.length) return null;
+  return {
+    materiais, horas: pos(c.horas),
+    maoObra: lista(c.maoObra, l => ({ etapa: String(l.etapa ?? '').slice(0, 80), pessoaId: cod(l.pessoaId), minutos: pos(l.minutos) })).filter(l => l.minutos > 0),
+    insumos: lista(c.insumos, x => ({ insumoId: cod(x.insumoId), qtd: pos(x.qtd) })).filter(x => x.insumoId && x.qtd > 0),
+    extras: pos(c.extras), custo: pos(c.custo), em: EH_DATA.test(String(c.em ?? '')) ? String(c.em).slice(0, 10) : '',
+  };
+}
+/* O canal da venda direta (o de código "direta", quando existe), para o preço da peça sob encomenda; sem ele, nenhuma taxa e a margem geral. */
+const canalDireto = () => byId('canais', 'direta') || SEM_CANAL;
+/* O preço por peça da venda direta pela fórmula de sempre (precoNoCanal: margem sobre o preço), com o preço sugerido já em centavos exatos
+   (sugeridoCentavo). preco: o valor por peça (sem ele, só a sugestão). */
+function precoVendaDireta(peca, custo, preco) {
+  const x = precoNoCanal(peca, canalDireto(), preco, custo);
+  return { ...x, sugeridoCentavo: arredCentavo(x.sugerido) };
 }
 const proximoNumeroOrcamento = () => S.orcamentos.reduce((m, o) => Math.max(m, num(o.numero)), 0) + 1;
 function historicoCliente(id) {
@@ -1230,11 +1287,31 @@ function historicoCliente(id) {
   return { vendas, orcamentos, ordens, aReceber, total: soma(vendas, 'bruto'), pecas: soma(vendas, 'qtd'), ultima: vendas[0] ? vendas[0].data : '' };
 }
 
+/* ---------- Os valores da Configuração que entram no custo ----------
+   O custo de cada peça (custoProduto) usa estes números. Enquanto ninguém marca "Conferi os valores do custo" na Configuração
+   (config.custoConferido), o sistema lembra de conferir; e, enquanto eles ainda são os de fábrica (CONFIG_PADRAO), diz que são os de exemplo.
+   Mudar um valor depois não desmarca. Nada disto muda a conta do custo: só ajuda a pôr os números certos. */
+const CAMPOS_CUSTO = ['kwh', 'potencia', 'valorImpressora', 'vidaUtil', 'manutencaoHora', 'maoObraHora', 'custosFixos', 'horasMes'];
+const custoAConferir = () => !S.config.custoConferido;
+const custoDeExemplo = () => CAMPOS_CUSTO.every(k => num(S.config[k]) === num(CONFIG_PADRAO[k]));
+/* Horas de impressão das ordens impressas nos últimos 30 dias (a sugestão para "Horas de impressão por mês"). */
+function horasImpressas30() {
+  const lim = addDias(hoje(), -30);
+  return soma(S.ordens.filter(o => ORDEM_IMPRESSA(o) && String(dataImpressao(o)).slice(0, 10) >= lim), 'horasTotal');
+}
+/* Há quantos dias foi impressa a primeira ordem do sistema (0 sem nenhuma, ou se foi hoje). Com menos de 30 dias, as horas dos últimos 30 dias
+   não são as de um mês inteiro: o quadro da Configuração não as propõe como horas por mês (3 dias com 4 h viravam "4 h por mês", e os gastos
+   fixos por hora iam de R$ 1,50 para R$ 75,00). */
+function diasDeImpressao() {
+  const datas = S.ordens.filter(ORDEM_IMPRESSA).map(o => String(dataImpressao(o)).slice(0, 10)).filter(d => EH_DATA.test(d)).sort();
+  return datas.length ? Math.max(0, Math.round((new Date(hoje() + 'T12:00:00') - new Date(datas[0] + 'T12:00:00')) / 864e5)) : 0;
+}
+
 /* ---------- Avisos ---------- */
 /* Lista do que precisa de atenção: [{ tipo: 'bad' | 'warn', texto, pg, k, id }]. k: o tipo do aviso e id: o registro dele (o
    Painel põe em cada linha o botão que resolve): 'atrasada', 'hoje', 'estoura' (ordens), 'manut-vencida', 'manut-proxima'
    (itens de manutenção), 'filamento', 'insumo', 'negativo' e 'minimo' (produtos), 'conta-vencida', 'conta-hoje', 'receber'
-   (contas) e 'aliquota'. */
+   (contas), 'aliquota' e 'custo' (os valores do custo ainda não conferidos). */
 function alertas() {
   return memo('alertas' + new Date().toISOString().slice(0, 13), () => {   // refaz a cada hora, pois depende do relógio
     const a = [], c = S.config;
@@ -1262,6 +1339,7 @@ function alertas() {
       } else if (st === 'vencida') a.push({ tipo: 'warn', texto: `A receber atrasado: ${desc} (${brl(x.valor)}, desde ${dataBR(x.vencimento)})`, pg: 'contas', k: 'receber', id: x.id });
     });
     if (!c.impostoConfirmado) a.push({ tipo: 'warn', texto: `Confirme com o contador a alíquota do Simples (hoje ${pct(c.imposto)})`, pg: 'config', k: 'aliquota', id: '' });
+    if (custoAConferir()) a.push({ tipo: 'warn', texto: custoDeExemplo() ? 'Confira os valores do custo: ainda são os de exemplo do sistema' : 'Confira os valores do custo na Configuração', pg: 'config', k: 'custo', id: '' });
     return a;
   });
 }

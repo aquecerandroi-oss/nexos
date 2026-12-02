@@ -254,6 +254,15 @@ form.caixa > .actions{position:sticky;bottom:-40px;margin:16px -22px -22px;paddi
 .row{display:grid;grid-template-columns:var(--cols) auto;gap:8px;align-items:end;margin-bottom:8px;animation:entra .3s var(--suave) backwards}
 .row .btn{height:38px}
 .row + .row label{display:none}
+/* Itens do orçamento: a faixa da peça sob encomenda calculada (embaixo da linha, a linha inteira) e o botão da calculadora ao lado do + Item */
+.row > .row-extra,.com-fora > .row-extra{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;padding:5px 6px 5px 11px;border:1px dashed var(--line2);border-radius:9px;background:rgba(227,24,45,.04);color:var(--text2);font-size:12.5px}
+.row > .row-extra > span,.com-fora > .row-extra > span{min-width:0;overflow-wrap:anywhere}
+/* a peça calculada que ficou de fora da lista que voltou (o outro aparelho também mudou os itens), com "Pôr na lista" */
+.com-fora{display:grid;gap:6px;margin:8px 0 4px} .com-fora > .row-extra{border-color:rgba(245,166,35,.45);background:rgba(245,166,35,.06)}
+.rows > .com-calc-abre{margin-left:8px}
+/* a linha discreta da prévia do custo enquanto os valores da Configuração não foram conferidos */
+.aviso-custo{margin-top:8px}
+.aviso-custo a{color:var(--warn)}
 .filebox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px dashed var(--line2);border-radius:11px;padding:10px;transition:border-color .2s,background .2s}
 .filebox:hover{border-color:rgba(255,59,78,.5);background:rgba(227,24,45,.04)}
 .filebox .fname{flex:1;min-width:120px;color:var(--text2);overflow:hidden;text-overflow:ellipsis}
@@ -803,6 +812,20 @@ td small.cad-pedido{white-space:normal;overflow-wrap:anywhere}
 .ges-barra b{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:50%;border:1px solid var(--line2);font:700 13px/1 var(--titulo);color:var(--text2)}
 .ges-barra small{color:var(--muted);font-size:12px}
 .ges-barra.on{border-color:var(--red2);background:var(--red-suave)} .ges-barra.on b{background:var(--metal-red);border-color:rgba(255,96,110,.65);color:#fff}
+/* Configuração: Conferir os valores do custo (no alto, enquanto não foram conferidos) */
+.ges-conferir{border-color:rgba(245,166,35,.32)}
+.ges-conf-lista{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:10px}
+.ges-conf-lista > li{min-width:0;border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:rgba(255,255,255,.02)}
+.ges-conf-t{display:flex;flex-direction:column;gap:2px}
+.ges-conf-hoje{color:var(--muted);font-size:12.5px} .ges-conf-hoje b{color:var(--text);font-weight:600} .ges-conf-hoje small{color:var(--warn);font-size:12px}
+.ges-conf-novo{color:var(--warn)} .ges-conf-novo b{color:var(--warn)}
+.ges-conf-conta{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-top:8px}
+.ges-conf-conta label{display:flex;flex-direction:column;gap:3px;flex:1 1 120px;min-width:0;max-width:210px;margin:0;font-size:11.5px;color:var(--muted)}
+.ges-conf-op,.ges-conf-r{padding-bottom:9px;color:var(--muted)} .ges-conf-r{color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ges-conf-fim{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-top:14px}
+.ges-conf-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:10px} .ges-conf-topo h2{margin-bottom:0}
+.ges-conf-msg{margin:6px 0 0}
+.ges-conf-mini{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;border-color:rgba(245,166,35,.32)} .ges-conf-mini p{margin:0}
 
 /* ---------- Falhou em 3 toques ---------- */
 .op-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
@@ -1221,6 +1244,11 @@ form.cad-n-larga{max-width:1080px}
   .com-item-t > b{font-size:13.5px;line-height:1.26} .com-item-t small{font-size:11.5px;line-height:1.25}
   .cad-escolha-item{min-height:54px}
   .ges-barra{min-height:52px}
+  /* Conferir os valores do custo e a peça sob encomenda: alvos de 44 px */
+  .ges-conf-conta label{max-width:none;flex-basis:130px} .ges-conf-conta input{min-height:44px}
+  /* os campos das telas (busca, Configuração, Perfil) também com 44 px de altura: tinham 43 */
+  #main input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=hidden]){min-height:44px}
+  #main .ges-conferir p a{padding:15px 0} .aviso-custo a{padding:15px 3px}   /* link no meio do texto miúdo: o toque pega 44 px sem abrir vão entre as linhas */
   /* Uma parte, Nova ordem e Manutenção feita: alvos de 44 px; na Nova ordem, 4 produtos em botões (todos na lista) e cliente, data e
      observações recolhidos */
   .op-duas{gap:8px} .op-duas > div{padding:10px 8px} .op-passo{grid-template-columns:44px minmax(44px,1fr) 44px;gap:3px} .op-passo button,.op-passo input{height:50px}
