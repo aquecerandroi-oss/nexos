@@ -1183,6 +1183,8 @@ function comEditarOrcamento(id) {
           { k: 'conta', type: 'hidden' },                       // a conta da peça sob encomenda (texto JSON; vazio no item sem conta)
         ],
         extra: comExtraConta },
+      // versão 32: soltar (ou escolher) o arquivo da peça abre a "Calcular peça sob encomenda" já preenchida (comCalcularPeca com o arquivo)
+      ...(typeof lerArquivoFatiado === 'function' ? [{ type: 'html', html: comZonaArquivoHTML() }] : []),
       { k: 'desconto', label: 'Desconto (R$)', type: 'number' },
       { k: 'sinalPct', label: 'Sinal para começar (%)', type: 'number', hint: 'Parte do total que o cliente paga antes de você começar. 0 = sem sinal.' },
       { k: 'status', label: 'Situação', type: 'select', options: [['aberto', 'Aberto'], ['aprovado', 'Aprovado'], ['recusado', 'Recusado']] },
@@ -1342,10 +1344,26 @@ function comPintarLinhaConta(linha) {
   if (velha) velha.remove();
   if (html) linha.insertAdjacentHTML('beforeend', html);
 }
-/* el: o botão "Mudar a conta" de uma linha (recalcula aquele item) ou nada (peça nova). */
-function comCalcularPeca(el) {
+/* A área do orçamento "Solte o arquivo da peça aqui" (versão 32), com o botão de escolher: o arquivo abre a calculadora já com ele. O soltar em
+   qualquer lugar da janela fica em views-cadastros.js (cadSoltou). */
+function comZonaArquivoHTML() {
+  return `<div class="cad-solta com-solta" data-solta="orcamento"><b class="cad-solta-t">${cadTituloSolta()}</b>
+    <div class="inline"><button type="button" class="btn ghost sm" data-escolher-peca onclick="comEscolherArquivoPeca(this)">Escolher o arquivo da peça</button>
+    <span class="hint" style="margin:0">3MF, STL ou fatiado: abre a peça sob encomenda já com o tempo, as gramas, o custo e o preço.</span>
+    <input type="file" hidden accept=".3mf,.gcode,.gco,.stl,.zip" onchange="event.stopPropagation(); comArquivoPeca(this)"></div></div>`;
+}
+function comEscolherArquivoPeca(bt) { const z = bt && bt.closest('[data-solta]'), el = z && $('input[type=file]', z); if (el) el.click(); }
+function comArquivoPeca(el) {
+  const file = el.files && el.files[0];
+  el.value = '';                                   // deixa escolher o mesmo arquivo de novo
+  if (file) cadSoltou(el.closest('[data-solta]'), [file]);
+}
+/* el: o botão "Mudar a conta" de uma linha (recalcula aquele item) ou nada (peça nova). arquivo (versão 32): o arquivo da peça solto ou escolhido
+   no orçamento: a calculadora abre com o nome dele e já o lê (fatiado, programa no PC ou estimativa, com o rótulo). */
+function comCalcularPeca(el, arquivo) {
   if (!FORM || !FORM.form || (!FORM.o.orcamento && !FORM.o.pedido) || FORM.form.hidden) return;
-  if (!S.filamentos.length) { toast('Cadastre um filamento antes: o custo da peça sai do preço por kg do filamento.', 'bad'); return; }
+  // sem filamento cadastrado, o preço médio da Configuração serve (versão 32); sem os dois, como antes
+  if (!S.filamentos.length && !filMedio()) { toast('Cadastre um filamento antes: o custo da peça sai do preço por kg do filamento.', 'bad'); return; }
   const pedido = !!FORM.o.pedido, canal = pedido ? byId('canais', (campoDoForm(FORM.form, 'canalId') || {}).value) || SEM_CANAL : null;
   const linha = el && el.closest ? el.closest('.row') : null, r = linha ? comLerLinha(linha) : null;
   const conta = r ? contaDoItem(r.conta) : null, produto = conta && !pedido ? byId('produtos', r.produtoId) : null;
@@ -1375,11 +1393,13 @@ function comCalcularPeca(el) {
       : baixoMexido ? 'O orçamento e esta conta ainda não foram salvos e vão ser descartados.'
         : 'Esta conta ainda não foi usada no orçamento e vai ser descartada. O orçamento fecha como estava.'),
     fatiadoDe: 'desta peça',
+    nomeDoArquivo: 'nome',      // versão 32: o arquivo da peça preenche o nome vazio (cadNomeDoArquivo)
+    lembrarMaoObra: true,       // e o aviso da leitura lembra de conferir a mão de obra desta peça
     fields: [
       { k: 'nome', label: 'Nome da peça', req: true, ph: 'Ex.: Troféu com o nome do time' },
       { k: 'qtd', label: 'Quantidade', type: 'number', req: true, ...(inteira ? { step: 1, min: 1 } : {}) },
       { type: 'titulo', label: 'Impressão' },
-      ...cc.fatiado,
+      ...cc.fatiadoZona,
       cc.materiais,
       cc.horas,
       cc.extras,
@@ -1405,6 +1425,8 @@ function comCalcularPeca(el) {
   if (!FORM || !FORM.baixo) return;
   const F = FORM;
   tocarSeleciona(F.form);
+  // o arquivo solto ou escolhido no orçamento: lido do jeito de sempre (cadLerFatiado), com o nome dele na peça
+  if (arquivo) cadLerFatiado(arquivo, true);
   // o valor por peça apagado (vazio) volta a seguir a sugestão quando o cursor sai dele (comCalcPrevia não o reescreve enquanto está vazio
   // com o cursor nele: o que a pessoa digita depois não gruda no sugerido). Só o campo recebe a sugestão: a prévia já mostra a conta com ela,
   // e redesenhá-la aqui trocava o link "Conferir" no meio do clique (o 1º toque nele se perdia)

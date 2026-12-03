@@ -356,15 +356,17 @@ const OTM_SOLTAR = {
 };
 const otmTemArquivos = e => { try { return !!(e.dataTransfer && [...e.dataTransfer.types].includes('Files')); } catch (x) { return false; } };
 function otmMarcarSobre(sim) { const z = $('#otm-entrada') || $('#otm-maquinas') || $('#otm-comparar'); if (z) z.classList.toggle('sobre', !!sim); }
+// uma janela com a área "Solte o arquivo da peça aqui" aberta por cima (o produto do "Usar no produto"): o soltar é dela (views-cadastros.js)
+const otmJanelaSolta = () => typeof cadZonaSolta === 'function' && !!cadZonaSolta();
 document.addEventListener('dragover', e => {
-  if (paginaAtual() !== 'otimizador' || !otmTemArquivos(e)) return;
+  if (paginaAtual() !== 'otimizador' || !otmTemArquivos(e) || otmJanelaSolta()) return;
   e.preventDefault();
   try { e.dataTransfer.dropEffect = $('#modal.open') ? 'none' : 'copy'; } catch (x) { /* sem efeito */ }
   otmMarcarSobre(true);
 });
 document.addEventListener('dragleave', e => { if (paginaAtual() === 'otimizador' && !e.relatedTarget) otmMarcarSobre(false); });
 document.addEventListener('drop', e => {
-  if (paginaAtual() !== 'otimizador' || !otmTemArquivos(e)) return;
+  if (paginaAtual() !== 'otimizador' || !otmTemArquivos(e) || otmJanelaSolta()) return;
   e.preventDefault();
   otmMarcarSobre(false);
   if ($('#modal.open')) return;

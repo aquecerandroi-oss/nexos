@@ -547,6 +547,8 @@ function gastoNaFila(p, qtd, fil, ins) {
   f.forEach((g, id) => {
     const x = byId('filamentos', id);
     if (g <= 0) return;
+    // o filamento do preço médio (FIL_MEDIO, em base.js) não tem estoque: a fila não diz que falta nem pede compra dele
+    if (x && x.medio) { r.fils.push({ f: x, id, g, tem: 0, falta: 0, medio: true }); return; }
     const tem = x ? num(fil.get(id)) : 0;
     if (x) fil.set(id, tem - g);
     const falta = x ? g - Math.max(0, tem) : 0;

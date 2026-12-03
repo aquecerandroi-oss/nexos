@@ -172,7 +172,7 @@ const opFaltaFil = r => (r ? r.fils.filter(x => x.falta) : []);
 /* Um filamento da ordem: o peso e um visto, ou "falta 15 g" (já descontando o que as ordens da frente vão gastar). O ponto da
    cor fica junto do nome (na fila estreita, o peso e o "falta" é que descem para a linha de baixo). Filamento excluído do
    cadastro: sem o visto (a conclusão não baixaria nada dele), como a prévia da ordem. */
-const opFio = x => `<span class="op-fio${!x.f ? ' sem' : x.falta ? ' falta' : ''}"><span class="n">${x.f ? cor(x.f.cor) : '<span class="dot"></span>'}${x.f ? esc(x.f.nome) : 'Filamento excluído'}</span> <b>${gramas(x.g)}</b> ${!x.f ? '<em>confira o cadastro</em>' : x.falta ? `<em>falta ${gramas(x.falta)}</em>` : opSvg('ok')}</span>`;
+const opFio = x => `<span class="op-fio${!x.f ? ' sem' : x.falta ? ' falta' : ''}"><span class="n">${x.f ? cor(x.f.cor) : '<span class="dot"></span>'}${x.f ? esc(x.f.nome) : 'Filamento excluído'}</span> <b>${gramas(x.g)}</b> ${!x.f ? '<em>confira o cadastro</em>' : x.f.medio ? '<em>escolha o filamento no produto</em>' : x.falta ? `<em>falta ${gramas(x.falta)}</em>` : opSvg('ok')}</span>`;
 const opFioIns = x => `<span class="op-fio leve"><span class="n">${esc(x.i.nome)}</span> <b>falta ${nf(x.falta, 2)} ${esc(x.i.unidade || 'un')}</b></span>`;
 function opFios(r) {
   const ins = r ? r.ins.filter(x => x.falta) : [];
@@ -1836,7 +1836,8 @@ function opPreviaNovaOrdem(d) {
     : peloLugar ? gastoNoLugar(p, q, prev.antes) : gastoNaFila(p, q, new Map(m.fil), new Map(m.ins));
   const usa = frente ? 'o que imprime usa ' : peloLugar ? 'as da frente usam ' : 'a fila usa ';
   const linha = (nome, precisa, tem, usa, falta) => `<div class="op-mat${falta ? ' falta' : ''}"><span>${nome}</span><b>${precisa}</b><small>${tem}${usa ? ' · ' + usa : ''}</small>${falta ? `<em>falta ${falta}</em>` : `<i>${opSvg('ok')}</i>`}</div>`;
-  const fils = r.fils.map(x => (x.f ? linha(cor(x.f.cor) + esc(x.f.nome), gramas(x.g), 'tem ' + gramas(x.f.estoqueG), num(x.f.estoqueG) - x.tem > 0.4 ? usa + gramas(num(x.f.estoqueG) - x.tem) : '', x.falta ? gramas(x.falta) : '')
+  const fils = r.fils.map(x => (x.f && x.f.medio ? linha(esc(x.f.nome), gramas(x.g), 'sem estoque: escolha o filamento no produto', '', '')
+    : x.f ? linha(cor(x.f.cor) + esc(x.f.nome), gramas(x.g), 'tem ' + gramas(x.f.estoqueG), num(x.f.estoqueG) - x.tem > 0.4 ? usa + gramas(num(x.f.estoqueG) - x.tem) : '', x.falta ? gramas(x.falta) : '')
     : linha('<span class="muted">Filamento não encontrado</span>', gramas(x.g), 'confira o cadastro do produto', '', ''))).join('');
   const ins = r.ins.map(x => linha(esc(x.i.nome), nf(x.q, 2) + ' ' + esc(x.i.unidade || 'un'), 'tem ' + nf(x.i.estoque, 2), num(x.i.estoque) - x.tem > 0.004 ? usa + nf(num(x.i.estoque) - x.tem, 2) : '', x.falta ? nf(x.falta, 2) + ' ' + esc(x.i.unidade || 'un') : '')).join('');
   const falta = r.fils.some(x => x.falta) || r.ins.some(x => x.falta);
@@ -1882,7 +1883,8 @@ function opNecessidade(p, qtd, jaBaixado) {
   return {
     fils: [...fils.entries()].map(([id, r]) => {
       const tem = r.fil ? num(r.fil.estoqueG) + num(jaBaixado.fil.get(id)) : 0, falta = r.precisa - tem;
-      return { fil: r.fil, precisa: r.precisa, tem, falta: r.fil && falta >= 0.5 ? falta : 0 };
+      // o filamento do preço médio (FIL_MEDIO) não tem estoque: nada falta nele (a tabela mostra "—", como sem cadastro)
+      return { fil: r.fil, precisa: r.precisa, tem, falta: r.fil && !r.fil.medio && falta >= 0.5 ? falta : 0, semEstoque: !!(r.fil && r.fil.medio) };
     }),
     ins: [...ins.entries()].map(([id, r]) => {
       const tem = r.insumo ? num(r.insumo.estoque) + num(jaBaixado.ins.get(id)) : 0, falta = r.precisa - tem;
@@ -1903,7 +1905,7 @@ function opPreviaOrdem(d, jaBaixado, impressa, pFixo) {
   const linha = (nome, precisa, tem, falta, existe) => `<tr><td>${nome}</td><td class="right num">${precisa}</td>
     <td class="right">${existe ? `<span class="num${falta ? ' neg' : ''}">${tem}</span>${falta ? `<small class="neg">em falta: ${falta}</small>` : ''}` : '<span class="muted">—</span>'}</td></tr>`;
   const linhas = n.fils.map(m => linha(m.fil ? cor(m.fil.cor) + esc(m.fil.nome) : '<span class="muted">Filamento não encontrado</span>',
-    gramas(m.precisa), gramas(m.tem), m.falta ? gramas(Math.ceil(m.falta)) : '', !!m.fil)).join('') +
+    gramas(m.precisa), gramas(m.tem), m.falta ? gramas(Math.ceil(m.falta)) : '', !!m.fil && !m.semEstoque)).join('') +
     n.ins.map(i => {
       const un = ' ' + esc((i.insumo && i.insumo.unidade) || 'un');
       return linha(i.insumo ? esc(i.insumo.nome) : '<span class="muted">Insumo não encontrado</span>',
@@ -1996,7 +1998,7 @@ function opFalhaAvulsa() { if (FORM) FORM.sujo = false; fecharForm(); opNovaFalh
 function opNovaFalha(produtoId, filamentoId, ordemId) {
   if (!S.filamentos.length) { toast('Cadastre um filamento primeiro.'); ir('filamentos'); return; }
   const p = byId('produtos', produtoId), fils = opPorNome(S.filamentos);
-  const doProduto = p ? (p.materiais || []).find(m => byId('filamentos', m.filamentoId)) : null;
+  const doProduto = p ? (p.materiais || []).find(m => { const f = byId('filamentos', m.filamentoId); return f && !f.medio; }) : null;   // o do preço médio não está na lista
   const escolhido = byId('filamentos', filamentoId) ? filamentoId : doProduto ? doProduto.filamentoId : '';
   // falha de uma ordem: código fixo (a ordem, o filamento e o n de nCodigoFalha), contado ao abrir a janela
   const ordem = byId('ordens', ordemId), nFalhas = ordem ? falhasDaOrdem(ordem) : 0, nCod = ordem ? nCodigoFalha(ordem) : 0, vistos = ordem ? codigosNaTela('falhas') : null;

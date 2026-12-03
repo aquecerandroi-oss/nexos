@@ -4952,7 +4952,8 @@
     S.config.custoConferido = true; saveMeta('config'); render();
     const caixas = $$('#main [name="custoConferido"]'), r2 = { q: !!$('#main #ges-conferir'), caixas: caixas.length, painel: caixas[0] ? (caixas[0].closest('.panel').querySelector('h2') || {}).textContent : '' };
     ok('Conferir os valores do custo: o quadro no alto da Configuração mostra os 8 valores (os de exemplo marcados), as contas pequenas e a caixa; depois de conferido ele some e a caixa fica no painel Mão de obra e gastos fixos',
-      r1.q && r1.primeiro && iguais(r1.valores, ['kwh', 'potencia', 'valorImpressora', 'vidaUtil', 'manutencaoHora', 'maoObraHora', 'custosFixos', 'horasMes']) && r1.exemplos === 8 &&
+      // desde a versão 32 o quadro tem também o preço médio do filamento (o 7º item, vazio de fábrica, sem "de exemplo"): os 8 continuam
+      r1.q && r1.primeiro && iguais(r1.valores, ['kwh', 'potencia', 'valorImpressora', 'vidaUtil', 'manutencaoHora', 'maoObraHora', 'custosFixos', 'horasMes', 'precoMedioKg']) && r1.exemplos === 8 &&
       iguais(r1.contas, ['kwh', 'potencia', 'maoObraHora']) && r1.caixa && r1.texto.includes('ainda são os de exemplo') && !r2.q && r2.caixas === 1 && r2.painel === 'Mão de obra e gastos fixos', { r1, r2 });
     // a manutenção registrada com custo (o custo real por hora) e uma ordem impressa hoje (as horas dos últimos 30 dias)
     put('ordens', { id: 'v25-ord', produtoId: 'v25-prod', qtd: 1, status: 'concluido', data: hoje(), prazo: '', clienteId: '', obs: '', fimImpressao: hoje(), fim: hoje(), horasTotal: 7,
@@ -8459,6 +8460,296 @@
   Object.keys(CONFIG_PADRAO).filter(k => /^otm/.test(k)).forEach(k => { if (S.config[k] !== config42[k]) volta42[k] = config42[k]; });
   if (Object.keys(volta42).length) { Object.assign(S.config, volta42); saveMeta('config'); }
   fechar35(); limparAvisos();
+  ir('painel'); await pausa(150); await assenta35();
+
+  // 43. versão 32: "arquivo → preço" no orçamento e no cadastro de produto (pedido do dono em 02/12/2026). Configuração: "Preço médio do
+  // filamento (R$ por kg)" (precoMedioKg, vazio no padrão) no painel e no quadro "Conferir os valores do custo"; o filamento do preço médio
+  // (FIL_MEDIO: byId o devolve, put não grava, sem estoque); o filamento escolhido sozinho em toda leitura (cadLigarFilamento); o produto com o
+  // principal no alto (o nome, o arquivo e o preço) e o resto em "Mais detalhes"; soltar o arquivo no produto (o Modelo 3D: guardado e lido, com o
+  // nome, o tempo, as gramas, o custo e o preço sugerido), na peça sob encomenda e no orçamento (abre a calculadora já preenchida). Arquivos
+  // SINTÉTICOS (fatiado42 e stlBin42, da seção 42). O tipo "PCTG" faz o papel do filamento que não está cadastrado. Nada fica: os registros e a
+  // configuração voltam no fim.
+  const N43 = {
+    config: 'v32: "Preço médio do filamento" na Configuração: vazio no padrão (sem o filamento do preço médio), o campo no painel Mão de obra e gastos fixos e o 7º item do quadro "Conferir os valores do custo" (hoje "vazio", sem "de exemplo", com "Usar" a média dos cadastrados); salvar grava o número e apagar grava vazio',
+    medio: 'v32: o filamento do preço médio (FIL_MEDIO) sai do byId com o preço da Configuração, não entra em S.filamentos, put não o grava, nenhum aviso fala dele e ele não entra em O que comprar',
+    custo: 'v32: o custo da peça com o preço médio é o do custoProduto de sempre com um filamento cadastrado de R$ 110/kg (custoProduto não muda)',
+    ligar: 'v32: filamento escolhido sozinho: o do mesmo tipo e da cor mais parecida; sem nenhum do mesmo tipo (ou sem o material no arquivo), o preço médio, com o motivo',
+    semMedio: 'v32: sem o preço médio, a leitura liga como antes (a cor mais parecida entre todos, "Confira") e o filamento do preço médio não aparece na lista do produto',
+    topo: 'v32: produto com menos campos: no alto o nome, o arquivo da peça (a área "Solte o arquivo da peça aqui" no Modelo 3D), o quadro da leitura e os preços; o resto em "Mais detalhes", fechado, com todos os campos de antes',
+    abre: 'v32: "Mais detalhes" abre quando o produto cita um filamento que não existe mais e quando um campo de lá tem erro ao salvar (nada é gravado)',
+    soltar: 'v32: soltar o arquivo em qualquer lugar da janela do produto: guarda como Modelo 3D, preenche o nome vazio, o tempo, as gramas com o preço médio (sem o tipo cadastrado) e o preço sugerido da venda direta; o quadro diz "Preço médio" e por quê',
+    trocar: 'v32: "Trocar o filamento" no quadro abre "Mais detalhes" e leva ao filamento; o título de "Mais detalhes" diz o tempo, as gramas e a mão de obra',
+    salvar: 'v32: o produto salvo tem o filamento do preço médio, o custo por ele, o Modelo 3D e o preço que acompanhou as peças da placa; nenhum filamento novo no banco',
+    naoTroca: 'v32: o preço que o arquivo pôs acompanha as peças da placa; o nome digitado e o preço já posto não mudam com outro arquivo (o filamento do mesmo tipo é o ligado)',
+    recusa: 'v32: arquivo que não é de impressão 3D é recusado com o aviso, sem mudar nada',
+    orcamento: 'v32: soltar o arquivo no orçamento abre a "Calcular peça sob encomenda" por cima, já com o nome do arquivo, o tempo e as gramas (lidos pelo caminho de hoje, com o rótulo da estimativa) e o preço sugerido da venda direta; o aviso lembra da mão de obra; "Usar no orçamento" põe a peça com a conta',
+    calc: 'v32: a calculadora tem a área de soltar (com o botão "Ler peso e tempo" de sempre) e lê o arquivo solto nela; o orçamento tem o botão "Escolher o arquivo da peça"',
+    fila: 'v32: a ordem do produto com o preço médio: a fila não diz que falta nem pede compra, o Concluir guarda o consumo e o custo sem gravar filamento novo',
+    segue: 'v32 (revisão): o preço que a leitura pôs segue a conta enquanto ninguém o digita: trocar o filamento e soltar outro arquivo refazem o preço; o preço digitado fica',
+    ordem: 'v32 (revisão): dois arquivos soltos seguidos no produto: o Modelo 3D é o último, mesmo com o envio do primeiro terminando depois',
+    semMaterial: 'v32 (revisão): com o preço médio, o arquivo que diz a cor mas não o material vai para o preço médio (a cor sozinha não liga filamento de outro tipo)',
+    motivo: 'v32 (revisão): o arquivo que não deu para ler no Modelo 3D diz o motivo no quadro (sem mandar usar o botão que fica em "Mais detalhes")',
+  };
+  const cfg43 = { precoMedioKg: S.config.precoMedioKg, custoConferido: S.config.custoConferido }, confirma43 = window.confirm;
+  window.confirm = () => true;
+  fechar35(); limparAvisos();
+  put('filamentos', { id: 'v32-azul', nome: 'PLA V32 Azul', tipo: 'PLA', cor: '#1A2B3C', precoKg: 90, estoqueG: 1000 });
+  await assenta35();
+  const medio43 = v => { S.config.precoMedioKg = v; REV++; };
+  const solta43 = (alvo, arq) => {
+    const dt = new DataTransfer(); dt.items.add(arq);
+    const ov = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }), dr = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+    alvo.dispatchEvent(ov);
+    const z = FORM && FORM.form && $('[data-solta]', FORM.form), sobre = !!z && z.classList.contains('sobre');
+    alvo.dispatchEvent(dr);
+    return { sobre, impedido: ov.defaultPrevented && dr.defaultPrevented };
+  };
+  const lido43 = async () => { for (let i = 0; i < 160 && !(cadFatiadoAtual && cadFatiadoAtual.escolhida >= 0 && FORM && !FORM.enviando); i++) await pausa(40); await pausa(100); };
+  const linhasMat43 = f => $$('[data-rows="materiais"] .row', f).map(r => [$('[data-col="filamentoId"]', r).value, $('[data-col="pesoG"]', r).value]);
+  const canal43 = () => byId('canais', 'direta') || S.canais[0];
+  const sugerido43 = f => { const d = lerCampos(f, FORM.o.fields), peca = cadPecaDaJanela(d, []); return arredCentavo(precoNoCanal(peca, canal43(), null, custoProduto(peca).custo).sugerido); };
+
+  await tenta([N43.config], async () => {
+    medio43('');
+    const padrao = CONFIG_PADRAO.precoMedioKg === '' && !filMedio() && !byId('filamentos', FIL_MEDIO);
+    S.config.custoConferido = false; gesConferirDepois = false; gesRascunho = null;
+    ir('config'); await pausa(150);
+    const campo = $('#main form [name="precoMedioKg"]'), painel = campo && campo.closest('.panel');
+    const q = $('#main #ges-conferir'), itens = q ? $$('.ges-conf-lista > li', q) : [];
+    const item = itens.find(li => /Preço médio do filamento/.test(li.textContent)), media = gesMediaFilamentos();
+    const hoje = item ? txt42('#ges-conferir li:last-child .ges-conf-hoje > b') : '', exemplo = item ? $('.ges-conf-hoje > small', item).hidden : false;
+    const usar = item && $('[data-conf-por="precoMedioKg"]', item);
+    if (usar) usar.click();
+    const pelaMedia = campo ? campo.value : '';
+    campo.value = '110'; campo.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#main form').requestSubmit(); await pausa(150);
+    const salvo = S.config.precoMedioKg, comMedio = !!filMedio() && filMedio().precoKg === 110;
+    const campo2 = $('#main form [name="precoMedioKg"]');
+    campo2.value = ''; campo2.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#main form').requestSubmit(); await pausa(150);
+    const apagado = S.config.precoMedioKg;
+    ok(N43.config, padrao && !!campo && !!painel && painel.id === 'ges-p-fixos' && itens.length === 7 && itens[6] === item && hoje === 'vazio' && exemplo === true && media > 0 && !!usar &&
+      pelaMedia === paraCampo(media) && salvo === 110 && comMedio && apagado === '' && !filMedio(), { padrao, painel: painel && painel.id, itens: itens.length, hoje, exemplo, media, pelaMedia, salvo, apagado });
+  });
+
+  await tenta([N43.medio, N43.custo], async () => {
+    medio43(110);
+    const m = byId('filamentos', FIL_MEDIO), m2 = byId('filamentos', FIL_MEDIO), fora = !S.filamentos.some(f => f.id === FIL_MEDIO);
+    m.estoqueG = -50; put('filamentos', m); await assenta35();
+    const semBanco = !noBanco('filamentos', FIL_MEDIO) && byId('filamentos', FIL_MEDIO).estoqueG === 0 && m !== m2;
+    REV++;
+    const avisos = !alertas().some(a => a.id === FIL_MEDIO || /preço médio/i.test(a.texto)), naLista = !materiaisParaComprar().todos.some(x => x.id === FIL_MEDIO);
+    ok(N43.medio, !!m && m.precoKg === 110 && m.medio === true && m.nome === 'Filamento (preço médio)' && fora && semBanco && avisos && naLista, { m, fora, semBanco, avisos, naLista });
+    put('filamentos', { id: 'v32-110', nome: 'PLA V32 110', tipo: 'PLA', cor: '#7A7A7A', precoKg: 110, estoqueG: 0 });
+    const base = { horas: 1.5, maoObra: [{ minutos: 10 }], insumos: [], extras: 0 };
+    const cM = custoProduto({ ...base, materiais: [{ filamentoId: FIL_MEDIO, pesoG: 45 }] }), cR = custoProduto({ ...base, materiais: [{ filamentoId: 'v32-110', pesoG: 45 }] });
+    rm('filamentos', 'v32-110'); await assenta35();
+    ok(N43.custo, perto(cM.custo, cR.custo, 1e-9) && perto(cM.filamento, 45 / 1000 * 110, 1e-9) && !cM.semFilamento, { cM: cM.custo, cR: cR.custo });
+  });
+
+  await tenta([N43.ligar, N43.semMedio], async () => {
+    medio43(110);
+    const a = cadLigarFilamento({ tipo: 'PLA', cor: '#1A2B3C', gramas: 5 }, []), b = cadLigarFilamento({ tipo: 'PCTG', cor: '#FFFFFF', gramas: 5 }, []), c = cadLigarFilamento({ tipo: '', cor: '', gramas: 5 }, []);
+    ok(N43.ligar, !!a.alvo && a.alvo.id === 'v32-azul' && !a.incerto && !a.medio && b.medio && b.alvo.id === FIL_MEDIO && !b.incerto && /^não há PCTG cadastrado: vale o preço médio \(R\$\s110,00\/kg\)$/.test(b.nota) &&
+      c.medio && /^o arquivo não diz o material/.test(c.nota), { a, b, c });
+    medio43('');
+    const d = cadLigarFilamento({ tipo: 'PCTG', cor: '#1A2B3C', gramas: 5 }, []);
+    ir('produtos'); await pausa(80);
+    cadFormProduto(null, null); await pausa(120);
+    const opcoes = $$('#modal [data-rows="materiais"] [data-col="filamentoId"] option').map(o => o.value);
+    fechar35();
+    ok(N43.semMedio, !!d.alvo && d.alvo.id === 'v32-azul' && d.incerto && /não há PCTG cadastrado/.test(d.porque.join(' ')) && !d.medio && opcoes.length > 0 && !opcoes.includes(FIL_MEDIO), { d, opcoes });
+  });
+
+  await tenta([N43.topo, N43.abre], async () => {
+    medio43(110);
+    ir('produtos'); await pausa(80);
+    cadFormProduto(null, null); await pausa(120);
+    const f = $('#modal form'), det = $('details.cad-maisdet', f), fora = el => !!el && !!det && !det.contains(el), dentro = el => !!el && !!det && det.contains(el);
+    const z = $('[data-solta="produto"]', f);
+    const topo = fora(campoDoForm(f, 'nome')) && fora(z) && !!$('.filebox[data-file="arquivo"]', z) && /^(Solte o arquivo da peça aqui|Arquivo da peça)/.test(z.textContent.trim()) &&
+      fora($('#cadFatiado', f)) && S.canais.length > 0 && S.canais.every(c => fora(campoDoForm(f, 'preco_' + c.id))) && $('.grid > div', f) === campoDoForm(f, 'nome').closest('.grid > div');
+    const resto = ['categoria', 'horas', 'extras', 'acabamento', 'etapasAcabamento', 'estoque', 'estoqueMinimo', 'sku'].every(k => dentro(campoDoForm(f, k))) && dentro($('[data-rows="materiais"]', f)) &&
+      dentro($('[data-rows="maoObra"]', f)) && dentro($('.filebox[data-file="foto"]', f)) && dentro($('#cadFatiadoArq', f));
+    const fechado = !!det && !det.open && /^Mais detalhes/.test($('summary', det).textContent.trim()) && $$('option', $('[data-rows="materiais"] [data-col="filamentoId"]', f)).some(o => o.value === FIL_MEDIO);
+    fechar35();
+    ok(N43.topo, topo && resto && fechado, { topo, resto, fechado });
+    put('produtos', { id: 'v32-velho', nome: 'Peça V32 velha', materiais: [{ filamentoId: 'v32-sumiu', pesoG: 10 }], horas: 1, estoque: 0, precos: {} });
+    await assenta35();
+    cadEditarProduto('v32-velho'); await pausa(120);
+    const abriu1 = !!$('#modal details.cad-maisdet[open]');
+    fechar35();
+    cadFormProduto(null, null); await pausa(120);
+    const f2 = $('#modal form');
+    campoDoForm(f2, 'nome').value = 'Peça V32 erro';
+    const h = campoDoForm(f2, 'horas'); h.value = 'abc'; h.dispatchEvent(new Event('input', { bubbles: true }));
+    const antes2 = !!$('#modal details.cad-maisdet[open]');
+    f2.requestSubmit(); await pausa(150);
+    const abriu2 = !antes2 && !!$('#modal details.cad-maisdet[open]') && !S.produtos.some(p => p.nome === 'Peça V32 erro');
+    fechar35();
+    ok(N43.abre, abriu1 && abriu2, { abriu1, abriu2, antes2 });
+  });
+
+  await tenta([N43.soltar, N43.trocar, N43.salvar, N43.naoTroca, N43.recusa], async () => {
+    medio43(110); limparAvisos();
+    ir('produtos'); await pausa(80);
+    cadFormProduto(null, null); await pausa(120);
+    const f = $('#modal form'), canal = canal43();
+    // solto no título da janela (fora da área): vale do mesmo jeito, e o navegador não abre o arquivo
+    const s = solta43($('h3', f), fatiado42({ nome: 'Vaso_V32_PCTG.gcode.3mf', tipo: 'PCTG', placas: [{ segundos: 5400, gramas: 45 }] }));
+    await lido43();
+    const sug = sugerido43(f), precos = S.canais.map(c => (campoDoForm(f, 'preco_' + c.id) || {}).value);
+    const v = { ...s, nome: campoDoForm(f, 'nome').value, horas: campoDoForm(f, 'horas').value, mats: linhasMat43(f), precos, sug, arquivo: FORM.files.arquivo,
+      quadro: txt42('#cadFatiado'), selos: $$('#cadFatiado .selo').map(x => x.textContent), avisos: $$('#toasts .toast').map(t => t.textContent) };
+    ok(N43.soltar, v.sobre && v.impedido && v.nome === 'Vaso V32 PCTG' && v.horas === '1,5' && v.mats.length === 1 && v.mats[0][0] === FIL_MEDIO && v.mats[0][1] === '45' && sug > 0 &&
+      precos[S.canais.indexOf(canal)] === paraCampo(sug) && precos.filter(Boolean).length === 1 && !!v.arquivo && v.arquivo.nome === 'Vaso_V32_PCTG.gcode.3mf' && /^modelos\//.test(v.arquivo.path) &&
+      v.selos.includes('Preço médio') && /Não há PCTG cadastrado: vale o preço médio \(R\$\s110,00\/kg\)\./.test(v.quadro) && v.avisos.some(t => /^Tempo, filamento e preço preenchidos com o arquivo do fatiador\. Confira antes de salvar\./.test(t)), v);
+    // "Trocar o filamento" e o título de "Mais detalhes"
+    const res = txt42('#modal details.cad-maisdet .cad-mais-res'), bt = $('#cadFatiado [data-trocar-fil]');
+    if (bt) bt.click();
+    await pausa(60);
+    const det = $('details.cad-maisdet', f), primeiro = $('[data-rows="materiais"] [data-col="filamentoId"]', f);
+    ok(N43.trocar, !!bt && det.open && document.activeElement === primeiro && res === '1h30 · 45 g · mão de obra 10 min', { bt: !!bt, aberto: det.open, res, ativo: document.activeElement && document.activeElement.outerHTML.slice(0, 90) });
+    // as peças da placa: o preço que o arquivo pôs acompanha
+    cadMudarPecas('3'); await pausa(80);
+    const sug3 = sugerido43(f), acompanha = campoDoForm(f, 'preco_' + canal.id).value === paraCampo(sug3) && sug3 > 0 && sug3 < sug && campoDoForm(f, 'horas').value === '0,5';
+    f.requestSubmit(); await pausa(250); await assenta35();
+    const p = S.produtos.find(x => x.nome === 'Vaso V32 PCTG');
+    ok(N43.salvar, !!p && p.materiais.length === 1 && p.materiais[0].filamentoId === FIL_MEDIO && p.materiais[0].pesoG === 15 && !!p.arquivo && p.arquivo.nome === 'Vaso_V32_PCTG.gcode.3mf' &&
+      perto(num(p.precos[canal.id]), sug3, 0.001) && perto(custoProduto(p).filamento, 15 / 1000 * 110, 1e-6) && !noBanco('filamentos', FIL_MEDIO) && !!noBanco('produtos', p.id), p);
+    // o nome digitado e o preço já posto ficam; o filamento do mesmo tipo é o ligado
+    cadFormProduto(null, null); await pausa(120);
+    const g = $('#modal form');
+    campoDoForm(g, 'nome').value = 'Nome V32 digitado';
+    const pd = campoDoForm(g, 'preco_' + canal.id); pd.value = '99'; pd.dispatchEvent(new Event('input', { bubbles: true }));
+    await cadLerFatiado(fatiado42({ nome: 'outro_nome.gcode.3mf', tipo: 'PLA', placas: [{ segundos: 3600, gramas: 20 }] }), true); await pausa(80);
+    const fica = campoDoForm(g, 'nome').value === 'Nome V32 digitado' && campoDoForm(g, 'preco_' + canal.id).value === '99' && campoDoForm(g, 'horas').value === '1';
+    const ligPLA = (byId('filamentos', $('[data-rows="materiais"] [data-col="filamentoId"]', g).value) || {}).tipo === 'PLA';
+    fechar35();
+    ok(N43.naoTroca, acompanha && fica && ligPLA, { acompanha, fica, ligPLA, sug, sug3 });
+    // arquivo que não é de impressão 3D
+    cadFormProduto(null, null); await pausa(120);
+    const hf = $('#modal form'); limparAvisos();
+    solta43($('[data-solta]', hf), new File(['x'], 'foto.png', { type: 'image/png' }));
+    await pausa(120);
+    const recusou = $$('#toasts .toast').some(t => /não é de impressão 3D/.test(t.textContent)) && !FORM.files.arquivo && !campoDoForm(hf, 'nome').value && !cadFatiadoAtual && !FORM.enviando;
+    fechar35();
+    ok(N43.recusa, recusou, $$('#toasts .toast').map(t => t.textContent));
+  });
+
+  await tenta([N43.orcamento, N43.calc], async () => {
+    medio43(110); limparAvisos();
+    ir('orcamentos'); await pausa(80);
+    comEditarOrcamento(); await pausa(150);
+    const fo = $('#modal form'), z = $('[data-solta="orcamento"]', fo), bt = z && $('[data-escolher-peca]', z), inp = z && $('input[type=file]', z);
+    solta43(z, stlBin42(30, 'Troféu_V32_Elis.stl'));
+    for (let i = 0; i < 160 && !(FORM && FORM.baixo && cadFatiadoAtual && cadFatiadoAtual.escolhida >= 0); i++) await pausa(50);
+    await pausa(200);
+    const fc = FORM.form, d = lerCampos(fc, FORM.o.fields), peca = cadPecaDaJanela(d, []), c = custoProduto(peca), sug = precoVendaDireta(peca, c.custo).sugeridoCentavo;
+    const v = { titulo: txt42('#modal form:not([hidden]) .modal-head h3'), baixo: !!FORM.baixo && FORM.baixo.form.hidden, nome: campoDoForm(fc, 'nome').value, horas: numTexto(campoDoForm(fc, 'horas').value),
+      preco: campoDoForm(fc, 'precoUnit').value, sug, tit: txt42('#modal form:not([hidden]) #cadFatiado h4'), rot: txt42('#modal form:not([hidden]) #cadFatiado [data-rotulo]'), mats: linhasMat43(fc),
+      zonaCalc: !!$('[data-solta="peca"]', fc) && !!$('#cadFatiadoArq', fc) && $$('button', fc).filter(b => /Ler peso e tempo/.test(b.textContent)).length === 1,
+      avisos: $$('#toasts .toast').map(t => t.textContent) };
+    fc.requestSubmit(); await pausa(250);
+    const fo2 = FORM && FORM.form, item = fo2 ? $$('[data-rows="itens"] .row', fo2).map(comLerLinha).find(l => l.descricao === 'Troféu V32 Elis') : null, conta = item && contaDoItem(item.conta);
+    ok(N43.orcamento, !!z && v.titulo === 'Calcular peça sob encomenda' && v.baixo && v.nome === 'Troféu V32 Elis' && v.horas > 0 && v.mats.length === 1 && Number(v.mats[0][1].replace(',', '.')) > 0 &&
+      sug > 0 && v.preco === paraCampo(sug) && v.tit === 'Estimado sem fatiar' && ROTULO_EST42.test(v.rot) && v.avisos.some(t => /Confira a mão de obra desta peça\./.test(t)) &&
+      fo2 === fo && !!item && !!conta && perto(conta.custo, c.custo, 1e-6) && perto(item.precoUnit, sug, 0.001), { v, item, conta });
+    // a calculadora: soltar nela lê o arquivo (o nome vazio vem dele)
+    comCalcularPeca(); await pausa(150);
+    const fc2 = FORM.form;
+    solta43($('[data-solta="peca"]', fc2), fatiado42({ nome: 'Chaveiro_V32.gcode.3mf', placas: [{ segundos: 1800, gramas: 8 }] }));
+    await lido43();
+    const leu = campoDoForm(fc2, 'nome').value === 'Chaveiro V32' && campoDoForm(fc2, 'horas').value === '0,5' && linhasMat43(fc2).length === 1 && linhasMat43(fc2)[0][1] === '8';
+    fechar35();
+    ok(N43.calc, v.zonaCalc && !!bt && bt.textContent.trim() === 'Escolher o arquivo da peça' && !!inp && inp.accept === '.3mf,.gcode,.gco,.stl,.zip' && leu, { zonaCalc: v.zonaCalc, bt: bt && bt.textContent, accept: inp && inp.accept, leu });
+  });
+
+  await tenta([N43.fila], async () => {
+    medio43(110);
+    put('produtos', { id: 'v32-pm', nome: 'Peça V32 média', materiais: [{ filamentoId: FIL_MEDIO, pesoG: 30 }], horas: 1, estoque: 0, precos: {} });
+    const o = novaOrdem({ produtoId: 'v32-pm', qtd: 2 });
+    await assenta35(); REV++;
+    const gfila = gastoNaFila(byId('produtos', 'v32-pm'), 2, new Map(), new Map()), fio = opFio(gfila.fils[0] || {});
+    const semFalta = gfila.fils.length === 1 && gfila.fils[0].falta === 0 && gfila.fils[0].medio === true && faltaParaIniciar(byId('ordens', o.id)).length === 0 && /escolha o filamento no produto/.test(fio);
+    const comprar = !materiaisParaComprar().todos.some(x => x.id === FIL_MEDIO);
+    iniciarOrdem(byId('ordens', o.id)); concluirOrdem(byId('ordens', o.id)); await assenta35();
+    const oc = byId('ordens', o.id), p = byId('produtos', 'v32-pm');
+    const concluiu = oc.status === 'concluido' && (oc.consumo || []).some(x => x.filamentoId === FIL_MEDIO && x.g === 60) && perto(oc.custoUnit, custoProduto(p).custo, 1e-9) && !noBanco('filamentos', FIL_MEDIO);
+    ok(N43.fila, semFalta && comprar && concluiu, { semFalta, comprar, concluiu, fio, consumo: oc.consumo });
+  });
+
+  // revisão da 32: o preço que a leitura pôs segue a conta; o Modelo 3D é o último arquivo solto; sem o material, o preço médio; o motivo do erro
+  await tenta([N43.segue], async () => {
+    medio43(110); limparAvisos();
+    ir('produtos'); await pausa(80);
+    cadFormProduto(null, null); await pausa(120);
+    const f = $('#modal form'), canal = canal43(), preco = () => campoDoForm(f, 'preco_' + canal.id).value;
+    await cadLerFatiado(fatiado42({ nome: 'Segue_V32.gcode.3mf', tipo: 'PCTG', placas: [{ segundos: 5400, gramas: 45 }] }), true); await pausa(80);
+    const p1 = preco(), s1 = paraCampo(sugerido43(f));
+    // a pessoa troca o filamento do preço médio pelo PLA cadastrado: o preço acompanha a conta nova
+    const sel = $('[data-rows="materiais"] [data-col="filamentoId"]', f); sel.value = 'v32-azul'; sel.dispatchEvent(new Event('input', { bubbles: true })); await pausa(60);
+    const p2 = preco(), s2 = paraCampo(sugerido43(f));
+    // outro arquivo (o primeiro estava errado): o preço vem dele
+    await cadLerFatiado(fatiado42({ nome: 'Segue_V32_certo.gcode.3mf', tipo: 'PLA', placas: [{ segundos: 3600, gramas: 20 }] }), true); await pausa(80);
+    const p3 = preco(), s3 = paraCampo(sugerido43(f));
+    // o preço digitado fica, mesmo mudando a mão de obra
+    const el = campoDoForm(f, 'preco_' + canal.id); el.value = '77'; el.dispatchEvent(new Event('input', { bubbles: true }));
+    const mo = $('[data-rows="maoObra"] [data-col="minutos"]', f); mo.value = '30'; mo.dispatchEvent(new Event('input', { bubbles: true })); await pausa(60);
+    const p4 = preco();
+    fechar35();
+    ok(N43.segue, !!p1 && p1 === s1 && p2 === s2 && p2 !== p1 && p3 === s3 && p3 !== p2 && p4 === '77', { p1, s1, p2, s2, p3, s3, p4 });
+  });
+
+  await tenta([N43.ordem], async () => {
+    medio43(110);
+    const enviar = DB.enviarArquivo;
+    DB.enviarArquivo = async (path, blob, tipo) => { await pausa(/Lento_V32/.test(path) ? 400 : 20); return enviar.call(DB, path, blob, tipo); };
+    let v = null;
+    try {
+      ir('produtos'); await pausa(80);
+      cadFormProduto(null, null); await pausa(120);
+      const f = $('#modal form');
+      solta43($('h3', f), fatiado42({ nome: 'Lento_V32.gcode.3mf', placas: [{ segundos: 1800, gramas: 8 }] }));
+      await pausa(60);
+      solta43($('h3', f), fatiado42({ nome: 'Rapido_V32.gcode.3mf', placas: [{ segundos: 3600, gramas: 12 }] }));
+      for (let i = 0; i < 80 && FORM && FORM.enviando; i++) await pausa(40);
+      await pausa(80);
+      v = { arq: FORM.files.arquivo && FORM.files.arquivo.nome, nome: txt42('#modal .filebox[data-file="arquivo"] .fname'), lido: cadFatiadoAtual && cadFatiadoAtual.nome };
+    } finally { DB.enviarArquivo = enviar; if (FORM) limparArquivosDoForm(false); fechar35(); }
+    ok(N43.ordem, !!v && v.arq === 'Rapido_V32.gcode.3mf' && /^Rapido_V32/.test(v.nome) && v.lido === 'Rapido_V32.gcode.3mf', v);
+  });
+
+  await tenta([N43.semMaterial], async () => {
+    medio43(110);
+    const a = cadLigarFilamento({ tipo: '', cor: '#1A2B3C', gramas: 5 }, []), b = cadLigarFilamento({ tipo: 'pla', cor: '#1A2B3C', gramas: 5 }, []);
+    medio43('');
+    const c = cadLigarFilamento({ tipo: '', cor: '#1A2B3C', gramas: 5 }, []);
+    ok(N43.semMaterial, a.medio && a.alvo.id === FIL_MEDIO && /^o arquivo não diz o material: vale o preço médio/.test(a.nota) && !b.medio && b.alvo.id === 'v32-azul' && !c.medio && !!c.alvo && c.incerto, { a, b, c });
+  });
+
+  await tenta([N43.motivo], async () => {
+    medio43(110); limparAvisos();
+    ir('produtos'); await pausa(80);
+    cadFormProduto(null, null); await pausa(120);
+    const f = $('#modal form');
+    solta43($('h3', f), new File(['isto não é um G-code'], 'Errado_V32.gcode'));
+    for (let i = 0; i < 100 && (!FORM || FORM.enviando || $('#cadFatiado .spin', f)); i++) await pausa(40);
+    await pausa(80);
+    const quadro = txt42('#modal #cadFatiado'), avisos = $$('#toasts .toast').map(x => x.textContent), guardado = FORM && FORM.files.arquivo && FORM.files.arquivo.nome;
+    if (FORM) limparArquivosDoForm(false);
+    fechar35();
+    ok(N43.motivo, /^Não deu para ler este arquivo\s*\S.{10,}/.test(quadro) && guardado === 'Errado_V32.gcode' && !avisos.some(x => /Ler peso e tempo do arquivo do fatiador/.test(x)), { quadro, avisos, guardado });
+  });
+
+  // limpeza: os registros da seção, a configuração e as perguntas do navegador como estavam
+  fechar35(); limparAvisos();
+  S.ordens.filter(o => o.produtoId === 'v32-pm').forEach(o => rm('ordens', o.id));
+  S.produtos.filter(p => /V32/.test(String(p.nome || ''))).forEach(p => { removerArquivos([p.arquivo && p.arquivo.path]); rm('produtos', p.id); });
+  if (byId('filamentos', 'v32-azul')) rm('filamentos', 'v32-azul');
+  S.config.precoMedioKg = cfg43.precoMedioKg; S.config.custoConferido = cfg43.custoConferido; saveMeta('config');
+  gesConferirDepois = false; gesRascunho = null;
+  window.confirm = confirma43;
   ir('painel'); await pausa(150); await assenta35();
 
   // 29. persistência

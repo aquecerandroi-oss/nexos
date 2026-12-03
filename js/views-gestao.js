@@ -405,6 +405,8 @@ const gesPaineisConfig = [
     { k: 'maoObraHora', type: 'number', label: 'Valor geral da hora de mão de obra (R$)', hint: 'Usado nas etapas sem pessoa escolhida' },
     { k: 'custosFixos', type: 'number', label: 'Gastos fixos mensais (R$)', hint: 'Aluguel, internet, softwares… rateados por hora impressa' },
     { k: 'horasMes', type: 'number', label: 'Horas de impressão por mês', hint: 'Divide os gastos fixos' },
+    // versão 32: o filamento que o arquivo da peça pede e não está cadastrado usa este preço (FIL_MEDIO, em base.js); vazio = não usa (vazio: grava vazio)
+    { k: 'precoMedioKg', type: 'number', vazio: true, label: 'Preço médio do filamento (R$ por kg)', hint: 'Vale quando o arquivo da peça pede um filamento que não está cadastrado. Vazio = não usa.' },
     { k: 'alertaEstoque', type: 'number', label: 'Avisar quando o filamento chegar em (g)' },
   ] },
   { id: 'metas', titulo: 'Metas do mês', campos: [
@@ -488,7 +490,10 @@ VIEWS.config.ancora = () => {
    configuração, como qualquer campo. Nada muda na conta do custo: só ajuda a pôr os números certos. "Conferir depois" recolhe o quadro numa
    linha até a página ser aberta de novo (no celular ele ocupa quase duas telas), sem marcar como conferido. */
 const GES_CONF_FMT = { kwh: v => brl(v) + ' por kWh', potencia: v => nf(v) + ' W', valorImpressora: v => brl(v), vidaUtil: v => nf(v) + ' h',
-  manutencaoHora: v => brl(v) + ' por hora', maoObraHora: v => brl(v) + ' por hora', custosFixos: v => brl(v) + ' por mês', horasMes: v => nf(v) + ' h por mês' };
+  manutencaoHora: v => brl(v) + ' por hora', maoObraHora: v => brl(v) + ' por hora', custosFixos: v => brl(v) + ' por mês', horasMes: v => nf(v) + ' h por mês',
+  precoMedioKg: v => (num(v) > 0 ? brl(v) + ' por kg' : 'vazio') };
+/* A média do preço por kg dos filamentos cadastrados (a ajuda do preço médio do filamento), ou 0 sem nenhum com preço. */
+const gesMediaFilamentos = () => { const ps = S.filamentos.map(f => num(f.precoKg)).filter(v => v > 0); return ps.length ? arredCentavo(soma(ps, v => v) / ps.length) : 0; };
 /* As contas pequenas: [rótulo do 1º número, rótulo do 2º, a conta, o que vem depois do 2º número]. */
 const GES_CONF_CONTAS = {
   kwh: ['Valor da conta (R$)', 'kWh do mês', (a, b) => arredCentavo(a / b), ''],
@@ -513,8 +518,10 @@ function gesQuadroConferir(valores) {
   const horasTxt = mes ? ` Nos últimos 30 dias, a impressora imprimiu ${esc(nf(h30))} h.`
     : h30 > 0 ? ` Até agora a impressora imprimiu ${esc(nf(h30))} h, ${dias < 1 ? 'só hoje' : `em ${esc(nf(dias))} ${dias === 1 ? 'dia' : 'dias'}`}. Com 30 dias de uso, as horas do mês aparecem aqui.` : '';
   // hoje (o salvo, "de exemplo" quando é o de fábrica) e, quando o campo já tem outro número ainda sem salvar, "→ o novo (falta salvar)"
-  const atual = k => { const novo = num(valores[k]) !== num(S.config[k]);
-    return `<span class="ges-conf-hoje">hoje <b>${esc(GES_CONF_FMT[k](S.config[k]))}</b><small${num(S.config[k]) === num(CONFIG_PADRAO[k]) ? '' : ' hidden'}> · de exemplo</small><span class="ges-conf-novo" data-conf-novo="${k}"${novo ? '' : ' hidden'}> → <b>${esc(GES_CONF_FMT[k](valores[k]))}</b> (falta salvar)</span></span>`; };
+  // "de exemplo" só nos valores que vêm preenchidos de fábrica (o preço médio do filamento vem vazio)
+  const atual = k => { const novo = num(valores[k]) !== num(S.config[k]), exemplo = CAMPOS_CUSTO.includes(k) && num(S.config[k]) === num(CONFIG_PADRAO[k]);
+    return `<span class="ges-conf-hoje">hoje <b>${esc(GES_CONF_FMT[k](S.config[k]))}</b><small${exemplo ? '' : ' hidden'}> · de exemplo</small><span class="ges-conf-novo" data-conf-novo="${k}"${novo ? '' : ' hidden'}> → <b>${esc(GES_CONF_FMT[k](valores[k]))}</b> (falta salvar)</span></span>`; };
+  const mediaFil = gesMediaFilamentos();
   const entrada = (k, lado, rot) => `<label><span>${rot}</span><input type="text" inputmode="decimal" autocomplete="off" data-conf-${lado}="${k}" oninput="gesConfConta('${k}')" onkeydown="if (event.key === 'Enter') event.preventDefault()"></label>`;
   const conta = k => { const [a, b, , depois] = GES_CONF_CONTAS[k]; return `<div class="ges-conf-conta" data-conf="${k}">
       ${entrada(k, 'a', a)}<span class="ges-conf-op">÷</span>${entrada(k, 'b', b)}${depois ? `<span class="ges-conf-op">${depois}</span>` : ''}
@@ -536,6 +543,8 @@ function gesQuadroConferir(valores) {
       ${item('Mão de obra (R$ por hora)', ['maoObraHora'], 'Quanto quer ganhar por mês ÷ as horas trabalhadas no mês.', conta('maoObraHora'))}
       ${item('Gastos fixos e horas de impressão por mês', ['custosFixos', 'horasMes'], `Os gastos fixos do mês ficam no <a href="#financeiro">Financeiro</a>, que oferece usar o total do mês aqui no rateio.${horasTxt}`,
         mes ? botao('horasMes', h30, `Usar ${esc(nf(h30))} h por mês`) : '')}
+      ${item('Preço médio do filamento (R$ por kg)', ['precoMedioKg'], `Quando o arquivo da peça pede um filamento que não está cadastrado, o custo usa este preço. Vazio = não usa.${mediaFil > 0 ? ` A média dos seus filamentos cadastrados é ${esc(brl(mediaFil))} por kg.` : ''}`,
+        mediaFil > 0 ? botao('precoMedioKg', mediaFil, `Usar ${esc(brl(mediaFil))} por kg`) : '')}
     </ol>
     <div class="ges-conf-fim">${campo(gesCampoConferido, valores.custoConferido)}
       <span class="aviso txt-sm" data-ges-rascunho${gesRascunho ? '' : ' hidden'}>Há alterações que ainda não foram salvas.</span>
@@ -659,7 +668,9 @@ function gesSalvarConfig(e) {
   if (somaSocios > 100 && !confirmar(`As partes dos sócios somam ${pct(somaSocios)}, mais que 100%. Assim a divisão no Financeiro reparte mais do que o resultado.\n\nSalvar mesmo assim?`)) return;
   // a lista de escolher que é número (Impressoras) guarda número
   const filaAntes = filaPelaEntrega();
-  mexidos.forEach(k => { const f = gesCamposConfig.find(c => c.k === k); S.config[k] = f && f.inteiro ? Math.round(num(tela[k])) : tela[k]; });
+  // o campo que pode ficar vazio (o preço médio do filamento) grava vazio quando foi apagado, e não 0
+  const vazioNaTela = k => { const el = campoDoForm(e.target, k); return !!el && !String(el.value || '').trim(); };
+  mexidos.forEach(k => { const f = gesCamposConfig.find(c => c.k === k); S.config[k] = f && f.inteiro ? Math.round(num(tela[k])) : f && f.vazio && vazioNaTela(k) ? '' : tela[k]; });
   gesRascunho = null;
   saveMeta('config'); render();
   // a fila pela data ligada de novo: as ordens que tinham passado na frente antes de desligar continuam urgentes (a marca vale até a impressão

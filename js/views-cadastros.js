@@ -11,6 +11,7 @@
    (3MF de projeto, STL, ZIP de STL), de fpcPesoTempo(file), de fatiador-pc.js: o programa no PC ou a estimativa do motor. */
 
 const cadTiposFilamento = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon', 'Outro'];
+const CAD_MODELO_ACEITA = '.stl,.3mf,.obj,.step,.stp,.gcode,.gco,.zip';   // o Modelo 3D do produto (o .obj e o .step são guardados, mas não lidos)
 const cadUnidades = ['un', 'par', 'm', 'g', 'ml', 'folha'];
 let cadBusca = '';   // o que foi digitado na busca de produtos (continua valendo depois de um render)
 
@@ -40,7 +41,7 @@ VIEWS.produtos = function () {
   const novo = '<button class="btn" onclick="cadEditarProduto()">+ Novo produto</button>';
   const topo = head('Produtos', 'Custo de cada peça e lucro em cada canal de venda', novo), catalogo = produtosDoCatalogo();
   if (!catalogo.length) {
-    return topo + '<div class="panel">' + (S.filamentos.length
+    return topo + '<div class="panel">' + (S.filamentos.length || filMedio()     // o preço médio da Configuração também serve (versão 32)
       ? vazio('Nenhum produto cadastrado. Cadastre o primeiro para ver quanto ele custa e quanto sobra em cada canal de venda.', novo)
       : vazio('Antes do primeiro produto, cadastre o filamento que ele usa: o custo da peça sai do preço por kg do filamento.', '<a class="btn" href="#filamentos">Cadastrar filamento</a>')) + '</div>';
   }
@@ -77,14 +78,14 @@ VIEWS.produtos = function () {
     // no celular, um cartão por produto (o nome e o estoque no alto; os materiais, o custo e os canais embaixo; todos os botões à vista)
     return `<tr data-busca="${esc(busca)}"${mostra ? '' : ' hidden'}>
       <td class="k-t"><div class="comfoto">${foto}<div style="min-width:110px;max-width:240px"><b>${esc(p.nome)}</b>${sub ? `<small>${sub}</small>` : ''}${acabamento}</div></div></td>
-      <td class="k-s"><span class="nowrap">${pontos}</span><small class="nowrap">${gramas(c.pesoG)} · ${horasFmt(c.horas)}<span class="k-cel-i"> · custo ${brl(c.custo)}</span></small>${c.semFilamento ? selo('Sem filamento', 'warn') : ''}</td>
+      <td class="k-s"><span class="nowrap">${pontos}</span><small class="nowrap">${gramas(c.pesoG)} · ${horasFmt(c.horas)}<span class="k-cel-i"> · custo ${brl(c.custo)}</span></small>${c.semFilamento ? selo('Sem filamento', 'warn') : ''}${c.itens.some(i => i.fil && i.fil.medio) ? `<span title="Filamento que não está cadastrado: o custo usa o preço médio da Configuração">${selo('Preço médio', 'info')}</span>` : ''}</td>
       <td class="right num k-x">${brl(c.custo)}</td>
       <td class="k-s">${precos}</td>
       <td class="right num k-v${est < 0 ? ' neg' : ''}" data-l="Em estoque">${nf(est)}${estMin}</td>
       <td class="k-b"><div class="stack" style="gap:6px">${usar ? `<div class="rowbtns">${usar}</div>` : ''}<div class="rowbtns">${cuidar}</div></div></td>
     </tr>`;
   }).join('');
-  const semFilamento = S.filamentos.length ? '' :
+  const semFilamento = S.filamentos.length || filMedio() ? '' :
     '<div class="panel"><span class="aviso">Nenhum filamento cadastrado.</span> Sem filamento não dá para calcular o custo das peças. <a href="#filamentos">Cadastrar filamento</a></div>';
   return topo + semFilamento + `<div class="panel">
     <div class="filtros"><div class="espaco" style="max-width:380px">
@@ -156,13 +157,16 @@ function cadTaxasCanal(c) {
 function cadCamposCusto(base, temInsumos) {
   const b = base || {};
   const filOpts = cadPorNome(S.filamentos).map(f => [f.id, `${f.nome} — ${brl(f.precoKg)}/kg`]);
+  // o filamento do preço médio da Configuração (FIL_MEDIO, em base.js): o último da lista, para quando o filamento do arquivo não está cadastrado
+  const medio = filMedio();
+  if (medio) filOpts.push([FIL_MEDIO, `${medio.nome} — ${brl(medio.precoKg)}/kg`]);
   const insOpts = cadPorNome(S.insumos).map(i => [i.id, `${i.nome} (${cadCusto(i.custo)} / ${i.unidade || 'un'})`]);
   /* quem faz cada etapa da mão de obra: vazio = valor geral da hora (Configuração) */
   const pesOpts = [['', `Valor geral (${brl(S.config.maoObraHora)}/h)`],
     ...cadPorNome(S.pessoas).map(p => [p.id, `${p.nome} (${brl(valorHora(p.id))}/h)`])];
   /* Se o produto cita um filamento, insumo ou pessoa que foi excluído, a opção continua na lista:
      assim nada é trocado sem a pessoa ver. */
-  (b.materiais || []).forEach(m => { if (m.filamentoId && !filOpts.some(o => o[0] === m.filamentoId)) filOpts.push([m.filamentoId, 'Filamento excluído — escolha outro']); });
+  (b.materiais || []).forEach(m => { if (m.filamentoId && !filOpts.some(o => o[0] === m.filamentoId)) filOpts.push([m.filamentoId, m.filamentoId === FIL_MEDIO ? 'Filamento (preço médio) — sem preço na Configuração' : 'Filamento excluído — escolha outro']); });
   (b.insumos || []).forEach(x => { if (x.insumoId && !insOpts.some(o => o[0] === x.insumoId)) insOpts.push([x.insumoId, 'Insumo excluído — escolha outro']); });
   linhasMaoObra(b).forEach(l => { if (l.pessoaId && !pesOpts.some(o => o[0] === l.pessoaId)) pesOpts.push([l.pessoaId, 'Pessoa excluída (vale o valor geral)']); });
   const leFatiado = typeof lerArquivoFatiado === 'function';
@@ -179,6 +183,10 @@ function cadCamposCusto(base, temInsumos) {
   return {
     leFatiado,
     fatiado: leFatiado ? [{ type: 'html', html: cadBlocoFatiado() }] : [],
+    // versão 32: a peça sob encomenda com a área "Solte o arquivo da peça aqui"; o produto com o botão (em "Mais detalhes") e o quadro (no alto) à parte
+    fatiadoZona: leFatiado ? [{ type: 'html', html: cadBlocoFatiado('zona') }] : [],
+    fatiadoBotao: leFatiado ? [{ type: 'html', html: cadBlocoFatiado('botao') }] : [],
+    fatiadoQuadro: leFatiado ? [{ type: 'html', html: cadBlocoFatiado('quadro') }] : [],
     materiais: { k: 'materiais', type: 'rows', label: 'Filamento usado em uma peça', min: 1, add: '+ Outra cor ou material',
       cols: [
         { k: 'filamentoId', label: 'Filamento', type: 'select', options: filOpts, w: '2fr' },
@@ -204,16 +212,25 @@ function cadCamposProduto(base, temInsumos) {
     ? S.canais.map(c => ({ k: 'preco_' + c.id, type: 'number', label: (c.nome || 'Canal') + ' (R$)', hint: cadTaxasCanal(c), ph: 'Vazio = não vende aqui' }))
     : [{ type: 'html', html: `<div class="hint" style="margin-top:0">Nenhum canal de venda cadastrado. Cadastre os canais em
         <a href="#config" onclick="cadSairPara('config'); return false">Configuração</a> para informar os preços.</div>` }];
+  /* Versão 32, "menos campos na tela": no alto só o principal (o nome, o arquivo da peça e o preço); o resto vai para "Mais detalhes", fechado
+     (cadFormProduto junta tudo o que fica entre as duas marcas; nada some, só muda de lugar). O Modelo 3D é a área "Solte o arquivo da peça
+     aqui": o arquivo solto (ou escolhido) é guardado e lido (o tempo, as gramas de cada cor, o custo e, no produto sem preço, o preço sugerido),
+     e o quadro do que foi lido fica logo embaixo dele. */
   return [
     { k: 'nome', label: 'Nome do produto', req: true, full: true },
-    { k: 'categoria', label: 'Categoria', full: true, ph: 'Ex.: Decoração' },   // linha inteira: foto e modelo ficam lado a lado logo abaixo
+    { k: 'arquivo', type: 'file', label: 'Modelo 3D (STL, 3MF…)', full: true, pasta: 'modelos', accept: CAD_MODELO_ACEITA,
+      /* arquivo do fatiador, projeto ou STL: o peso e o tempo são lidos enquanto ele é enviado */
+      ...(cc.leFatiado ? { hint: '3MF, STL ou fatiado: o tempo, as gramas de cada cor, o custo e o preço são preenchidos sozinhos, e o arquivo fica guardado como Modelo 3D.',
+        aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
+    ...cc.fatiadoQuadro,
+    { type: 'titulo', label: 'Preço de venda em cada canal' },
+    ...camposPreco,
+    { type: 'html', html: '<i class="cad-mais-ini" hidden></i>' },
+    { k: 'categoria', label: 'Categoria', ph: 'Ex.: Decoração' },
     { k: 'foto', type: 'file', label: 'Foto do produto', imagem: true, pasta: 'produtos', accept: 'image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp' },
-    { k: 'arquivo', type: 'file', label: 'Modelo 3D (STL, 3MF…)', pasta: 'modelos', accept: '.stl,.3mf,.obj,.step,.stp,.gcode,.gco,.zip',
-      /* arquivo do fatiador (.3mf, .gcode): o peso e o tempo são lidos enquanto ele é enviado */
-      ...(cc.leFatiado ? { hint: 'Com o arquivo .3mf, .gcode, .stl ou .zip, o peso e o tempo são lidos sozinhos', aoEscolher: file => cadAoEscolherModelo(file) } : {}) },
     ...(typeof otmCamposDoProduto === 'function' ? otmCamposDoProduto(base) : []),   // as cópias A1 e A1 mini guardadas pelo Otimizador, com Baixar
     { type: 'titulo', label: 'Impressão' },
-    ...cc.fatiado,
+    ...cc.fatiadoBotao,
     cc.materiais,
     cc.horas,
     cc.extras,
@@ -227,8 +244,7 @@ function cadCamposProduto(base, temInsumos) {
     { k: 'estoque', type: 'number', neg: true, label: 'Peças prontas em estoque', hint: 'Ajuste manual; a produção e as vendas mexem aqui sozinhas' },
     { k: 'estoqueMinimo', type: 'number', step: 1, label: 'Estoque mínimo de peças prontas', hint: '0 para produto sob encomenda. Abaixo do mínimo o sistema sugere a ordem de produção' },
     { k: 'sku', label: 'Código na Shopee / Mercado Livre (SKU)', full: true, hint: 'Liga as vendas que vierem do marketplace a este produto' },
-    { type: 'titulo', label: 'Preço de venda em cada canal' },
-    ...camposPreco,
+    { type: 'html', html: '<i class="cad-mais-fim" hidden></i>' },
   ];
 }
 /* A peça da janela para a conta do custo: só as linhas preenchidas (insumosFixos: os insumos de antes, quando o campo de insumos não aparece
@@ -291,7 +307,8 @@ function cadPreviaProduto(d, insumosFixos) {
 }
 /* orig: produto em edição (ou null); base: valores iniciais (o próprio produto, uma cópia ou null). */
 function cadFormProduto(orig, base) {
-  if (!S.filamentos.length) { toast('Cadastre um filamento antes de cadastrar um produto.'); ir('filamentos'); return; }
+  // sem filamento cadastrado, o preço médio da Configuração serve (versão 32); sem os dois, como antes
+  if (!S.filamentos.length && !filMedio()) { toast('Cadastre um filamento antes de cadastrar um produto.'); ir('filamentos'); return; }
   const temInsumos = S.insumos.length > 0;
   const aoAbrir = orig ? { ...orig } : null;
   const insumosFixos = ((base || {}).insumos || []).map(x => ({ ...x }));   // valem quando o campo de insumos não aparece
@@ -307,17 +324,22 @@ function cadFormProduto(orig, base) {
     registro: orig ? ['produtos', orig.id] : null,
     reabrir: orig ? () => cadEditarProduto(orig.id) : null,     // gravação recusada (o outro aparelho mudou o estoque): volta com o digitado
     wide: true,
+    // versão 32: o arquivo da peça preenche o nome vazio (nomeDoArquivo) e, no produto ainda sem preço, o preço sugerido (precoDoArquivo, com
+    // a mesma conta da prévia: insumosFixos)
+    nomeDoArquivo: 'nome',
+    insumosFixos,
+    precoDoArquivo: L => cadPrecoDoArquivo(L),
     fields: cadCamposProduto(base, temInsumos),
     vals,
-    preview: d => cadPreviaProduto(d, insumosFixos),
+    preview: (d, form) => { cadResumoMais(form, d); cadPrecoSegue(form, d); return cadPreviaProduto(d, insumosFixos); },
     save: d => {
       if (!d.nome) { toast('Informe o nome do produto.', 'bad'); return false; }
       const materiais = (d.materiais || []).filter(m => m.filamentoId && m.pesoG > 0).map(m => ({ filamentoId: m.filamentoId, pesoG: m.pesoG }));
-      if (!materiais.length) { toast('Informe o peso de pelo menos um filamento.', 'bad'); return false; }
+      if (!materiais.length) { toast('Informe o peso de pelo menos um filamento.', 'bad'); cadAbrirMais('materiais'); return false; }
       /* o SKU liga as vendas do marketplace a um produto só: dois produtos com o mesmo código confundiriam a ligação */
       const sku = String(d.sku || '').trim();
       const outro = sku ? S.produtos.find(x => (!orig || x.id !== orig.id) && cadNorm(x.sku).trim() === cadNorm(sku)) : null;
-      if (outro) { toast(`O código ${sku} já está no produto "${outro.nome}". Cada código só pode ligar um produto.`, 'bad'); return false; }
+      if (outro) { toast(`O código ${sku} já está no produto "${outro.nome}". Cada código só pode ligar um produto.`, 'bad'); cadAbrirMais('sku'); return false; }
       const maoObra = (d.maoObra || []).filter(l => l.minutos > 0).map(l => ({ etapa: l.etapa, pessoaId: l.pessoaId, minutos: l.minutos }));
       const atual = orig ? byId('produtos', orig.id) : null;
       const precos = {};
@@ -346,6 +368,86 @@ function cadFormProduto(orig, base) {
     elCategoria.setAttribute('list', 'cadCategorias');
     elCategoria.insertAdjacentHTML('afterend', `<datalist id="cadCategorias">${categorias.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist>`);
   }
+  // versão 32: "Mais detalhes" (fechado; aberto quando o produto cita um filamento que não existe mais, para a pessoa ver e trocar) e a área de
+  // soltar o arquivo no Modelo 3D
+  const F = FORM, form = F && F.form;
+  if (!form) return;
+  const semFil = !!base && (base.materiais || []).some(m => m && m.filamentoId) && custoProduto(base).semFilamento;
+  cadMaisDetalhes(form, semFil);
+  cadZonaDoModelo(form);
+  cadResumoMais(form);
+  // a janela que voltou com o que foi digitado (o banco recusou a gravação): o aviso diz o que mudou, e os campos podem estar em "Mais detalhes"
+  queueMicrotask(() => { const det = FORM === F && $('details.cad-maisdet', form); if (det && $('.form-voltou', form)) det.open = true; });
+}
+/* "Mais detalhes": junta numa parte recolhida tudo o que fica entre as marcas .cad-mais-ini e .cad-mais-fim (os campos continuam no mesmo
+   formulário: salvar, a janela que volta e o Desfazer não mudam). aberto: já abre aberta. Um campo de lá com erro ao salvar abre a parte. */
+function cadMaisDetalhes(form, aberto) {
+  const mIni = $('.cad-mais-ini', form), mFim = $('.cad-mais-fim', form), cIni = mIni && mIni.closest('.grid > div'), cFim = mFim && mFim.closest('.grid > div');
+  if (!cIni || !cFim) return null;
+  const det = document.createElement('details');
+  det.className = 'full op-det cad-maisdet';
+  det.innerHTML = '<summary><span>Mais detalhes</span><small class="cad-mais-res"></small></summary><div class="grid"></div>';
+  cIni.before(det);
+  for (let el = cIni.nextElementSibling; el && el !== cFim;) { const prox = el.nextElementSibling; det.lastElementChild.appendChild(el); el = prox; }
+  cIni.remove(); cFim.remove();
+  if (aberto) det.open = true;
+  form.addEventListener('invalid', e => { const d = e.target && e.target.closest ? e.target.closest('details.cad-maisdet') : null; if (d) d.open = true; }, true);
+  return det;
+}
+/* Abre "Mais detalhes" e leva até o campo (k: o nome dele, ou 'materiais' para o filamento da primeira linha). */
+function cadAbrirMais(k) {
+  const form = FORM && FORM.form, det = form && $('details.cad-maisdet', form);
+  if (!det) return;
+  det.open = true;
+  const alvo = k === 'materiais' ? $('[data-rows="materiais"] [data-col="filamentoId"]', form) : campoDoForm(form, k);
+  if (!alvo || !alvo.scrollIntoView) return;
+  try { alvo.scrollIntoView({ block: 'center', behavior: cadSemMovimento() ? 'auto' : 'smooth' }); } catch (e) { /* sem rolagem: segue */ }
+  if (!('ontouchstart' in window)) { try { alvo.focus({ preventScroll: true }); } catch (e) { /* sem foco: segue */ } }
+}
+/* O título de "Mais detalhes" diz o que está escondido: o tempo, o filamento e a mão de obra de uma peça (d: os campos; sem eles, lidos agora). */
+function cadResumoMais(form, d) {
+  const s = form && $('details.cad-maisdet .cad-mais-res', form);
+  if (!s || !FORM || FORM.form !== form) return;
+  const v = d || lerCampos(form, FORM.o.fields);
+  const peso = soma((v.materiais || []).filter(m => m.pesoG > 0), 'pesoG'), mo = soma((v.maoObra || []).filter(l => l.minutos > 0), 'minutos');
+  const partes = [num(v.horas) > 0 ? horasFmt(v.horas) : 'sem tempo', peso > 0 ? gramas(peso) : 'sem filamento'];
+  if (mo > 0) partes.push('mão de obra ' + nf(mo) + ' min');
+  s.textContent = partes.join(' · ');
+}
+/* O preço sugerido da venda direta (o canal "direta"; sem ele, o primeiro canal) no produto que ainda não tem preço em nenhum canal, depois que o
+   arquivo da peça preencheu o tempo e os filamentos. O preço que a pessoa digitou não muda; o que esta leitura pôs acompanha as peças da placa.
+   Devolve { canal, v } quando preencheu. */
+function cadPrecoDoArquivo(L) {
+  const F = FORM, form = F && F.form, canal = byId('canais', 'direta') || S.canais[0];
+  if (!form || !canal || L.form !== F) return null;
+  const el = campoDoForm(form, 'preco_' + canal.id);
+  if (!el) return null;
+  const vazios = S.canais.every(c => { const x = campoDoForm(form, 'preco_' + c.id); return !x || !x.value.trim(); });
+  if (!vazios && !(L.precoAuto && L.precoAuto.k === canal.id && el.value === L.precoAuto.txt)) return null;
+  const d = lerCampos(form, F.o.fields), peca = cadPecaDaJanela(d, F.o.insumosFixos || []);
+  if (!peca.materiais.length) return null;
+  const c = custoProduto(peca), x = precoNoCanal(peca, canal, null, c.custo), v = arredCentavo(x.sugerido);
+  if (!(v > 0)) return null;
+  el.value = paraCampo(v); validarNumero(el);
+  L.precoAuto = { k: canal.id, txt: el.value };
+  F.sujo = true; F.atualizar();
+  return { canal, v };
+}
+/* O preço que a leitura pôs (cadPrecoDoArquivo) continua seguindo a sugestão enquanto a pessoa não digita outro: trocar o filamento, a mão de obra
+   ou o tempo depois de soltar o arquivo refaz o preço com a conta de agora (sem isso, ficava o preço da conta de antes). Chamado pela prévia, a
+   cada mudança; d: os campos da prévia (o preço novo vai nele também, para a tabela da prévia mostrar a conta com ele). */
+function cadPrecoSegue(form, d) {
+  const L = cadFatiadoAtual, F = FORM, a = L && L.precoAuto;
+  if (!a || !F || F.form !== form || L.form !== F) return;
+  const el = campoDoForm(form, 'preco_' + a.k), canal = byId('canais', a.k);
+  if (!el || !canal || el.value !== a.txt) return;                // a pessoa digitou outro preço (ou apagou): fica o dela
+  const peca = cadPecaDaJanela(d, F.o.insumosFixos || []);
+  if (!peca.materiais.length) return;
+  const c = custoProduto(peca), v = arredCentavo(precoNoCanal(peca, canal, null, c.custo).sugerido);
+  if (!(v > 0) || paraCampo(v) === el.value) return;
+  el.value = paraCampo(v); validarNumero(el);
+  a.txt = el.value;
+  d['preco_' + a.k] = v;
 }
 
 /* ---------- Arquivo do fatiador: peso e tempo de impressão ----------
@@ -359,14 +461,20 @@ const cadSemMovimento = () => !!(window.matchMedia && matchMedia('(prefers-reduc
    da janela aberta, e o texto diz o que está sendo calculado (FORM.o.fatiadoDe: "desta peça"; sem ela, "deste produto"). */
 const cadNaJanela = sel => $(sel, (FORM && FORM.form) || document);
 const cadFatiadoDe = () => (FORM && FORM.o && FORM.o.fatiadoDe) || 'deste produto';
-/* Botão, campo de arquivo escondido e quadro informativo, dentro do formulário de produto. */
-function cadBlocoFatiado() {
-  return `<div class="inline">
+/* Botão, campo de arquivo escondido e quadro informativo, dentro do formulário. modo: nenhum (os dois, como sempre), 'zona' (os dois, com a área
+   "Solte o arquivo da peça aqui": a peça sob encomenda), 'botao' (só o botão: o produto, em "Mais detalhes") ou 'quadro' (só o quadro: o produto,
+   logo embaixo do Modelo 3D). */
+function cadBlocoFatiado(modo) {
+  const quadro = '<div id="cadFatiado" class="calc cad-fatiado" hidden aria-live="polite"></div>';
+  if (modo === 'quadro') return quadro;
+  const botao = `<div class="inline">
       <button type="button" class="btn ghost sm" onclick="cadEscolherFatiado()">Ler peso e tempo do arquivo do fatiador</button>
       <span class="hint" style="margin:0">Arquivo .3mf, .gcode, .stl ou .zip, fatiado ou não. O arquivo não sai deste computador.</span>
       <input type="file" id="cadFatiadoArq" hidden accept=".3mf,.gcode,.gco,.stl,.zip" onchange="event.stopPropagation(); cadArquivoFatiado(this)">
-    </div>
-    <div id="cadFatiado" class="calc cad-fatiado" hidden aria-live="polite"></div>`;
+    </div>`;
+  if (modo === 'botao') return botao;
+  if (modo === 'zona') return `<div class="cad-solta" data-solta="peca"><b class="cad-solta-t">${cadTituloSolta()}</b>${botao}</div>${quadro}`;
+  return botao + quadro;
 }
 function cadEscolherFatiado() { const el = cadNaJanela('#cadFatiadoArq'); if (el) el.click(); }
 function cadArquivoFatiado(el) {
@@ -374,16 +482,84 @@ function cadArquivoFatiado(el) {
   el.value = '';                                   // deixa escolher o mesmo arquivo de novo
   if (file) cadLerFatiado(file, true);
 }
-/* Modelo 3D escolhido no formulário (aoEscolher do campo): se for arquivo do fatiador, lê o peso e o tempo. */
+/* Modelo 3D escolhido (ou solto) no formulário (aoEscolher do campo): o nome vazio vem do arquivo e, se for arquivo do fatiador, projeto ou STL,
+   o peso e o tempo são lidos. Versão 32: é o jeito principal de ler (a área no alto), então a leitura que não dá certo mostra o motivo no quadro,
+   logo embaixo da área (o aviso de antes mandava usar o "Ler peso e tempo", que agora fica em "Mais detalhes"). */
 function cadAoEscolherModelo(file) {
-  if (file && /\.(3mf|gcode|gco|stl|zip)$/i.test(String(file.name || ''))) return cadLerFatiado(file, false);
+  cadNomeDoArquivo(file);
+  if (file && /\.(3mf|gcode|gco|stl|zip)$/i.test(String(file.name || ''))) return cadLerFatiado(file, true);
 }
-/* Lê o arquivo. manual: veio do botão "Ler peso e tempo" (erro em vermelho); senão, do campo Modelo 3D, onde um
-   modelo que não foi fatiado também é um arquivo válido (o aviso é mais leve). pronto: a leitura já feita (o "Usar no produto" do
-   Otimizador, com as peças de cada placa em placas[i].pecas). */
+/* O nome da peça a partir do nome do arquivo: sem a pasta, sem as extensões (Suporte_celular.gcode.3mf → "Suporte celular"). */
+const cadNomeLimpo = nome => String(nome || '').replace(/^.*[\\/]/, '').replace(/(\.(gcode|gco|3mf|stl|zip|obj|step|stp))+$/i, '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+/* A janela que pede (openForm com nomeDoArquivo: o nome do campo) recebe o nome do arquivo no campo do nome, só se ele estiver vazio. */
+function cadNomeDoArquivo(file) {
+  const F = FORM, k = F && F.o && F.o.nomeDoArquivo, el = k && F.form ? campoDoForm(F.form, k) : null;
+  if (!el || el.value.trim()) return;
+  const nome = cadNomeLimpo(file && file.name);
+  if (!nome) return;
+  el.value = nome;
+  F.sujo = true; F.atualizar();
+}
+
+/* ---------- Soltar o arquivo da peça (versão 32) ----------
+   O produto (o Modelo 3D), a peça sob encomenda (a calculadora) e o orçamento têm a área "Solte o arquivo da peça aqui" (data-solta) e o botão de
+   escolher. Com uma janela dessas aberta, soltar o arquivo em qualquer lugar da janela vale (fora da área, o navegador abriria o arquivo e tiraria
+   a pessoa do sistema). No produto, o arquivo vai para o Modelo 3D, como se tivesse sido escolhido (guardado e lido: cadAoEscolherModelo); na
+   calculadora, é lido (cadLerFatiado); no orçamento, abre a calculadora já com ele (comCalcularPeca). Um arquivo por vez. */
+const cadEhToque = () => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } };
+const cadTituloSolta = () => (cadEhToque() ? 'Arquivo da peça' : 'Solte o arquivo da peça aqui');
+const cadZonaSolta = () => { const F = FORM; return F && F.form && !F.form.hidden && $('#modal.open') ? $('[data-solta]', F.form) : null; };
+const cadTemArquivos = e => { try { return !!(e.dataTransfer && [...e.dataTransfer.types].includes('Files')); } catch (x) { return false; } };
+document.addEventListener('dragover', e => {
+  const z = cadZonaSolta();
+  if (!z || !cadTemArquivos(e)) return;
+  e.preventDefault();
+  try { e.dataTransfer.dropEffect = 'copy'; } catch (x) { /* sem efeito */ }
+  z.classList.add('sobre');
+});
+document.addEventListener('dragleave', e => { const z = !e.relatedTarget && cadZonaSolta(); if (z) z.classList.remove('sobre'); });
+document.addEventListener('drop', e => {
+  const z = cadZonaSolta();
+  if (!z || !cadTemArquivos(e)) return;
+  e.preventDefault();
+  z.classList.remove('sobre');
+  cadSoltou(z, [...(e.dataTransfer.files || [])]);
+});
+/* O arquivo solto numa área (z: o elemento com data-solta = 'produto' | 'peca' | 'orcamento'). */
+function cadSoltou(z, fs) {
+  const file = fs[0], modo = z && z.dataset.solta;
+  if (!file || !FORM || !FORM.form) return;
+  if (fs.length > 1) toast(`Um arquivo por vez: usei o primeiro (${String(file.name).slice(0, 60)}).`, 'warn');
+  const nome = String(file.name || ''), modelo = modo === 'produto';
+  const aceita = modelo ? CAD_MODELO_ACEITA.split(',').some(x => nome.toLowerCase().endsWith(x)) : /\.(3mf|gcode|gco|stl|zip)$/i.test(nome);
+  if (!aceita) { toast(`Este arquivo não é de impressão 3D. Use o 3MF, o STL (ou um ZIP de STL) ou o arquivo fatiado (.gcode).`, 'bad'); return; }
+  if (modelo) { if (!cadPorNoCampoArquivo(FORM.form, 'arquivo', file)) cadLerFatiado(file, true); return; }
+  if (modo === 'orcamento') { if (typeof comCalcularPeca === 'function') comCalcularPeca(null, file); return; }
+  cadLerFatiado(file, true);
+}
+/* Põe o arquivo num campo de arquivo da janela (k), como se a pessoa o tivesse escolhido: o envio e o aoEscolher do campo seguem o caminho de
+   sempre (openForm). false quando não deu (navegador sem DataTransfer). */
+function cadPorNoCampoArquivo(form, k, file) {
+  const inp = $(`.filebox[data-file="${k}"] input[type=file]`, form);
+  if (!inp) return false;
+  try { const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; } catch (e) { return false; }
+  if (!inp.files || !inp.files.length) return false;
+  inp.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+/* A área no Modelo 3D do produto: o título "Solte o arquivo da peça aqui" e o campo (com Escolher/Trocar e Remover) dentro dela. */
+function cadZonaDoModelo(form) {
+  const box = $('.filebox[data-file="arquivo"]', form), cel = box && box.closest('.grid > div');
+  if (!cel || typeof lerArquivoFatiado !== 'function') return;
+  cel.classList.add('cad-solta'); cel.dataset.solta = 'produto';
+  cel.insertAdjacentHTML('afterbegin', `<b class="cad-solta-t">${cadTituloSolta()}</b>`);
+}
+/* Lê o arquivo. manual: veio de um botão, da área de soltar ou do Modelo 3D (o motivo do erro fica no formulário, em vermelho); sem ele, o
+   aviso é mais leve. pronto: a leitura já feita (o "Usar no produto" do Otimizador, com as peças de cada placa em placas[i].pecas). */
 async function cadLerFatiado(file, manual, pronto) {
   if (typeof lerArquivoFatiado !== 'function' || !FORM) return;
   const meuForm = FORM, seq = ++cadFatiadoSeq;
+  cadNomeDoArquivo(file);                                         // versão 32: o nome vazio vem do nome do arquivo (o produto e a peça sob encomenda)
   cadFatiadoPintar(`<p class="inline"><span class="spin"></span><span>Lendo ${esc(file.name)}…</span></p>`);
   let r;
   /* STL e ZIP de STL nunca vêm fatiados: vão direto para o programa no PC ou para a estimativa (js/fatiador-pc.js) */
@@ -417,8 +593,10 @@ async function cadLerFatiado(file, manual, pronto) {
     }
     return;
   }
+  // o preço que a leitura anterior desta janela pôs (e a pessoa não mudou) passa para esta: o arquivo novo refaz o preço (cadPrecoDoArquivo)
+  const precoAuto = cadFatiadoAtual && cadFatiadoAtual.form === meuForm && cadFatiadoAtual.precoAuto ? { ...cadFatiadoAtual.precoAuto } : undefined;
   cadFatiadoAtual = {
-    form: meuForm, nome: String(file.name || 'arquivo'), origem: String(r.origem || ''), placas,
+    form: meuForm, nome: String(file.name || 'arquivo'), origem: String(r.origem || ''), placas, precoAuto,
     avisos: (Array.isArray(r.avisos) ? r.avisos : []).map(a => String(a ?? '')).filter(Boolean), escolhida: -1, pecas: 1, lig: [],
     rotulo: String(r.rotulo || ''), partes: Array.isArray(r.partes) ? r.partes.filter(p => p && typeof p === 'object') : [],   // programa no PC ou estimativa
     podePC: !!r.podePC, arquivo: r.podePC ? file : null, manual: !!manual,   // estimativa no computador: o botão "Calcular no meu PC" lê de novo com o programa
@@ -458,15 +636,22 @@ function cadRGB(c) {
   if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(h)) return null;
   return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
 }
-/* Liga um filamento do arquivo a um filamento cadastrado: o do mesmo tipo (PLA, PETG…) com a cor mais parecida; sem
-   nenhum do mesmo tipo, a cor mais parecida entre todos. atuais: filamentos já escolhidos no formulário, que desempatam
-   quando o arquivo não diz a cor. Devolve { alvo, incerto, porque: [motivos da dúvida] }. */
+/* Liga um filamento do arquivo a um filamento cadastrado (o "filamento escolhido sozinho", em toda leitura de arquivo): o do mesmo tipo (PLA,
+   PETG…) com a cor mais parecida; sem nenhum do mesmo tipo, o do preço médio da Configuração (FIL_MEDIO, em base.js), quando ele existe (também
+   quando o arquivo não diz o material, mesmo dizendo a cor: a cor sozinha podia ligar um filamento de outro tipo, ou quando não há filamento
+   cadastrado); sem o preço médio, a cor mais parecida entre todos, como antes ("Confira"). atuais: filamentos já escolhidos no formulário, que
+   desempatam quando o arquivo não diz a cor. A pessoa sempre pode trocar na linha.
+   Devolve { alvo, incerto, porque: [motivos da dúvida], medio (o preço médio), nota (por que o preço médio) }. */
 function cadLigarFilamento(f, atuais) {
   const todos = cadPorNome(S.filamentos);
   const tipo = cadNorm(f.tipo).trim();
   const mesmoTipo = tipo ? todos.filter(x => cadNorm(x.tipo).trim() === tipo) : [];
   const grupo = mesmoTipo.length ? mesmoTipo : todos;
-  const rgb = cadRGB(f.cor);
+  const rgb = cadRGB(f.cor), medio = filMedio();
+  if (medio && !mesmoTipo.length) {
+    const porque = tipo && !mesmoTipo.length ? `não há ${String(f.tipo).trim()} cadastrado` : !todos.length ? 'não há filamento cadastrado' : 'o arquivo não diz o material';
+    return { alvo: medio, incerto: false, porque: [], medio: true, nota: `${porque}: vale o preço médio (${brl(medio.precoKg)}/kg)` };
+  }
   let alvo = null, dist = Infinity;
   if (rgb) {
     grupo.forEach(x => {
@@ -491,10 +676,12 @@ function cadUsarPlaca(i) {
   const atuais = $$('[data-rows="materiais"] [data-col="filamentoId"]', FORM.form).map(el => el.value);
   L.lig = cadFilamentosDaPlaca(pl).map(f => ({ f, ...cadLigarFilamento(f, atuais) }));
   L.escolhida = k; L.pecas = Math.max(1, Math.round(num(pl.pecas)) || 1);   // as peças da placa, quando a leitura traz (o Otimizador)
-  cadAplicarPlaca(false);
+  const preco = cadAplicarPlaca(false);
   const temTempo = num(pl.horas) > 0, temPeso = L.lig.some(x => x.alvo);
   const fonte = L.origem === 'estimativa' ? 'com a estimativa sem fatiar (costuma variar)' : L.origem === 'pc' ? 'com o Bambu Studio do seu PC' : 'com o arquivo do fatiador';
-  toast(temTempo && temPeso ? `Tempo e filamento preenchidos ${fonte}. Confira antes de salvar.`
+  // a peça sob encomenda (a calculadora): o preço já vem da sugestão; falta a pessoa conferir a mão de obra daquela peça
+  const fim = FORM && FORM.o && FORM.o.lembrarMaoObra ? ' Confira a mão de obra desta peça.' : ' Confira antes de salvar.';
+  toast(temTempo && temPeso ? `${preco ? 'Tempo, filamento e preço preenchidos' : 'Tempo e filamento preenchidos'} ${fonte}.${fim}`
     : temTempo ? `Tempo preenchido ${fonte}. O peso do filamento não veio no arquivo.`
       : temPeso ? `Filamento preenchido ${fonte}. O tempo não veio no arquivo.`
         : 'Não deu para ligar os filamentos do arquivo aos filamentos cadastrados.');
@@ -525,12 +712,15 @@ function cadAplicarPlaca(manter) {
   if (manter && atuais.length === usados.length) {
     usados.forEach((x, j) => {
       const f = byId('filamentos', atuais[j]);
-      if (f && f.id !== x.alvo.id) Object.assign(x, { alvo: f, incerto: false, porque: [] });
+      if (f && f.id !== x.alvo.id) Object.assign(x, { alvo: f, incerto: false, porque: [], medio: !!f.medio, nota: '' });
     });
   }
   if (num(pl.horas) > 0) setCampo('horas', arred(num(pl.horas) / n, 2));
   if (usados.length) setLinhas('materiais', usados.map(x => ({ filamentoId: x.alvo.id, pesoG: arred(num(x.f.gramas) / n, 1) })));
+  // versão 32: o produto ainda sem preço recebe o preço sugerido da venda direta (precoDoArquivo; o que esta leitura pôs acompanha as peças)
+  const preco = FORM && typeof FORM.o.precoDoArquivo === 'function' ? FORM.o.precoDoArquivo(L) : null;
   cadFatiadoRepintar();
+  return preco;
 }
 /* De onde veio o arquivo, em palavras que a pessoa entende. */
 const cadOrigens = { 'bambu-3mf': 'arquivo fatiado do Bambu Studio / OrcaSlicer', 'gcode-bambu': 'G-code do Bambu Studio', 'gcode-orca': 'G-code do OrcaSlicer',
@@ -574,15 +764,17 @@ function cadFatiadoRepintar() {
   const ligados = L.lig.map(x => `<li><div style="flex:1;min-width:0">
       <span class="nowrap">${cadRGB(x.f.cor) ? cor(x.f.cor) : ''}${esc(x.f.tipo || 'Filamento')} · ${til}${gramas(num(x.f.gramas) / n)}</span> →
       ${x.alvo ? `${cadPonto(x.alvo.cor)}<b>${esc(x.alvo.nome)}</b>` : '<span class="neg">nenhum filamento cadastrado</span>'}
-      ${x.incerto ? `<div class="aviso txt-sm">Confira: ${esc(x.porque.join(' e '))}.</div>` : ''}
-    </div>${x.alvo && !x.incerto ? selo('Ok', 'ok') : selo('Confira', 'warn')}</li>`).join('');
+      ${x.incerto ? `<div class="aviso txt-sm">Confira: ${esc(x.porque.join(' e '))}.</div>` : x.medio && x.nota ? `<div class="muted txt-sm" data-medio>${esc(x.nota.charAt(0).toUpperCase() + x.nota.slice(1))}.</div>` : ''}
+    </div>${x.medio ? selo('Preço médio', 'info') : x.alvo && !x.incerto ? selo('Ok', 'ok') : selo('Confira', 'warn')}</li>`).join('');
+  // o produto guarda os filamentos em "Mais detalhes" (fechado): o botão leva até eles, para trocar
+  const trocar = ligados && cadNaJanela('details.cad-maisdet') ? '<button type="button" class="btn ghost sm" data-trocar-fil onclick="cadAbrirMais(\'materiais\')">Trocar o filamento</button>' : '';
   return cadFatiadoPintar(`${titulo}
     <div><span>Peças nesta placa</span><input data-pecas class="status" style="width:5.5em;text-align:right" type="text" inputmode="numeric" value="${n}" aria-label="Peças nesta placa" onchange="cadMudarPecas(this.value)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }"></div>
     <div><span>Tempo de impressão${porPeca}</span><b>${num(pl.horas) > 0 ? til + horasFmt(num(pl.horas) / n) : 'não veio no arquivo'}</b></div>
     <div><span>Filamento${porPeca}</span><b>${peso > 0 ? til + gramas(peso / n) : 'não veio no arquivo'}</b></div>
     ${ligados ? `<ul class="lista">${ligados}</ul>` : ''}${partes}
     <p class="hint">O tempo e os filamentos de uma peça já estão no formulário. Se a placa tem várias peças, escolha quantas: o sistema divide o tempo e o peso.</p>
-    ${L.placas.length > 1 ? '<p class="mt"><button type="button" class="btn ghost sm" onclick="cadMostrarPlacas()">Usar outra placa</button></p>' : ''}
+    ${L.placas.length > 1 || trocar ? `<p class="mt rowbtns">${trocar}${L.placas.length > 1 ? '<button type="button" class="btn ghost sm" onclick="cadMostrarPlacas()">Usar outra placa</button>' : ''}</p>` : ''}
     ${avisos}`);
 }
 

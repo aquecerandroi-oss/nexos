@@ -87,6 +87,7 @@ const CONFIG_PADRAO = {
   socio1Nome: 'Sócio 1', socio1Pct: 50, socio2Nome: 'Sócio 2', socio2Pct: 50, impressoras: 1,
   custoConferido: false,      // "Conferi os valores do custo" (Configuração): até marcar, o sistema lembra de conferir (CAMPOS_CUSTO, em calc.js)
   filaPelaEntrega: true,      // "Fila pela data de entrega" (Configuração): a entrega mais cedo imprime primeiro (filaPelaEntrega, em calc.js)
+  precoMedioKg: '',           // "Preço médio do filamento (R$ por kg)" (Configuração): o filamento que o arquivo pede e não está cadastrado (FIL_MEDIO); vazio = não usa
   // Otimizador de arquivos (js/otimizador.js): as regras do prompt do dono, com os mesmos padrões do motor (OTM_REGRAS_PADRAO, no worker), e a
   // tabela de suporte por material (vazia = a página não mexe no suporte daquele material). Valem sem gravar, sincronizam e voltam do backup.
   otmCamada: 0.28, otmPrimeiraCamada: 0.2, otmParedes: 2, otmPreenchimento: 3, otmPadrao: 'gyroid', otmTopo: 3, otmBase: 2,
@@ -144,8 +145,15 @@ const perfilLimpo = d => {
   o.logo = logoSegura(o.logo);
   return o;
 };
-const byId =(col, id) => (id ? (S[col] || []).find(x => x.id === id) : undefined);
-const nomeDe = (col, id, vazio = '—') => { const r = byId(col, id); return r ? esc(r.nome) : vazio; };
+/* O filamento do preço médio (versão 32): quando o arquivo da peça pede um filamento que não está cadastrado (nenhum do mesmo tipo), a leitura
+   escolhe sozinha este, com o "Preço médio do filamento (R$ por kg)" da Configuração. Ele não é cadastrado e não tem estoque: byId o devolve
+   (um objeto novo a cada vez; mexer nele não muda nada) para o custo da peça sair certo pelo custoProduto, e put não o grava. As listas de
+   filamentos (Filamentos, O que comprar, os avisos) não o mostram, e a fila não pede compra dele. Sem o preço médio na Configuração, ele
+   não existe (como antes da versão 32). */
+const FIL_MEDIO = 'f-preco-medio';
+const filMedio = () => (num(S.config && S.config.precoMedioKg) > 0 ? { id: FIL_MEDIO, nome: 'Filamento (preço médio)', tipo: '', cor: '', precoKg: num(S.config.precoMedioKg), estoqueG: 0, medio: true } : undefined);
+const byId =(col, id) => (id ? (col === 'filamentos' && id === FIL_MEDIO ? filMedio() : (S[col] || []).find(x => x.id === id)) : undefined);
+const nomeDe =(col, id, vazio = '—') => { const r = byId(col, id); return r ? esc(r.nome) : vazio; };
 /* Nome curto de quem usa este aparelho (ex.: "pedido por Ana"): a pessoa cadastrada para este acesso (Configuração → Pessoas,
    "É o meu acesso"), se houver; senão, a parte do e-mail antes do @. No modo demonstração, "você". */
 function quemUsa() {
@@ -546,6 +554,7 @@ function put(col, rec, opts = {}) {
   if (!rec.id) rec.id = uid();
   const id = String(rec.id);
   if (!ID_OK.test(id)) throw new Error('Código de registro inválido: ' + id);
+  if (col === 'filamentos' && id === FIL_MEDIO) return rec;          // o filamento do preço médio não é cadastrado: nada vai ao banco (FIL_MEDIO)
   const k = col + '/' + id;
   let g = grupoAberto();
   if (opts.trocar && g.ops.size >= 100 && !g.ops.has(k)) { novoGrupo(); g = grupoAberto(); }   // restauração grande vai em partes
@@ -796,6 +805,7 @@ function aplicarResposta(lote, res) {
       const versoes = new Map();
       (r.ja && Array.isArray(r.gv) ? r.gv : r.r || []).forEach(l => { if (l && l.c) versoes.set(l.c + '/' + l.i, l.x ? -1 : Number(l.v)); });
       RESULTADOS.set(g.n, { ok: true, versoes });
+      apagarConfirmado(g.voltar);                                     // o arquivo trocado na janela que gravou sai só agora (limparArquivosDoForm)
       versoes.forEach((v, k) => nossas.set(k, v));
       g.ops.forEach((op, k) => {
         if (op.t !== 'novo' || (op.c !== 'vendas' && op.c !== 'orcamentos') || !op.d) return;
@@ -1141,7 +1151,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Versão nova publicada ----------
    Uma aba aberta continua na versão antiga até ser recarregada. Ao voltar para a aba (no máximo a cada 5 minutos) e a
    cada 30 minutos, confere o número da versão publicada e, se houver uma mais nova, oferece atualizar. */
-const VERSAO = 31;
+const VERSAO = 32;
 let avisouVersao = false, conferidoEm = 0;
 async function conferirVersao(forcar = false) {
   if (DEMO || avisouVersao || !$('#main') || (!forcar && Date.now() - conferidoEm < 5 * 60000)) return;
@@ -1211,8 +1221,10 @@ function reduzirImagem(file, max = 1200, q = 0.85) {
 const FOTO_TIPOS = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'];
 async function enviarArquivo(file, pasta, ehImagem) {
   const LIMITE = 50 * 1024 * 1024;
-  if (file.size > LIMITE) throw new Error('Arquivo maior que 50 MB.');
-  if (ehImagem && !FOTO_TIPOS.includes(file.type)) throw new Error('Use uma foto JPG, PNG, WebP, GIF, AVIF ou BMP.');
+  // recusas já explicadas no aviso da tela (avisado: o console não as registra como erro)
+  const recusa = t => Object.assign(new Error(t), { avisado: true });
+  if (file.size > LIMITE) throw recusa('Arquivo maior que 50 MB.');
+  if (ehImagem && !FOTO_TIPOS.includes(file.type)) throw recusa('Use uma foto JPG, PNG, WebP, GIF, AVIF ou BMP.');
   const blob = ehImagem ? await reduzirImagem(file) : file;
   if (ehImagem && blob === file) throw new Error('Não consegui ler esta foto. Use outra (JPG, PNG ou WebP).');
   const nome = ehImagem && blob !== file ? nomeSeguro(file.name).replace(/\.[^.]+$/, '') + '.jpg' : nomeSeguro(file.name);
@@ -1857,14 +1869,16 @@ function openForm(o) {
     if (typeof f.aoEscolher === 'function') Promise.resolve().then(() => f.aoEscolher(file, form)).catch(err => console.error(err));
     FORM.enviando++; $('.fname', box).textContent = 'Enviando ' + file.name + '…';
     const meuForm = FORM;
+    // vale o último arquivo escolhido (ou solto) no campo: o envio de um anterior que termina depois dele não toma o lugar (e o arquivo dele sai)
+    const envios = meuForm.envios || (meuForm.envios = {}), meuEnvio = envios[f.k] = (envios[f.k] || 0) + 1;
     try {
       const r = await enviarArquivo(file, f.pasta || 'arquivos', !!f.imagem);
-      if (FORM !== meuForm) { removerArquivos([r.path]); return; }       // a janela fechou durante o envio
+      if (FORM !== meuForm || envios[f.k] !== meuEnvio) { removerArquivos([r.path]); return; }   // a janela fechou durante o envio, ou veio outro arquivo
       FORM.novos.push(r.path); FORM.files[f.k] = r; FORM.sujo = true;
       pintarArquivo(box, r);
     } catch (err) {
-      console.error(err);
-      if (FORM === meuForm) { pintarArquivo(box, FORM.files[f.k]); toast('Não foi possível enviar o arquivo: ' + (err.message || err), 'bad'); }
+      if (!(err && err.avisado)) console.error(err);
+      if (FORM === meuForm && envios[f.k] === meuEnvio) { pintarArquivo(box, FORM.files[f.k]); toast('Não foi possível enviar o arquivo: ' + (err.message || err), 'bad'); }
     } finally { meuForm.enviando--; }
     if (FORM === meuForm) atualizar();
   });
@@ -1904,12 +1918,12 @@ function openForm(o) {
     } finally { FORM_SALVANDO = null; }
     // a gravação desta janela pode voltar recusada porque o outro aparelho mudou o registro pouco antes: então ela abre de novo com o
     // que foi digitado (avisarRecusados)
-    if (typeof o.reabrir === 'function') guardarDigitado(meuForm, n0);
+    const volta = typeof o.reabrir === 'function' ? guardarDigitado(meuForm, n0) : null;
     if (FORM !== meuForm) {                         // a janela foi fechada ou trocada enquanto salvava
       if ($('#modal.open')) renderPendente = true; else render();
       return;
     }
-    limparArquivosDoForm(true);
+    limparArquivosDoForm(true, volta);
     fecharModal(); render();
   });
   atualizar();
@@ -1993,12 +2007,17 @@ function campoNoAviso(form, k, valor) {
 /* O que a janela guarda em FORM e volta com ela (o.levar), copiado: a janela que volta é outra (FORM novo), e sem isto ela esquecia, por
    exemplo, que a calculadora já tinha cadastrado um produto (o aviso do orçamento excluído voltava a dizer "Nada foi gravado"). */
 const levarDoForm = F => Object.fromEntries(((F && F.o && F.o.levar) || []).filter(k => F[k] !== undefined).map(k => [k, Array.isArray(F[k]) ? [...F[k]] : F[k]]));
-/* Os grupos que o salvar de uma janela gravou (os de número maior que n0) levam o que foi digitado nela. */
+/* Os arquivos da janela (o Modelo 3D, a foto) como estão e como ela abriu: o arquivo trocado nela volta com a janela (abrirDeNovo). */
+const arquivosDoForm = F => ({ arquivos: { ...((F && F.files) || {}) },
+  arquivosIni: Object.fromEntries(((F && F.o && F.o.fields) || []).filter(f => f.type === 'file').map(f => { const x = ((F.o.vals || {})[f.k]) || null; return [f.k, x && x.path ? x.path : null]; })) });
+/* Os grupos que o salvar de uma janela gravou (os de número maior que n0) levam o que foi digitado nela. Devolve o que volta (ou nada). */
 function guardarDigitado(F, n0) {
   const grupos = [...VOO, ...FILA].filter(g => g.n > n0 && g.ops.size);
-  if (!grupos.length) return;
-  const v = { reabrir: F.o.reabrir, pode: F.o.podeVoltar, texto: F.o.voltouTexto, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, leva: levarDoForm(F), grupos };
+  if (!grupos.length) return null;
+  const v = { reabrir: F.o.reabrir, pode: F.o.podeVoltar, texto: F.o.voltouTexto, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, leva: levarDoForm(F),
+    ...arquivosDoForm(F), grupos };
   grupos.forEach(g => { g.voltar = v; });
+  return v;
 }
 const VOLTAS = [];               // janelas que voltam com o que foi digitado, esperando a janela aberta fechar
 const podeVoltar = v => { try { return typeof v.pode !== 'function' || v.pode(v.valores || {}) !== false; } catch (e) { console.error(e); return false; } };
@@ -2062,6 +2081,15 @@ function abrirDeNovo(v) {
     if (c) mudou.push(c.txt ? `${c.rot} (${c.txt})` : c.rot);
   });
   poeDigitado(F.form, poe);
+  // o arquivo que a pessoa trocou na janela (o Modelo 3D solto, a foto) volta com ela: ele continua guardado, e o do registro não foi apagado
+  // (limparArquivosDoForm espera o banco confirmar). Cancelar tira o arquivo que voltou, como um escolhido agora
+  Object.entries(v.arquivos || {}).forEach(([k, a]) => {
+    const box = $(`.filebox[data-file="${CSS.escape(k)}"]`, F.form), novo = a && a.path ? a : null;
+    if (!box || !(k in F.files) || (novo ? novo.path : null) === ((v.arquivosIni || {})[k] || null)) return;      // este a pessoa não trocou
+    F.files[k] = novo;
+    if (novo && !F.orig.includes(novo.path) && !F.novos.includes(novo.path)) F.novos.push(novo.path);
+    pintarArquivo(box, novo);
+  });
   if (typeof F.o.aoVoltar === 'function') { try { F.o.aoVoltar(F.form); } catch (e) { console.error(e); } }
   F.sujo = true; F.atualizar();
   if (mudou.length) notas.unshift(`O que mudou: ${mudou.join(', ')}.`);
@@ -2080,7 +2108,8 @@ function abrirDeNovo(v) {
 function voltarComDigitado(voltou, sem, reabrir) {
   const F = FORM, fn = reabrir || (F && F.o.reabrir);
   if (!F || typeof fn !== 'function') { toast(sem, 'bad'); return; }
-  const v = { reabrir: fn, pode: F.o.podeVoltar, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, leva: levarDoForm(F), grupos: [], feito: true, aviso: voltou };
+  const v = { reabrir: fn, pode: F.o.podeVoltar, valores: valoresDoForm(F.form), mexidos: mexidosDoForm(F), inicial: F.inicial, leva: levarDoForm(F), ...arquivosDoForm(F),
+    grupos: [], feito: true, aviso: voltou };
   if (!podeVoltar(v)) { toast(sem, 'bad'); return; }
   F.sujo = false;
   fecharModal();
@@ -2105,10 +2134,20 @@ function pintarArquivo(box, v) {
   $('[data-clear]', box).hidden = !tem;
   if (img) { img.removeAttribute('src'); if (tem) { img.dataset.path = v.path; img.hidden = false; hidratarImagens(box); } else { delete img.dataset.path; img.hidden = true; } }
 }
-function limparArquivosDoForm(salvou) {
+/* volta: o que volta com a janela se o banco recusar (guardarDigitado). Então o arquivo que o registro tinha (o Modelo 3D trocado, a foto) só
+   sai quando o banco confirmar a gravação (apagarConfirmado): recusada, o registro continua com ele e a janela volta com o arquivo novo. */
+function limparArquivosDoForm(salvou, volta) {
   if (!FORM) return;
   const manter = salvou ? Object.values(FORM.files).filter(Boolean).map(f => f.path) : FORM.orig;
-  removerArquivos([...new Set([...FORM.orig, ...FORM.novos])].filter(p => !manter.includes(p)));
+  const sai = [...new Set([...FORM.orig, ...FORM.novos])].filter(p => !manter.includes(p));
+  const esperar = salvou && volta ? sai.filter(p => FORM.orig.includes(p)) : [];
+  removerArquivos(sai.filter(p => !esperar.includes(p)));
+  if (esperar.length) { volta.apagar = esperar; apagarConfirmado(volta); }
+}
+/* v: o que volta com a janela (g.voltar). Quando o banco confirmou a gravação dela, em todos os grupos, o arquivo que o registro tinha sai. */
+function apagarConfirmado(v) {
+  if (!v || !v.apagar || !v.grupos.length || !v.grupos.every(h => { const r = RESULTADOS.get(h.n); return !!r && r.ok; })) return;
+  removerArquivos(v.apagar); v.apagar = null;
 }
 function fecharForm() {
   if (FORM && FORM.sujo && !confirmar(FORM.o.descartar || 'Descartar o que foi preenchido?')) return;

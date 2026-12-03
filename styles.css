@@ -292,7 +292,7 @@ td .com-guardar{margin-top:5px}
 .aviso-custo a{color:var(--warn)}
 .filebox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px dashed var(--line2);border-radius:11px;padding:10px;transition:border-color .2s,background .2s}
 .filebox:hover{border-color:rgba(255,59,78,.5);background:rgba(227,24,45,.04)}
-.filebox .fname{flex:1;min-width:120px;color:var(--text2);overflow:hidden;text-overflow:ellipsis}
+.filebox .fname{flex:1;min-width:120px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere}
 .thumb{width:56px;height:56px;border-radius:9px;object-fit:cover;background:var(--panel3)}
 select.status{width:auto;padding:5px 8px;font-size:12px}
 .tabs{display:flex;gap:4px;background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:11px;padding:4px;margin-bottom:16px}
@@ -303,6 +303,20 @@ select.status{width:auto;padding:5px 8px;font-size:12px}
 /* Quadro do arquivo do fatiador (cadastro de produto) */
 .cad-fatiado .lista li{align-items:center}
 .cad-fatiado:not([hidden]){animation:entra .3s var(--suave)}
+/* Versão 32: a área "Solte o arquivo da peça aqui" (o Modelo 3D do produto, a peça sob encomenda e o orçamento) e "Mais detalhes" do produto */
+.cad-solta{display:flex;flex-direction:column;gap:8px;border:1.5px dashed var(--line2);border-radius:13px;padding:12px 14px;background:rgba(255,255,255,.012);transition:border-color .2s,background .2s,box-shadow .25s}
+.cad-solta.sobre{border-color:var(--red2);background:rgba(227,24,45,.07);box-shadow:0 0 0 3px rgba(227,24,45,.12)}
+.cad-solta-t{color:var(--text);font-weight:650}
+.cad-solta > .rotulo{margin-bottom:0}
+.cad-solta .filebox{border-style:solid;border-color:var(--line)}
+.cad-solta .hint{margin-top:0}
+.com-solta{margin-top:2px}
+details.cad-maisdet > summary{min-height:46px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:14px;color:var(--text2);border:1px solid var(--line);border-radius:10px;padding:6px 12px;list-style:none}
+details.cad-maisdet > summary::-webkit-details-marker{display:none}
+details.cad-maisdet > summary::after{content:"";margin-left:auto;width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px)}
+details.cad-maisdet[open] > summary::after{transform:rotate(-135deg) translate(-2px,-2px)}
+details.cad-maisdet > summary small{color:var(--muted);font-size:12.5px}
+details.cad-maisdet > summary:hover{color:var(--text);border-color:var(--line2)}
 
 /* Guia passo a passo (Shopee) */
 .shp-guia{margin:12px 0;border:1px solid var(--line);border-radius:11px;padding:10px 14px;background:rgba(255,255,255,.02)}
